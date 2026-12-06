@@ -521,8 +521,13 @@ public final class ColabOrchestrator: ObservableObject {
         var expectedGeneration = sessionGeneration
 
         if canForceStopRemoteRuntime {
-            await stopSession()
-            guard case .idle = state, !Task.isCancelled, activeOperationToken == opToken else { return }
+            await stopActiveRuntimeForRestart()
+            guard case .idle = state,
+                  !Task.isCancelled,
+                  activeOperationToken == opToken,
+                  sessionGeneration == expectedGeneration else {
+                return
+            }
             sessionGeneration &+= 1
             expectedGeneration = sessionGeneration
         }
@@ -676,30 +681,30 @@ public final class ColabOrchestrator: ObservableObject {
 
     /// Terminates active SSH/PTY handles, halts telemetry, and stops the remote Colab runtime via `colab stop -s`.
     public func stopSession() async {
+        // Synchronously invalidate any active lifecycle operation and transition to stopping before Task scheduling.
+        sessionGeneration &+= 1
+        activeOperationToken = nil
+        authReturnState = nil
+
         if let existingStopTask = activeStopTask {
             await existingStopTask.value
             return
         }
 
-        let stopToken = UUID()
-        let task = Task { @MainActor [weak self] in
-            guard let self else { return }
-            await self.performStopSequence()
-        }
-        activeStopTask = task
-        activeStopTaskToken = stopToken
-        await task.value
-        if activeStopTaskToken == stopToken {
-            activeStopTask = nil
-            activeStopTaskToken = nil
-        }
+        await beginCoalescedStop()
     }
 
-    private func performStopSequence() async {
-        sessionGeneration &+= 1
-        activeOperationToken = nil
-        authReturnState = nil
+    private func stopActiveRuntimeForRestart() async {
+        if let existingStopTask = activeStopTask {
+            await existingStopTask.value
+            return
+        }
 
+        authReturnState = nil
+        await beginCoalescedStop()
+    }
+
+    private func beginCoalescedStop() async {
         let sessionToStop = activeSessionName ?? validatedSessionName()
         let shouldStopRemote = canForceStopRemoteRuntime
 
@@ -708,6 +713,23 @@ public final class ColabOrchestrator: ObservableObject {
         telemetryMonitor?.stopMonitoring()
         idleWatchdog?.reset()
 
+        let stopToken = UUID()
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.activeStopTaskToken == stopToken {
+                    self.activeStopTask = nil
+                    self.activeStopTaskToken = nil
+                }
+            }
+            await self.performStopTeardown(sessionToStop: sessionToStop, shouldStopRemote: shouldStopRemote)
+        }
+        activeStopTask = task
+        activeStopTaskToken = stopToken
+        await task.value
+    }
+
+    private func performStopTeardown(sessionToStop: String, shouldStopRemote: Bool) async {
         await terminateActiveTunnelIfNeeded()
 
         if let interactive = activeInteractiveHandle {
@@ -767,6 +789,10 @@ public final class ColabOrchestrator: ObservableObject {
             return
         }
 
+        guard activeStopTask == nil else {
+            return
+        }
+
         switch state {
         case .ready, .reconnecting:
             break
@@ -778,15 +804,17 @@ public final class ColabOrchestrator: ObservableObject {
         let token = UUID()
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer {
+                if self.reconnectTaskToken == token {
+                    self.reconnectTask = nil
+                    self.reconnectTaskToken = nil
+                }
+            }
             await self.performReconnectSequence(expectedGeneration: expectedGeneration)
         }
         reconnectTask = task
         reconnectTaskToken = token
         await task.value
-        if reconnectTaskToken == token {
-            reconnectTask = nil
-            reconnectTaskToken = nil
-        }
     }
 
     /// Alias matching Task 7/8 reconnect naming.

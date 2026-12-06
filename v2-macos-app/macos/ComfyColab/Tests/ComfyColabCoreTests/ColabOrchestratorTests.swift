@@ -1246,6 +1246,126 @@ final class ColabOrchestratorTests: XCTestCase {
         XCTAssertEqual(reconnectedState, .ready(localURL: URL(string: "http://127.0.0.1:8188")!))
     }
 
+    func testRestartFromDriveMountTimeoutErrorStopsOldVMAndProceedsUnlessPreemptedByExternalStop() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        // Part A: Restarting via startSession(gpu:) from .error(.driveMountTimeout) runs `colab stop -s` first, then reaches .ready.
+        let recorder = LockedRecorder()
+        let commandRunner = MockCommandRunner { _, arguments, _ in
+            if arguments.first == "stop" {
+                recorder.appendEvent("stop-cli")
+            }
+            return PreFlightCommandResult(exitCode: 0, stdout: "", stderr: "")
+        }
+        let ptyFactory = MockTunnelFactory(
+            recorder: recorder,
+            onSpawn: { id in recorder.appendEvent("spawn-\(id)") },
+            spawnHandler: { id, _, _, handle in
+                switch id {
+                case 1:
+                    handle.emitOutput("[colab] Session READY.\n")
+                    handle.finish(exitCode: 0)
+                case 2:
+                    // First drivemount hangs on prompt and times out to .error(.driveMountTimeout).
+                    handle.emitOutput("[colab] REQUIRED: Google Drive Authorization needed.\nPlease visit:\nhttps://accounts.google.com/o/oauth2/v2/auth?scope=drive\n[colab] Opened the authorization page in your default browser.\nPress Enter after you have granted access... ")
+                case 3:
+                    handle.emitOutput("[colab] Session READY.\n")
+                    handle.finish(exitCode: 0)
+                case 4:
+                    handle.emitOutput("[colab] Credentials propagated. Resuming mount...\n")
+                    handle.finish(exitCode: 0)
+                case 5:
+                    handle.emitOutput("[COMFYCOLAB_STAGE:READY]\n")
+                default:
+                    break
+                }
+            }
+        )
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: ptyFactory,
+            commandRunner: commandRunner,
+            portProbe: MockPortProber(availablePorts: [8188]),
+            healthProbe: MockHealthProbe { _ in recorder.spawnedCommands.count >= 5 },
+            browserOpener: MockBrowserOpener(),
+            driveAuthTimeoutSeconds: 0.05,
+            readinessPollIntervalSeconds: 0.01,
+            autoOpenBrowserOnReady: false
+        )
+
+        await orchestrator.startSession(gpu: .default)
+        let timedOutState = await orchestrator.state
+        let runtimeAfterTimeout = await orchestrator.hasActiveRemoteRuntime
+        XCTAssertEqual(timedOutState, .error(.driveMountTimeout))
+        XCTAssertTrue(runtimeAfterTimeout)
+
+        // Restart from .error(.driveMountTimeout) while hasActiveRemoteRuntime == true.
+        await orchestrator.startSession(gpu: .default)
+        let recoveredState = await orchestrator.state
+        let runtimeAfterRestart = await orchestrator.hasActiveRemoteRuntime
+        XCTAssertEqual(recoveredState, .ready(localURL: URL(string: "http://127.0.0.1:8188")!))
+        XCTAssertTrue(runtimeAfterRestart)
+        XCTAssertEqual(commandRunner.invocations.map(\.arguments), [["stop", "-s", "comfy-app"]])
+        XCTAssertEqual(recorder.events, ["spawn-1", "spawn-2", "stop-cli", "spawn-3", "spawn-4", "spawn-5"])
+
+        // Part B: Concurrent external stopSession() during restart teardown preempts the restart cleanly.
+        let preemptRecorder = LockedRecorder()
+        let preemptStopRunner = MockCommandRunner { _, arguments, _ in
+            if arguments.first == "stop" {
+                Thread.sleep(forTimeInterval: 0.06)
+                preemptRecorder.appendEvent("stop-cli-finished")
+            }
+            return PreFlightCommandResult(exitCode: 0, stdout: "", stderr: "")
+        }
+        let preemptFactory = MockTunnelFactory(
+            recorder: preemptRecorder,
+            spawnHandler: { id, _, _, handle in
+                if id == 1 {
+                    handle.emitOutput("[colab] Session READY.\n")
+                    handle.finish(exitCode: 0)
+                } else if id == 2 {
+                    handle.emitOutput("[colab] REQUIRED: Google Drive Authorization needed.\nPlease visit:\nhttps://accounts.google.com/o/oauth2/v2/auth?scope=drive\n[colab] Opened the authorization page in your default browser.\nPress Enter after you have granted access... ")
+                }
+            }
+        )
+
+        let preemptOrch = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: preemptFactory,
+            commandRunner: preemptStopRunner,
+            portProbe: MockPortProber(availablePorts: [8188]),
+            healthProbe: MockHealthProbe { _ in true },
+            browserOpener: MockBrowserOpener(),
+            driveAuthTimeoutSeconds: 0.05,
+            readinessPollIntervalSeconds: 0.01,
+            autoOpenBrowserOnReady: false
+        )
+
+        await preemptOrch.startSession(gpu: .default)
+        let preemptInitialError = await preemptOrch.state
+        XCTAssertEqual(preemptInitialError, .error(.driveMountTimeout))
+
+        let restartTask = Task { @MainActor in
+            await preemptOrch.startSession(gpu: .default)
+        }
+        let enteredStopping = await waitUntil(timeoutSeconds: 2.0) {
+            preemptOrch.state == .stopping
+        }
+        XCTAssertTrue(enteredStopping)
+
+        await preemptOrch.stopSession()
+        await restartTask.value
+
+        let finalPreemptState = await preemptOrch.state
+        let finalPreemptRuntime = await preemptOrch.hasActiveRemoteRuntime
+        XCTAssertEqual(finalPreemptState, .idle)
+        XCTAssertFalse(finalPreemptRuntime)
+        XCTAssertEqual(preemptStopRunner.invocations.count, 1)
+        XCTAssertEqual(preemptRecorder.spawnedCommands.count, 2)
+    }
+
     private func waitUntil(timeoutSeconds: TimeInterval, predicate: @escaping @MainActor () async -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeoutSeconds)
         while Date() < deadline {
