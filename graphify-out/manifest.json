@@ -384,9 +384,9 @@
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabCore/Services/IdleWatchdog.swift": {
-    "mtime": 1796579847.511229,
-    "seen": 1796580237.5078871,
-    "ast_hash": "d9a73336e94232c291022835e3005b70",
+    "mtime": 1796580530.8292072,
+    "seen": 1796580557.4506052,
+    "ast_hash": "ae935b6f5c1eef205c2b830c467dfdb8",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabCore/Services/PTYOutputParser.swift": {
