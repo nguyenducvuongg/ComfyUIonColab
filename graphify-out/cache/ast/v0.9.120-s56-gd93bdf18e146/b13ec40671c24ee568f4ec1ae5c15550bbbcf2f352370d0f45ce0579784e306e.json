@@ -1,0 +1,1 @@
+{"nodes": [{"id": "pkg_comfycolab", "label": "comfycolab", "file_type": "code", "type": "package", "ecosystem": "python", "source_file": "v2-macos-app/pyproject.toml", "source_location": "L1", "version": "2.1.0"}], "edges": []}
