@@ -73,9 +73,11 @@ public enum AppStringKey: CaseIterable, Sendable {
     case stepProvisioning
     case stepDriveMount
     case stepComfyBootstrap
-    case embeddedPlaceholderTitle
-    case embeddedPlaceholderReadySubtitle
-    case embeddedPlaceholderWaitingSubtitle
+    case workspaceTitle
+    case workspaceWaitingSubtitle
+    case workspaceExternalModeTitle
+    case workspaceExternalModeSubtitle
+    case workspaceSwitchToEmbeddedButton
     case localEndpointLabel
     case sessionNameLabel
     case activeSessionNotice
@@ -159,8 +161,16 @@ public enum AppStringKey: CaseIterable, Sendable {
     case webViewReload
     case webViewBack
     case webViewForward
+    case webViewResetZoom
+    case webViewDownloading
     case webViewDownloadSavedTitle
     case webViewDownloadSavedBody
+    case webViewDownloadFailed
+    case webViewRevealInFinder
+    case webViewJSAlertTitle
+    case webViewJSConfirmTitle
+    case webViewJSPromptTitle
+    case webViewOK
 
     // Model Downloader
     case downloaderTitle
@@ -282,9 +292,11 @@ public enum AppStrings {
         case .stepProvisioning: return "Cấp phát GPU"
         case .stepDriveMount: return "Gắn Drive"
         case .stepComfyBootstrap: return "Khởi chạy ComfyUI"
-        case .embeddedPlaceholderTitle: return "Không gian ComfyUI tích hợp"
-        case .embeddedPlaceholderReadySubtitle: return "WebView tích hợp sẽ gắn trực tiếp vào vùng này ở bước tiếp theo. Bạn có thể mở ngay trên trình duyệt ngoài."
-        case .embeddedPlaceholderWaitingSubtitle: return "Khởi chạy GPU và hoàn tất kết nối để mở giao diện ComfyUI."
+        case .workspaceTitle: return "Không gian ComfyUI tích hợp"
+        case .workspaceWaitingSubtitle: return "Khởi chạy GPU và hoàn tất kết nối để sử dụng giao diện ComfyUI trực tiếp tại đây."
+        case .workspaceExternalModeTitle: return "Đang bật chế độ trình duyệt ngoài"
+        case .workspaceExternalModeSubtitle: return "ComfyUI đang mở qua trình duyệt mặc định. Bạn có thể mở ngay hoặc chuyển sang cửa sổ tích hợp trong app."
+        case .workspaceSwitchToEmbeddedButton: return "Chuyển sang cửa sổ tích hợp"
         case .localEndpointLabel: return "Địa chỉ cục bộ"
         case .sessionNameLabel: return "Phiên"
         case .activeSessionNotice: return "Đang chạy"
@@ -363,8 +375,16 @@ public enum AppStrings {
         case .webViewReload: return "Tải lại"
         case .webViewBack: return "Quay lại"
         case .webViewForward: return "Tiến tới"
+        case .webViewResetZoom: return "Đặt lại thu phóng 100%"
+        case .webViewDownloading: return "Đang tải xuống"
         case .webViewDownloadSavedTitle: return "Đã tải tệp xuống"
         case .webViewDownloadSavedBody: return "Tệp đã được lưu vào thư mục Tải về (Downloads)."
+        case .webViewDownloadFailed: return "Tải tệp thất bại"
+        case .webViewRevealInFinder: return "Hiện trong Finder"
+        case .webViewJSAlertTitle: return "Thông báo từ ComfyUI"
+        case .webViewJSConfirmTitle: return "Xác nhận thao tác"
+        case .webViewJSPromptTitle: return "Nhập thông tin"
+        case .webViewOK: return "Đồng ý"
 
         case .downloaderTitle: return "Tải mô hình AI vào Google Drive"
         case .downloaderButton: return "Tải Model"
@@ -473,9 +493,11 @@ public enum AppStrings {
         case .stepProvisioning: return "Provision GPU"
         case .stepDriveMount: return "Mount Drive"
         case .stepComfyBootstrap: return "Launch ComfyUI"
-        case .embeddedPlaceholderTitle: return "Embedded ComfyUI Workspace"
-        case .embeddedPlaceholderReadySubtitle: return "Embedded WKWebView attaches here in Task 10. Open in your external browser anytime."
-        case .embeddedPlaceholderWaitingSubtitle: return "Launch a GPU runtime and finish bootstrapping to open ComfyUI."
+        case .workspaceTitle: return "Embedded ComfyUI Workspace"
+        case .workspaceWaitingSubtitle: return "Launch a GPU runtime and finish bootstrapping to use ComfyUI directly inside the app."
+        case .workspaceExternalModeTitle: return "External Browser Mode Active"
+        case .workspaceExternalModeSubtitle: return "ComfyUI is set to open in your default browser. Open it now or switch to the embedded workspace."
+        case .workspaceSwitchToEmbeddedButton: return "Switch to Embedded View"
         case .localEndpointLabel: return "Local Endpoint"
         case .sessionNameLabel: return "Session"
         case .activeSessionNotice: return "Active"
@@ -554,8 +576,16 @@ public enum AppStrings {
         case .webViewReload: return "Reload"
         case .webViewBack: return "Back"
         case .webViewForward: return "Forward"
+        case .webViewResetZoom: return "Reset Zoom (100%)"
+        case .webViewDownloading: return "Downloading"
         case .webViewDownloadSavedTitle: return "Download Saved"
         case .webViewDownloadSavedBody: return "File saved safely to your Downloads folder."
+        case .webViewDownloadFailed: return "Download failed"
+        case .webViewRevealInFinder: return "Show in Finder"
+        case .webViewJSAlertTitle: return "ComfyUI Notice"
+        case .webViewJSConfirmTitle: return "Confirm Action"
+        case .webViewJSPromptTitle: return "Input Required"
+        case .webViewOK: return "OK"
 
         case .downloaderTitle: return "Download AI Models to Google Drive"
         case .downloaderButton: return "Download Models"

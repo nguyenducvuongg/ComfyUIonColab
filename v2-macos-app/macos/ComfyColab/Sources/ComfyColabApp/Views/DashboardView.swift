@@ -43,11 +43,30 @@ struct DashboardView: View {
             ZStack {
                 LiquidGlassCanvasBackdrop(accentColor: orchestrator.state.accentColor)
 
+                if orchestrator.settings.openMode == .embeddedWebView,
+                   let workspaceURL = activeEmbeddedWorkspaceURL {
+                    ComfyWebView(
+                        url: workspaceURL,
+                        language: language,
+                        accentColor: orchestrator.state.accentColor,
+                        isWorkspaceActive: controller.selectedSection == .workspace,
+                        reconnectAttempt: activeReconnectAttempt,
+                        onOpenExternalBrowser: {
+                            orchestrator.openComfyUIInBrowser()
+                        }
+                    )
+                    .opacity(controller.selectedSection == .workspace ? 1 : 0)
+                    .allowsHitTesting(controller.selectedSection == .workspace)
+                    .accessibilityHidden(controller.selectedSection != .workspace)
+                }
+
                 switch controller.selectedSection {
                 case .overview:
                     overviewDetailView
                 case .workspace:
-                    embeddedWorkspacePlaceholderView
+                    if orchestrator.settings.openMode != .embeddedWebView || activeEmbeddedWorkspaceURL == nil {
+                        workspaceEmptyOrExternalView
+                    }
                 case .logs:
                     LogConsoleView(orchestrator: orchestrator, compact: false)
                         .padding(20)
@@ -1104,13 +1123,37 @@ struct DashboardView: View {
         }
     }
 
-    // MARK: - Embedded Workspace Placeholder (Ready for Task 10 WebView)
+    // MARK: - Embedded ComfyUI Workspace
 
-    private var embeddedWorkspacePlaceholderView: some View {
-        VStack(spacing: 0) {
+    private var activeEmbeddedWorkspaceURL: URL? {
+        switch orchestrator.state {
+        case .ready(let localURL):
+            return localURL
+        case .reconnecting:
+            return orchestrator.activeLocalURL
+        default:
+            return nil
+        }
+    }
+
+    private var activeReconnectAttempt: (attempt: Int, maxAttempts: Int)? {
+        if case .reconnecting(let attempt, let maxAttempts) = orchestrator.state {
+            return (attempt, maxAttempts)
+        }
+        return nil
+    }
+
+    private var workspaceEmptyOrExternalView: some View {
+        let isExternalReady: Bool = {
+            if case .ready = orchestrator.state { return true }
+            if case .reconnecting = orchestrator.state, orchestrator.activeLocalURL != nil { return true }
+            return false
+        }()
+
+        return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Label(
-                    AppStrings.text(.embeddedPlaceholderTitle, language: language),
+                    AppStrings.text(.workspaceTitle, language: language),
                     systemImage: "macwindow"
                 )
                 .font(.system(size: 15, weight: .bold))
@@ -1127,7 +1170,7 @@ struct DashboardView: View {
 
                 Spacer()
 
-                if orchestrator.activeLocalURL != nil {
+                if isExternalReady {
                     Button {
                         orchestrator.openComfyUIInBrowser()
                     } label: {
@@ -1146,41 +1189,60 @@ struct DashboardView: View {
             Spacer()
 
             VStack(spacing: 14) {
-                Image(systemName: orchestrator.activeLocalURL != nil ? "sparkles.tv" : "rectangle.dashed")
+                Image(systemName: isExternalReady ? "safari" : "rectangle.dashed")
                     .font(.system(size: 42, weight: .light))
                     .foregroundStyle(
-                        orchestrator.activeLocalURL != nil
-                            ? LiquidGlassPalette.emeraldAccent
+                        isExternalReady
+                            ? LiquidGlassPalette.cyanAccent
                             : LiquidGlassPalette.slateAccent
                     )
 
-                Text(AppStrings.text(.embeddedPlaceholderTitle, language: language))
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+                Text(
+                    AppStrings.text(
+                        isExternalReady ? .workspaceExternalModeTitle : .workspaceTitle,
+                        language: language
+                    )
+                )
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(LiquidGlassPalette.textPrimary)
 
                 Text(
                     AppStrings.text(
-                        orchestrator.activeLocalURL != nil
-                            ? .embeddedPlaceholderReadySubtitle
-                            : .embeddedPlaceholderWaitingSubtitle,
+                        isExternalReady ? .workspaceExternalModeSubtitle : .workspaceWaitingSubtitle,
                         language: language
                     )
                 )
                 .font(.system(size: 13))
                 .foregroundStyle(LiquidGlassPalette.textSecondary)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
+                .frame(maxWidth: 440)
 
-                if orchestrator.activeLocalURL != nil {
-                    Button {
-                        orchestrator.openComfyUIInBrowser()
-                    } label: {
-                        Label(
-                            AppStrings.text(.openExternalBrowserButton, language: language),
-                            systemImage: "safari"
-                        )
+                if isExternalReady {
+                    LiquidGlassContainer(spacing: 10) {
+                        HStack(spacing: 10) {
+                            Button {
+                                orchestrator.openComfyUIInBrowser()
+                            } label: {
+                                Label(
+                                    AppStrings.text(.openExternalBrowserButton, language: language),
+                                    systemImage: "safari"
+                                )
+                            }
+                            .liquidGlassButton(prominent: true, tint: LiquidGlassPalette.emeraldAccent)
+
+                            Button {
+                                var updated = orchestrator.settings
+                                updated.openMode = .embeddedWebView
+                                controller.persistSettings(updated)
+                            } label: {
+                                Label(
+                                    AppStrings.text(.workspaceSwitchToEmbeddedButton, language: language),
+                                    systemImage: "macwindow"
+                                )
+                            }
+                            .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.indigoAccent)
+                        }
                     }
-                    .liquidGlassButton(prominent: true, tint: LiquidGlassPalette.emeraldAccent)
                 } else {
                     Button {
                         controller.selectedSection = .overview
