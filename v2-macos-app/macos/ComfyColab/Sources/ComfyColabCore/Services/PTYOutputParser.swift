@@ -18,11 +18,11 @@ public enum PTYSignal: Equatable, Hashable, Sendable {
 
 /// Stateful streaming parser locked to `google-colab-cli==0.8.1` and `[COMFYCOLAB_STAGE:*]` contracts.
 public struct PTYOutputParser: Sendable {
-    private static let oauthURLPattern = #"https://accounts\.google\.com/o/oauth2/[^\s\)\]>\"']+"#
-    private static let stageMarkerPattern = #"\[COMFYCOLAB_STAGE:([A-Z0-9_]+)\]"#
-    private static let sessionLinePattern = #"^\[([^\]]+)\]\s+([^|]+?)\s*\|\s*(.+)$"#
-    private static let httpStatusPattern = #"\bHTTP\s+(502|503|504)\b"#
-    private static let http429Pattern = #"\bHTTP\s+429\b"#
+    private static let oauthURLRegex = compileRegex(#"https://accounts\.google\.com/o/oauth2/[^\s\)\]>\"']+"#)
+    private static let stageMarkerRegex = compileRegex(#"\[COMFYCOLAB_STAGE:([A-Z0-9_]+)\]"#)
+    private static let sessionLineRegex = compileRegex(#"^\[([^\]]+)\]\s+([^|]+?)\s*\|\s*(.+)$"#)
+    private static let httpStatusRegex = compileRegex(#"\bHTTP\s+(502|503|504)\b"#)
+    private static let http429Regex = compileRegex(#"\bHTTP\s+429\b"#)
     private static let driveBrowserOpenedMarker = "[colab] Opened the authorization page in your default browser."
 
     private let gpuType: GPUType
@@ -36,6 +36,7 @@ public struct PTYOutputParser: Sendable {
     private var currentLineEmittedError = false
 
     private var inColabAuthFlow = false
+    private var pendingColabAuthURL: URL?
     private var emittedColabAuthForCurrentPrompt = false
 
     private var inDriveAuthFlow = false
@@ -62,14 +63,14 @@ public struct PTYOutputParser: Sendable {
         while let newlineIndex = cleaned[segmentStart...].firstIndex(of: "\n") {
             let fragment = String(cleaned[segmentStart..<newlineIndex])
             currentLine.append(fragment)
-            signals.append(contentsOf: processCurrentLine(phase: phase))
+            signals.append(contentsOf: processCurrentLine(phase: phase, isLineComplete: true))
             resetCurrentLineState()
             segmentStart = cleaned.index(after: newlineIndex)
         }
 
         if segmentStart < cleaned.endIndex {
             currentLine.append(contentsOf: cleaned[segmentStart...])
-            signals.append(contentsOf: processCurrentLine(phase: phase))
+            signals.append(contentsOf: processCurrentLine(phase: phase, isLineComplete: false))
         }
 
         return signals
@@ -114,7 +115,7 @@ public struct PTYOutputParser: Sendable {
             if trimmed.hasPrefix("[colab]") && !trimmed.contains("Hardware:") {
                 continue
             }
-            guard let match = firstRegexMatch(pattern: sessionLinePattern, in: trimmed),
+            guard let match = firstRegexMatch(sessionLineRegex, in: trimmed),
                   let idRange = Range(match.range(at: 1), in: trimmed),
                   let metadataRange = Range(match.range(at: 3), in: trimmed) else {
                 continue
@@ -160,7 +161,7 @@ public struct PTYOutputParser: Sendable {
         currentLineEmittedError = false
     }
 
-    private mutating func processCurrentLine(phase: ParsePhase) -> [PTYSignal] {
+    private mutating func processCurrentLine(phase: ParsePhase, isLineComplete: Bool) -> [PTYSignal] {
         guard !currentLine.isEmpty else { return [] }
 
         var signals: [PTYSignal] = []
@@ -171,6 +172,7 @@ public struct PTYOutputParser: Sendable {
             currentLineMatchedColabHeader = true
             inColabAuthFlow = true
             inDriveAuthFlow = false
+            pendingColabAuthURL = nil
             emittedColabAuthForCurrentPrompt = false
         }
 
@@ -178,11 +180,13 @@ public struct PTYOutputParser: Sendable {
             currentLineMatchedDriveHeader = true
             inDriveAuthFlow = true
             inColabAuthFlow = false
+            pendingColabAuthURL = nil
             pendingDriveAuthURL = nil
             emittedDriveAuthForCurrentPrompt = false
         }
 
-        if let url = Self.extractFirstOAuthURL(in: currentLine) {
+        if let (url, urlRange) = Self.extractFirstOAuthURLMatch(in: currentLine),
+           isLineComplete || urlRange.upperBound < currentLine.endIndex {
             let isColabRemoteOAuth =
                 url.absoluteString.contains("token_usage=remote") ||
                 inColabAuthFlow ||
@@ -191,10 +195,24 @@ public struct PTYOutputParser: Sendable {
             if isColabRemoteOAuth {
                 if !emittedColabAuthForCurrentPrompt {
                     emittedColabAuthForCurrentPrompt = true
+                    pendingColabAuthURL = nil
                     signals.append(.colabAuthRequired(url))
                 }
             } else if inDriveAuthFlow || phase == .driveMount {
                 pendingDriveAuthURL = url
+            } else {
+                pendingColabAuthURL = url
+            }
+        }
+
+        if currentLine.contains("After approving, Google will display an authorization code.") ||
+            (pendingColabAuthURL != nil && currentLine.contains("After approving")) {
+            inColabAuthFlow = true
+            inDriveAuthFlow = false
+            if let url = pendingColabAuthURL, !emittedColabAuthForCurrentPrompt {
+                emittedColabAuthForCurrentPrompt = true
+                pendingColabAuthURL = nil
+                signals.append(.colabAuthRequired(url))
             }
         }
 
@@ -207,6 +225,13 @@ public struct PTYOutputParser: Sendable {
             if (inDriveAuthFlow || phase == .driveMount) && !inColabAuthFlow && !emittedDriveAuthForCurrentPrompt {
                 emittedDriveAuthForCurrentPrompt = true
                 signals.append(.driveAuthRequired(pendingDriveAuthURL, .pasteCode))
+            } else if !inDriveAuthFlow && phase != .driveMount,
+                      let url = pendingColabAuthURL,
+                      !emittedColabAuthForCurrentPrompt {
+                inColabAuthFlow = true
+                emittedColabAuthForCurrentPrompt = true
+                pendingColabAuthURL = nil
+                signals.append(.colabAuthRequired(url))
             }
         }
 
@@ -227,7 +252,7 @@ public struct PTYOutputParser: Sendable {
     }
 
     private mutating func extractNewStageMarkers() -> [PTYSignal] {
-        guard let regex = try? NSRegularExpression(pattern: Self.stageMarkerPattern) else {
+        guard let regex = Self.stageMarkerRegex else {
             return []
         }
         let nsRange = NSRange(currentLine.startIndex..<currentLine.endIndex, in: currentLine)
@@ -276,14 +301,15 @@ public struct PTYOutputParser: Sendable {
             line.contains("Backend returned HTTP 502") ||
             line.contains("Backend returned HTTP 503") ||
             line.contains("Backend returned HTTP 504") ||
-            line.range(of: Self.httpStatusPattern, options: .regularExpression) != nil ||
+            line.contains("[colab] Bad gateway") ||
             (phase == .provisioning &&
-                (line.range(of: Self.http429Pattern, options: .regularExpression) != nil ||
+                (Self.matchesRegex(Self.httpStatusRegex, in: line) ||
+                    Self.matchesRegex(Self.http429Regex, in: line) ||
                     line.localizedCaseInsensitiveContains("timed out"))) {
             return .gpuUnavailable(gpu: gpuType, detail: trimmed)
         }
 
-        if phase == .provisioning &&
+        if (phase == .provisioning || inColabAuthFlow) &&
             (line.localizedCaseInsensitiveContains("invalid_grant") ||
                 line.localizedCaseInsensitiveContains("Invalid authorization code") ||
                 line.localizedCaseInsensitiveContains("Error retrieving access token")) {
@@ -300,19 +326,32 @@ public struct PTYOutputParser: Sendable {
     }
 
     private static func extractFirstOAuthURL(in text: String) -> URL? {
-        guard let match = firstRegexMatch(pattern: oauthURLPattern, in: text),
-              let range = Range(match.range, in: text) else {
-            return nil
-        }
-        return URL(string: String(text[range]))
+        extractFirstOAuthURLMatch(in: text)?.url
     }
 
-    private static func firstRegexMatch(pattern: String, in text: String) -> NSTextCheckingResult? {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+    private static func extractFirstOAuthURLMatch(in text: String) -> (url: URL, range: Range<String.Index>)? {
+        guard let match = firstRegexMatch(oauthURLRegex, in: text),
+              let range = Range(match.range, in: text),
+              let url = URL(string: String(text[range])) else {
+            return nil
+        }
+        return (url, range)
+    }
+
+    private static func compileRegex(_ pattern: String) -> NSRegularExpression? {
+        try? NSRegularExpression(pattern: pattern)
+    }
+
+    private static func firstRegexMatch(_ regex: NSRegularExpression?, in text: String) -> NSTextCheckingResult? {
+        guard let regex else {
             return nil
         }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         return regex.firstMatch(in: text, range: range)
+    }
+
+    private static func matchesRegex(_ regex: NSRegularExpression?, in text: String) -> Bool {
+        firstRegexMatch(regex, in: text) != nil
     }
 
     private static func stripANSIPreservingIncompleteEscape(_ text: String) -> (cleaned: String, trailingEscape: String) {

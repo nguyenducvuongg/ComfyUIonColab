@@ -119,6 +119,57 @@ final class PTYOutputParserTests: XCTestCase {
         XCTAssertTrue(errSignals.contains(.errorDetected(.driveMountTimeout)))
     }
 
+    func testColabRemoteOAuthSplitURLAcrossChunksEmitsCompleteURLOnce() throws {
+        let fullURLString = "https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=764086051850-6qr9p6gndo6g6k4m1234567890abcdef.apps.googleusercontent.com&redirect_uri=urn%3Aietf%3Awg%3Aoauth%3A2.0%3Aoob&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcolaboratory+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email&state=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789&code_challenge=0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ&code_challenge_method=S256&access_type=offline&token_usage=remote"
+        XCTAssertGreaterThan(fullURLString.count, 440)
+        let expectedURL = try XCTUnwrap(URL(string: fullURLString))
+
+        let firstCut = fullURLString.index(fullURLString.startIndex, offsetBy: 135)
+        let secondCut = fullURLString.index(firstCut, offsetBy: 185)
+        let part1 = String(fullURLString[..<firstCut])
+        let part2 = String(fullURLString[firstCut..<secondCut])
+        let part3 = String(fullURLString[secondCut...])
+
+        // 1. Mid-URL split terminated by newline emits the full URL once.
+        var newlineParser = PTYOutputParser()
+        XCTAssertEqual(
+            newlineParser.feed("To authorize colab-cli, visit this URL in any browser:\n\n  " + part1, phase: .provisioning),
+            []
+        )
+        XCTAssertEqual(newlineParser.feed(part2, phase: .provisioning), [])
+        XCTAssertEqual(newlineParser.feed(part3 + "\n", phase: .provisioning), [.colabAuthRequired(expectedURL)])
+        XCTAssertEqual(
+            newlineParser.feed("\nAfter approving, Google will display an authorization code.\nEnter the authorization code: ", phase: .provisioning),
+            []
+        )
+
+        // 2. Mid-URL split terminated by trailing whitespace before newline emits the full URL once.
+        var whitespaceParser = PTYOutputParser()
+        XCTAssertEqual(
+            whitespaceParser.feed("To authorize colab-cli, visit this URL in any browser:\n\n  " + part1, phase: .provisioning),
+            []
+        )
+        XCTAssertEqual(whitespaceParser.feed(part2, phase: .provisioning), [])
+        XCTAssertEqual(whitespaceParser.feed(part3 + " ", phase: .provisioning), [.colabAuthRequired(expectedURL)])
+        XCTAssertEqual(
+            whitespaceParser.feed("\n\nAfter approving, Google will display an authorization code.\nEnter the authorization code: ", phase: .provisioning),
+            []
+        )
+
+        // 3. OAuth URL without header or token_usage=remote during bootstrapping waits for explicit prompt before emitting.
+        let bareOAuthURLString = "https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=764086051850-6qr9p6gndo6g6k4m1234567890abcdef.apps.googleusercontent.com&redirect_uri=urn%3Aietf%3Awg%3Aoauth%3A2.0%3Aoob"
+        let bareExpectedURL = try XCTUnwrap(URL(string: bareOAuthURLString))
+        let bareSplit = bareOAuthURLString.index(bareOAuthURLString.startIndex, offsetBy: 90)
+        var promptParser = PTYOutputParser()
+        XCTAssertEqual(promptParser.feed("  " + String(bareOAuthURLString[..<bareSplit]), phase: .bootstrapping), [])
+        XCTAssertEqual(promptParser.feed(String(bareOAuthURLString[bareSplit...]) + "\n", phase: .bootstrapping), [])
+        XCTAssertEqual(
+            promptParser.feed("\nAfter approving, Google will display an authorization code.\n", phase: .bootstrapping),
+            [.colabAuthRequired(bareExpectedURL)]
+        )
+        XCTAssertEqual(promptParser.feed("Enter the authorization code: ", phase: .bootstrapping), [])
+    }
+
     func testDoesNotDuplicateBrowserOpenWhenCLIAutoOpens() {
         let driveOutput = "[colab] REQUIRED: Google Drive Authorization needed.\nPlease visit:\nhttps://accounts.google.com/o/oauth2/auth?x=1\n[colab] Opened the authorization page in your default browser.\nPress Enter after you have granted access... "
         var parser = PTYOutputParser()
@@ -226,6 +277,54 @@ final class PTYOutputParserTests: XCTestCase {
             bootstrapParser.feed("pip retry: connection timed out, retrying...\n", phase: .bootstrapping),
             []
         )
+    }
+
+    func testTransientHTTP502_503_504DuringBootstrappingDoesNotTriggerError() {
+        var bootstrapParser = PTYOutputParser(gpuType: .a100)
+        let transientLines = [
+            "WARNING: Retrying (Retry(total=4, connect=None, read=None, redirect=None, status=None)) after connection broken by 'HTTPError': /simple/torch/ HTTP 503 Service Unavailable\n",
+            "curl: (22) The requested URL returned error: HTTP 502 Bad Gateway\n",
+            "uv: error: Request failed with HTTP 504 Gateway Timeout, retrying in 2s...\n",
+            "git: fatal: unable to access 'https://github.com/comfyanonymous/ComfyUI.git/': The requested URL returned error: HTTP 503\n"
+        ]
+        for line in transientLines {
+            XCTAssertEqual(
+                bootstrapParser.feed(line, phase: .bootstrapping),
+                [],
+                "Transient bootstrap retry log must not trigger errorDetected: \(line)"
+            )
+        }
+
+        var driveMountParser = PTYOutputParser(gpuType: .t4)
+        XCTAssertEqual(
+            driveMountParser.feed("curl retry after HTTP 503 Service Unavailable\n", phase: .driveMount),
+            []
+        )
+
+        // Explicit Colab backend/gateway errors remain recognized even outside .provisioning.
+        var explicitColabParser = PTYOutputParser(gpuType: .a100)
+        XCTAssertEqual(
+            explicitColabParser.feed("[colab] Bad gateway (HTTP 502)\n", phase: .bootstrapping),
+            [.errorDetected(.gpuUnavailable(gpu: .a100, detail: "[colab] Bad gateway (HTTP 502)"))]
+        )
+        XCTAssertEqual(
+            explicitColabParser.feed("Backend returned HTTP 503\n", phase: .bootstrapping),
+            [.errorDetected(.gpuUnavailable(gpu: .a100, detail: "Backend returned HTTP 503"))]
+        )
+        XCTAssertEqual(
+            explicitColabParser.feed("Allocation refused (precondition failed)\n", phase: .bootstrapping),
+            [.errorDetected(.gpuUnavailable(gpu: .a100, detail: "Allocation refused (precondition failed)"))]
+        )
+
+        // Generic HTTP 502/503/504 continues to trigger gpuUnavailable during .provisioning.
+        for code in ["502", "503", "504"] {
+            var provParser = PTYOutputParser(gpuType: .l4)
+            let line = "Unexpected proxy error HTTP \(code) while creating runtime"
+            XCTAssertEqual(
+                provParser.feed(line + "\n", phase: .provisioning),
+                [.errorDetected(.gpuUnavailable(gpu: .l4, detail: line))]
+            )
+        }
     }
 
     func testBootstrapStageMarkersAndSplitChunkStreaming() {
