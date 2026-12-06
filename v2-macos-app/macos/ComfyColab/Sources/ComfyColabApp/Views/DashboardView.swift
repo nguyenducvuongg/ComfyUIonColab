@@ -420,8 +420,18 @@ struct DashboardView: View {
                             Text(AppStrings.text(.downloaderButton, language: language))
                         }
                     }
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.indigoAccent)
-                    .disabled(orchestrator.isDownloadingModel || orchestrator.state == .stopping)
+                    .liquidGlassButton(
+                        prominent: false,
+                        tint: orchestrator.isDownloadingModel
+                            ? LiquidGlassPalette.cyanAccent
+                            : LiquidGlassPalette.indigoAccent
+                    )
+                    .disabled(orchestrator.state == .stopping)
+                    .help(
+                        orchestrator.isDownloadingModel
+                            ? AppStrings.text(.downloaderDownloadingStatus, language: language)
+                            : AppStrings.text(.downloaderTitle, language: language)
+                    )
 
                     Button {
                         Task {

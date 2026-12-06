@@ -122,6 +122,7 @@ struct ModelDownloaderSheet: View {
                         if orchestrator.isDownloadingModel ||
                             didCompleteSuccessfully ||
                             errorMessage != nil ||
+                            orchestrator.modelDownloadStatus != nil ||
                             !orchestrator.modelDownloadLogs.isEmpty {
                             statusAndLogsCard
                         }
@@ -462,6 +463,11 @@ struct ModelDownloaderSheet: View {
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(LiquidGlassPalette.emeraldAccent)
                 }
+            } else if let persistedStatus = orchestrator.modelDownloadStatus {
+                Text(persistedStatus)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if !orchestrator.modelDownloadLogs.isEmpty {
