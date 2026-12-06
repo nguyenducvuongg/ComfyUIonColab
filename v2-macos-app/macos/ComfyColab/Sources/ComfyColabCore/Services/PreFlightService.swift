@@ -47,6 +47,29 @@ public protocol PreFlightCommandRunning: Sendable {
     ) throws -> PreFlightCommandResult
 }
 
+private final class AsyncPipeReader: @unchecked Sendable {
+    private let fileHandle: FileHandle
+    private let lock = NSLock()
+    private var data = Data()
+
+    init(pipe: Pipe) {
+        self.fileHandle = pipe.fileHandleForReading
+    }
+
+    func readToEnd() {
+        let captured = fileHandle.readDataToEndOfFile()
+        lock.lock()
+        data = captured
+        lock.unlock()
+    }
+
+    func snapshot() -> Data {
+        lock.lock()
+        defer { lock.unlock() }
+        return data
+    }
+}
+
 /// Default `Foundation.Process` runner for local setup commands.
 public struct SystemPreFlightCommandRunner: PreFlightCommandRunning, Sendable {
     public init() {}
@@ -70,37 +93,31 @@ public struct SystemPreFlightCommandRunner: PreFlightCommandRunning, Sendable {
         // Prevent interactive stdin prompts (e.g., ssh-keygen overwrite confirmation) from hanging.
         process.standardInput = FileHandle.nullDevice
 
+        let stdoutReader = AsyncPipeReader(pipe: stdoutPipe)
+        let stderrReader = AsyncPipeReader(pipe: stderrPipe)
+
         try process.run()
 
         // Drain stdout and stderr concurrently to avoid pipe buffer deadlocks before waitUntilExit.
         let group = DispatchGroup()
-        let outputLock = NSLock()
-        var stdoutData = Data()
-        var stderrData = Data()
 
         group.enter()
         DispatchQueue.global(qos: .userInitiated).async {
-            let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            outputLock.lock()
-            stdoutData = data
-            outputLock.unlock()
+            stdoutReader.readToEnd()
             group.leave()
         }
 
         group.enter()
         DispatchQueue.global(qos: .userInitiated).async {
-            let data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            outputLock.lock()
-            stderrData = data
-            outputLock.unlock()
+            stderrReader.readToEnd()
             group.leave()
         }
 
         process.waitUntilExit()
         group.wait()
 
-        let stdout = String(data: stdoutData, encoding: .utf8) ?? ""
-        let stderr = String(data: stderrData, encoding: .utf8) ?? ""
+        let stdout = String(data: stdoutReader.snapshot(), encoding: .utf8) ?? ""
+        let stderr = String(data: stderrReader.snapshot(), encoding: .utf8) ?? ""
         return PreFlightCommandResult(exitCode: process.terminationStatus, stdout: stdout, stderr: stderr)
     }
 }

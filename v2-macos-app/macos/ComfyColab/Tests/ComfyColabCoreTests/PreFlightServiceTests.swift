@@ -304,4 +304,16 @@ final class PreFlightServiceTests: XCTestCase {
         try Data("{not valid json".utf8).write(to: corruptURL)
         XCTAssertThrowsError(try service.ensureSettingsDisableUpdateCheck(settingsURL: corruptURL))
     }
+
+    func testSystemPreFlightCommandRunnerCapturesStdoutStderrAndExitCode() throws {
+        let runner = SystemPreFlightCommandRunner()
+        let result = try runner.run(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "printf 'out-payload'; printf 'err-payload' >&2; exit 7"],
+            environment: nil
+        )
+        XCTAssertEqual(result.exitCode, 7)
+        XCTAssertEqual(result.stdout, "out-payload")
+        XCTAssertEqual(result.stderr, "err-payload")
+    }
 }
