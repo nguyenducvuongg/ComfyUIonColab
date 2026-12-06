@@ -561,6 +561,35 @@ class TestHeadlessAndPreMountDrive(unittest.TestCase):
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
+    @staticmethod
+    def _make_fake_proc(pid=42424, returncode=None):
+        class FakeProc:
+            def __init__(self):
+                self.pid = pid
+                self.returncode = returncode
+                self.terminated = False
+                self.killed = False
+                self.waited_timeout = None
+
+            def poll(self):
+                return self.returncode
+
+            def terminate(self):
+                self.terminated = True
+                if self.returncode is None:
+                    self.returncode = -15
+
+            def kill(self):
+                self.killed = True
+                if self.returncode is None:
+                    self.returncode = -9
+
+            def wait(self, timeout=None):
+                self.waited_timeout = timeout
+                return self.returncode
+
+        return FakeProc()
+
     def test_launch_headless_detaches_server_and_writes_pid(self):
         from comfycolab.tunnel import run_comfyui
 
@@ -571,16 +600,14 @@ class TestHeadlessAndPreMountDrive(unittest.TestCase):
             os.makedirs(comfy_dir, exist_ok=True)
             pid_file = os.path.join(tmp_dir, "server.pid")
             log_file = os.path.join(tmp_dir, "comfyui.log")
-
-            class FakeProc:
-                pid = 42424
+            fake_proc = self._make_fake_proc(pid=42424, returncode=None)
 
             buf = io.StringIO()
             with patch("comfycolab.tunnel.kill_existing_processes"), \
                  patch("comfycolab.tunnel.validate_and_heal_symlinks"), \
                  patch("comfycolab.tunnel.ensure_pixaroma_latest"), \
                  patch("comfycolab.tunnel.importlib.util.find_spec", return_value=object()), \
-                 patch("comfycolab.tunnel.subprocess.Popen", return_value=FakeProc()) as popen_mock, \
+                 patch("comfycolab.tunnel.subprocess.Popen", return_value=fake_proc) as popen_mock, \
                  patch("comfycolab.tunnel.wait_for_port", return_value=True) as wait_mock, \
                  redirect_stdout(buf):
                 rc = run_comfyui(
@@ -600,7 +627,7 @@ class TestHeadlessAndPreMountDrive(unittest.TestCase):
             self.assertEqual(popen_mock.call_args.kwargs.get("stdin"), subprocess.DEVNULL)
             cmd = popen_mock.call_args.args[0]
             self.assertEqual(cmd[cmd.index("--listen") + 1], "127.0.0.1")
-            wait_mock.assert_called_once_with(8188, timeout=180)
+            wait_mock.assert_called_once_with(8188, timeout=180, process=fake_proc)
             self.assertIn("[COMFYCOLAB_STAGE:READY]", buf.getvalue())
             with open(pid_file, "r", encoding="utf-8") as pf:
                 self.assertEqual(pf.read().strip(), "42424")
@@ -617,9 +644,7 @@ class TestHeadlessAndPreMountDrive(unittest.TestCase):
             os.makedirs(comfy_dir, exist_ok=True)
             pid_file = os.path.join(tmp_dir, "server.pid")
             log_file = os.path.join(tmp_dir, "comfyui.log")
-
-            class FakeProc:
-                pid = 51515
+            fake_proc = self._make_fake_proc(pid=51515, returncode=None)
 
             out_buf = io.StringIO()
             err_buf = io.StringIO()
@@ -627,7 +652,7 @@ class TestHeadlessAndPreMountDrive(unittest.TestCase):
                  patch("comfycolab.tunnel.validate_and_heal_symlinks"), \
                  patch("comfycolab.tunnel.ensure_pixaroma_latest"), \
                  patch("comfycolab.tunnel.importlib.util.find_spec", return_value=object()), \
-                 patch("comfycolab.tunnel.subprocess.Popen", return_value=FakeProc()), \
+                 patch("comfycolab.tunnel.subprocess.Popen", return_value=fake_proc), \
                  patch("comfycolab.tunnel.wait_for_port", return_value=False), \
                  redirect_stdout(out_buf), \
                  redirect_stderr(err_buf):
@@ -643,11 +668,120 @@ class TestHeadlessAndPreMountDrive(unittest.TestCase):
                 )
 
             self.assertEqual(rc, 1)
+            self.assertTrue(fake_proc.terminated)
+            self.assertEqual(fake_proc.waited_timeout, 2.0)
             self.assertFalse(os.path.exists(pid_file))
             self.assertNotIn("[COMFYCOLAB_STAGE:READY]", out_buf.getvalue())
             self.assertTrue(err_buf.getvalue().strip())
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_run_comfyui_detached_early_exit_fails_fast_and_cleans_pid(self):
+        from comfycolab.tunnel import run_comfyui
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_detach_die_")
+        try:
+            data_dir = os.path.join(tmp_dir, "drive_data")
+            comfy_dir = os.path.join(tmp_dir, "ComfyUI")
+            os.makedirs(comfy_dir, exist_ok=True)
+            pid_file = os.path.join(tmp_dir, "server.pid")
+            log_file = os.path.join(tmp_dir, "comfyui.log")
+            fake_proc = self._make_fake_proc(pid=61616, returncode=2)
+
+            # Kiểm tra cả 2 tình huống: cổng chưa mở (fail-fast không sleep) và cổng bị tiến trình khác chiếm sẵn
+            for port_open in (False, True):
+                with self.subTest(port_open=port_open):
+                    out_buf = io.StringIO()
+                    err_buf = io.StringIO()
+                    with patch("comfycolab.tunnel.kill_existing_processes"), \
+                         patch("comfycolab.tunnel.validate_and_heal_symlinks"), \
+                         patch("comfycolab.tunnel.ensure_pixaroma_latest"), \
+                         patch("comfycolab.tunnel.importlib.util.find_spec", return_value=object()), \
+                         patch("comfycolab.tunnel.subprocess.Popen", return_value=fake_proc), \
+                         patch("comfycolab.tunnel.check_port_open", return_value=port_open), \
+                         patch("comfycolab.tunnel.time.sleep", side_effect=AssertionError("must fail fast without sleeping")), \
+                         redirect_stdout(out_buf), \
+                         redirect_stderr(err_buf):
+                        rc = run_comfyui(
+                            method="None",
+                            port=8188,
+                            local_only_bind=True,
+                            data_dir=data_dir,
+                            comfyui_dir=comfy_dir,
+                            detach=True,
+                            pid_file=pid_file,
+                            log_file=log_file,
+                        )
+
+                    self.assertEqual(rc, 1)
+                    self.assertFalse(fake_proc.terminated)
+                    self.assertFalse(os.path.exists(pid_file))
+                    self.assertNotIn("[COMFYCOLAB_STAGE:READY]", out_buf.getvalue())
+                    self.assertIn("2", err_buf.getvalue())
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_run_comfyui_detached_pid_write_failure_terminates_process(self):
+        from comfycolab.tunnel import run_comfyui
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_pid_fail_")
+        try:
+            data_dir = os.path.join(tmp_dir, "drive_data")
+            comfy_dir = os.path.join(tmp_dir, "ComfyUI")
+            os.makedirs(comfy_dir, exist_ok=True)
+            # Tạo thư mục trùng tên pid_file để ghi file PID bị lỗi IsADirectoryError
+            pid_file = os.path.join(tmp_dir, "server.pid")
+            os.makedirs(pid_file, exist_ok=True)
+            log_file = os.path.join(tmp_dir, "comfyui.log")
+            fake_proc = self._make_fake_proc(pid=71717, returncode=None)
+
+            err_buf = io.StringIO()
+            with patch("comfycolab.tunnel.kill_existing_processes"), \
+                 patch("comfycolab.tunnel.validate_and_heal_symlinks"), \
+                 patch("comfycolab.tunnel.ensure_pixaroma_latest"), \
+                 patch("comfycolab.tunnel.importlib.util.find_spec", return_value=object()), \
+                 patch("comfycolab.tunnel.subprocess.Popen", return_value=fake_proc), \
+                 redirect_stderr(err_buf):
+                rc = run_comfyui(
+                    method="None",
+                    port=8188,
+                    local_only_bind=True,
+                    data_dir=data_dir,
+                    comfyui_dir=comfy_dir,
+                    detach=True,
+                    pid_file=pid_file,
+                    log_file=log_file,
+                )
+
+            self.assertEqual(rc, 1)
+            self.assertTrue(fake_proc.terminated)
+            self.assertTrue(err_buf.getvalue().strip())
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_start_comfyui_and_tunnel_forwards_detach_options(self):
+        from comfycolab import start_comfyui_and_tunnel
+
+        with patch("comfycolab.enable_tcmalloc"), \
+             patch("comfycolab.run_comfyui", return_value=0) as mock_run:
+            rc = start_comfyui_and_tunnel(
+                method="None",
+                port=8190,
+                local_only_bind=True,
+                comfyui_dir="/tmp/cui",
+                detach=True,
+                pid_file="/tmp/p.pid",
+                log_file="/tmp/l.log",
+            )
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_run.call_args.kwargs["method"], "None")
+        self.assertEqual(mock_run.call_args.kwargs["port"], 8190)
+        self.assertTrue(mock_run.call_args.kwargs["local_only_bind"])
+        self.assertEqual(mock_run.call_args.kwargs["comfyui_dir"], "/tmp/cui")
+        self.assertTrue(mock_run.call_args.kwargs["detach"])
+        self.assertEqual(mock_run.call_args.kwargs["pid_file"], "/tmp/p.pid")
+        self.assertEqual(mock_run.call_args.kwargs["log_file"], "/tmp/l.log")
 
     def test_launch_headless_skips_tunnel_and_emits_stages(self):
         from comfycolab import launch_headless

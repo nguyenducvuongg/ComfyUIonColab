@@ -45,11 +45,15 @@ def check_port_open(port):
         sock.close()
 
 
-def wait_for_port(port, timeout=600):
-    """Đợi cổng ComfyUI mở hoàn toàn trước khi tạo đường truyền."""
+def wait_for_port(port, timeout=600, process=None):
+    """Đợi cổng ComfyUI mở hoàn toàn trước khi tạo đường truyền (dừng sớm nếu process thoát)."""
     start_time = time.time()
     while time.time() - start_time < timeout:
+        if process is not None and hasattr(process, "poll") and process.poll() is not None:
+            return False
         if check_port_open(port):
+            if process is not None and hasattr(process, "poll") and process.poll() is not None:
+                return False
             return True
         time.sleep(1.0)
     return False
@@ -325,6 +329,7 @@ def _launch_detached_server(cmd_args, comfyui_dir, env, port, pid_file, log_file
         if parent:
             os.makedirs(parent, exist_ok=True)
 
+    process = None
     try:
         # Đóng handle ở tiến trình cha sau khi fork/spawn; tiến trình con giữ FD stdout/stderr.
         with open(log_file, "ab") as log_f:
@@ -340,25 +345,28 @@ def _launch_detached_server(cmd_args, comfyui_dir, env, port, pid_file, log_file
             )
         with open(pid_file, "w", encoding="utf-8") as pf:
             pf.write(f"{process.pid}\n")
-    except Exception as e:
-        print(f"\n❌ Không thể khởi chạy ComfyUI ở chế độ nền: {e}", file=sys.stderr, flush=True)
-        return 1
 
-    if wait_for_port(port, timeout=180):
-        print("[COMFYCOLAB_STAGE:READY]", flush=True)
-        return 0
+        ready = wait_for_port(port, timeout=180, process=process)
+        exit_code = process.poll() if hasattr(process, "poll") else None
+        if ready and exit_code is None:
+            print("[COMFYCOLAB_STAGE:READY]", flush=True)
+            return 0
+
+        if exit_code is not None:
+            msg = f"\n❌ ComfyUI đã thoát sớm với mã {exit_code} trước khi mở cổng 127.0.0.1:{port} (xem log: {log_file})."
+        else:
+            msg = f"\n❌ Timeout: ComfyUI không mở cổng 127.0.0.1:{port} trong 180s (xem log: {log_file})."
+    except Exception as e:
+        exit_code = process.poll() if (process is not None and hasattr(process, "poll")) else None
+        msg = f"\n❌ Không thể khởi chạy ComfyUI ở chế độ nền: {e}"
 
     try:
         os.remove(pid_file)
     except OSError:
         pass
-    if hasattr(process, "poll"):
+    if process is not None and exit_code is None and hasattr(process, "poll"):
         _terminate_process_gracefully(process, timeout=2.0)
-    print(
-        f"\n❌ Timeout: ComfyUI không mở cổng 127.0.0.1:{port} trong 180s (xem log: {log_file}).",
-        file=sys.stderr,
-        flush=True,
-    )
+    print(msg, file=sys.stderr, flush=True)
     return 1
 
 
