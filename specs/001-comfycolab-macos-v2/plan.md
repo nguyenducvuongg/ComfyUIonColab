@@ -113,60 +113,68 @@ specs/001-comfycolab-macos-v2/
 
 ```text
 ComfyColab/
-├── comfycolab/
-│   ├── __init__.py                  # Add launch_headless() reusing launch_setup() + run_comfyui(method="None")
-│   ├── environment.py               # Detect pre-mounted /content/drive/MyDrive in mount_google_drive()
-│   ├── tunnel.py                    # Support method="None", stage markers, detached server spawn
-│   └── cli.py                       # Add `serve-headless` and `download` subcommands
-├── scripts/
-│   └── remote_bootstrap.sh          # ~25-line thin launcher (repo sync + serve-headless --detach + tail log)
-├── tests/
-│   └── test_comfycolab.py           # Expand 24 existing tests with headless/pre-mount/CLI tests
-└── macos/
-    └── ComfyColab/
-        ├── Package.swift            # SwiftPM library (ComfyColabCore) + XCTest target (ComfyColabCoreTests) + App target
-        ├── project.yml              # XcodeGen spec for macOS 14+ .app bundle
-        ├── Sources/
-        │   ├── ComfyColabCore/
-        │   │   ├── Models/
-        │   │   │   ├── AppState.swift
-        │   │   │   ├── GPUConfig.swift
-        │   │   │   ├── AppSettings.swift
-        │   │   │   └── TelemetryModels.swift
-        │   │   └── Services/
-        │   │       ├── PreFlightService.swift
-        │   │       ├── PTYProcessRunner.swift
-        │   │       ├── PTYOutputParser.swift
-        │   │       ├── SSHCommandBuilder.swift
-        │   │       ├── ColabOrchestrator.swift
-        │   │       ├── TelemetryService.swift
-        │   │       └── IdleWatchdog.swift
-        │   └── ComfyColabApp/
-        │       ├── App/
-        │       │   ├── ComfyColabApp.swift
-        │       │   └── AppDelegate.swift
-        │       ├── Views/
-        │       │   ├── DashboardView.swift
-        │       │   ├── AuthPromptSheet.swift
-        │       │   ├── LogConsoleView.swift
-        │       │   ├── MenuBarView.swift
-        │       │   ├── SettingsView.swift
-        │       │   ├── ComfyWebView.swift
-        │       │   └── ModelDownloaderSheet.swift
-        │       └── Resources/
-        │           └── ComfyColab.entitlements
-        └── Tests/
-            └── ComfyColabCoreTests/
-                ├── ModelsAndStateTests.swift
-                ├── PreFlightServiceTests.swift
-                ├── PTYOutputParserTests.swift
-                ├── SSHCommandBuilderTests.swift
-                ├── ColabOrchestratorTests.swift
-                ├── TelemetryAndWatchdogTests.swift
-                └── WebViewPolicyTests.swift
+├── v1-colab-notebook/               # Preserved v1 Colab Notebook + Tailscale source tree (untouched)
+└── v2-macos-app/                    # v2 Headless Python Engine + macOS Native Liquid Glass App
+    ├── comfycolab/
+    │   ├── __init__.py              # Add launch_headless() reusing launch_setup() + run_comfyui(method="None")
+    │   ├── environment.py           # Detect pre-mounted /content/drive/MyDrive in mount_google_drive()
+    │   ├── tunnel.py                # Support method="None", stage markers, detached server spawn
+    │   └── cli.py                   # Add `serve-headless` and `download` subcommands
+    ├── scripts/
+    │   └── remote_bootstrap.sh      # Thin launcher (repo sync + serve-headless --detach + tail log)
+    ├── tests/
+    │   └── test_comfycolab.py       # 24 existing tests + headless/pre-mount/CLI tests
+    └── macos/
+        └── ComfyColab/
+            ├── Package.swift        # SwiftPM library (ComfyColabCore) + XCTest target (ComfyColabCoreTests) + App target
+            ├── scripts/
+            │   └── build_app.sh     # Zero-dependency Release .app bundle + Info.plist + codesign script
+            ├── Sources/
+            │   ├── ComfyColabCore/
+            │   │   ├── Models/
+            │   │   │   ├── AppState.swift
+            │   │   │   ├── GPUConfig.swift
+            │   │   │   ├── AppSettings.swift
+            │   │   │   ├── TelemetryModels.swift
+            │   │   │   └── AppStrings.swift     # VI primary / EN secondary UI localization
+            │   │   └── Services/
+            │   │       ├── PreFlightService.swift
+            │   │       ├── PTYProcessRunner.swift
+            │   │       ├── PTYOutputParser.swift
+            │   │       ├── SSHCommandBuilder.swift
+            │   │       ├── ColabOrchestrator.swift
+            │   │       ├── TelemetryService.swift
+            │   │       ├── IdleWatchdog.swift
+            │   │       └── WebViewNavigationHelper.swift
+            │   └── ComfyColabApp/
+            │       ├── App/
+            │       │   ├── ComfyColabApp.swift
+            │       │   └── AppDelegate.swift
+            │       ├── Theme/
+            │       │   └── LiquidGlassTheme.swift   # Dark Mode Only + Native macOS 26+ Liquid Glass & 14-15 fallback
+            │       ├── Views/
+            │       │   ├── DashboardView.swift
+            │       │   ├── AuthPromptSheet.swift
+            │       │   ├── LogConsoleView.swift
+            │       │   ├── MenuBarView.swift
+            │       │   ├── SettingsView.swift
+            │       │   ├── ComfyWebView.swift
+            │       │   └── ModelDownloaderSheet.swift
+            │       └── Resources/
+            │           ├── Info.plist
+            │           └── ComfyColab.entitlements
+            └── Tests/
+                └── ComfyColabCoreTests/
+                    ├── ModelsAndStateTests.swift
+                    ├── PreFlightServiceTests.swift
+                    ├── PTYOutputParserTests.swift
+                    ├── SSHCommandBuilderTests.swift
+                    ├── ColabOrchestratorTests.swift
+                    ├── TelemetryAndWatchdogTests.swift
+                    └── WebViewPolicyTests.swift
 ```
 
-**Structure Decision**: Hybrid monorepo preserving the existing root Python package (`comfycolab/`, `config/`, `scripts/`, `tests/`) while isolating the SwiftPM/Xcode macOS app under `macos/ComfyColab/`. Putting business logic in `ComfyColabCore` enables fast `swift test` execution without launching UI windows.
+**Structure Decision**: Dual-version monorepo separating untouched `v1-colab-notebook/` from active `v2-macos-app/`, with macOS business logic isolated in `ComfyColabCore` (`swift test`) and UI built strictly in Apple HIG Dark Mode + Liquid Glass (Vietnamese primary, English secondary).
 
 ## Phased Delivery Strategy
 

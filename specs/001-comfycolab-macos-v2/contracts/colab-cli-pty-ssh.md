@@ -31,18 +31,18 @@
 
 ---
 
-## 3. PTY Output Classification Contract (`PTYOutputParser`)
+## 3. PTY Output Classification Contract (`PTYOutputParser` — Verified on `google-colab-cli==0.8.1`)
 
 1. **Google OAuth URL Detection**:
    - Regex: `https://accounts\.google\.com/o/oauth2/[^\s\)\]]+`
-   - **Rule A (Initial Colab CLI Auth)**: When URL contains `token_usage=remote` OR output mentions `Enter authorization code` / `verification code` / `sdk.cloud.google.com/applicationdefaultauthcode.html` before `provisioning` succeeds → transition to `.waitingForColabAuth(authURL:)`.
-   - **Rule B (Drive Mount Auth)**: During `colab drivemount`, transition to `.waitingForDriveAuth(authURL:promptKind:deadline:)` (`deadline = now + 120s`).
-     - **No Duplicate Tab Rule**: Do **NOT** call `NSWorkspace.shared.open(url)` automatically when CLI output indicates it already opened the browser (or default to showing a manual "Mở lại link xác thực" button in `AuthPromptSheet`; only auto-open if CLI explicitly prints fallback/headless failure to launch browser, unless PoC shows CLI does not open it).
-     - **Prompt Kind**: Default `.pressEnter` when prompt asks to press `Enter` / continue; `.pasteCode` if prompt explicitly requests pasting an authorization code.
-2. **Error Pattern Matching**:
-   - `Already-active SSH session` or `HTTP 429` during `ssh` → `AppError.sshConcurrencyLimit429`
-   - `429` / `503` / `Resource Exhausted` / `Cannot connect to GPU backend` during `colab new` → `AppError.gpuUnavailable`
-   - `subscription` / `Pro` / `not eligible` / `unauthorized` on `ssh` or `A100`/`H100` → `AppError.freeTierRestricted`
-   - `mount failed` or `120s` deadline exceeded → `AppError.driveMountTimeout`
+   - **Rule A (Initial Colab CLI Auth — `auth.py:279-282`)**: Matches `"To authorize colab-cli, visit this URL"` / `"Enter the authorization code:"` or URL containing `token_usage=remote` → transition to `.waitingForColabAuth(authURL:)`. CLI does NOT open a browser automatically here, so the app opens the URL once via `NSWorkspace.shared.open`.
+   - **Rule B (Drive Mount Auth — `commands/automation.py:111-195`)**: During `colab drivemount`, matches `"REQUIRED: Google Drive Authorization needed."` / `"Press Enter after you have granted access..."` → transition to `.waitingForDriveAuth(authURL:promptKind:deadline:)` (`deadline = now + 120s`, `promptKind = .pressEnter`).
+     - **No Duplicate Tab Rule**: CLI calls `open_url_in_browser(uri)` and prints `"[colab] Opened the authorization page in your default browser."`. Only auto-open the URL from Swift if that confirmation line was **not** emitted.
+     - **Completion / Mismatch**: `"[colab] Credentials propagated. Resuming mount..."` signals auth passed; `"[colab] Drive credentials could not be propagated"` classifies as `AppError.colabAuthFailed` (account mismatch).
+2. **Error Pattern Matching (`session.py` + `ssh.py`)**:
+   - `"SSH session limit reached (HTTP 429)"` or `"Already-active SSH session (HTTP 429)"` → `AppError.sshConcurrencyLimit429` (recover on reconnect using `--force` in `ProxyCommand` after tearing down local process).
+   - `"Allocation refused (precondition failed)"` / `"Backend returned HTTP 502"` / `503` / `504` / `"timed out"` during `colab new` → `AppError.gpuUnavailable`
+   - `"Backend rejected accelerator"` / `"quota or entitlement"` / `"Forbidden (HTTP 403)"` → `AppError.freeTierRestricted`
+   - `"mount failed"` or `120s` deadline exceeded → `AppError.driveMountTimeout`
 3. **Teardown Discipline Before Reconnect**:
-   - Send `SIGTERM` to `ssh` child process group (`kill(-pid, SIGTERM)`), wait up to `3.0s`, send `SIGKILL` if still alive, wait `2.0s` cooldown so Colab backend releases the WebSocket SSH slot before spawning replacement tunnel.
+   - Send `SIGTERM` to `ssh` child process group (`kill(-pid, SIGTERM)`), wait up to `3.0s`, send `SIGKILL` if still alive, wait `2.0s` cooldown so Colab backend releases the WebSocket SSH slot before spawning replacement tunnel (passing `--force` when recovering from `HTTP 429` or abrupt disconnect).

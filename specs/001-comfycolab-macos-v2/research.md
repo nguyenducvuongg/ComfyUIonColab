@@ -61,3 +61,41 @@ In `comfycolab/environment.py:L120-L148`, `mount_google_drive()` unconditionally
 ### Decision 7: Pre-Implementation Empirical PoC Spike (Task 0)
 - **Decision**: Verify `google-colab-cli` (`uv tool install google-colab-cli`) against a real paid Colab account before locking Swift PTY regex patterns, recording verbatim `stdout`/`stderr` of `colab new`, first-time OAuth, `colab drivemount`, `colab sessions`, `colab status`, and `colab stop`.
 - **Rationale**: CLI prompt strings and `colab sessions` output formatting may shift across `google-colab-cli` minor releases; this machine currently has `uv`, `swift`, `xcodebuild`, `ssh`, `tailscale`, but neither `colab` nor `~/.ssh/id_ed25519`.
+
+---
+
+## 3. Task 0 Empirical PoC Findings (`google-colab-cli==0.8.1` & Xcode 27.2 SDK)
+
+**Local setup verified on 2026-12-06 (`arm64` macOS `27.3`, Swift `6.4.2`, Xcode `27.2`, SDK `27.2`):**
+- Installed `google-colab-cli==0.8.1` at `/Users/nguyenducvuong/.local/bin/colab`.
+- Created `~/.ssh/id_ed25519` + `.pub` (`~/.ssh` mode `0700`) and `~/.config/colab-cli/settings.json` (`{"enable_update_check": false}`).
+- Live `colab sessions < /dev/null` confirmed no stored Keychain OAuth token yet (user must interactively approve Google OAuth in browser on first launch).
+
+### Exact Verbatim Strings Observed in `google-colab-cli==0.8.1` (`colab_cli/` package)
+1. **First-run Colab OAuth2 (`auth.py:279-282` + live `colab sessions` output):**
+   - `To authorize colab-cli, visit this URL in any browser:` -> indented `https://accounts.google.com/o/oauth2/auth?...&token_usage=remote...` -> `After approving, Google will display an authorization code.` -> `Enter the authorization code: `
+   - **Important:** `colab` does **NOT** launch a browser during `_run_remote_flow`; the macOS app SHOULD open this URL once automatically.
+2. **`colab drivemount` (`commands/automation.py:111-195`):**
+   - `[colab] Intercepted Drive Auth Request. Connecting to ...`
+   - `[colab] REQUIRED: Google Drive Authorization needed.\nPlease visit:\n\n<uri>\n`
+   - Calls `open_url_in_browser(uri)` automatically; if successful, emits `[colab] Opened the authorization page in your default browser.`
+   - Reads `/dev/tty` with prompt: `Press Enter after you have granted access... `
+   - On success emits `[colab] Credentials propagated. Resuming mount...`; on account mismatch emits `[colab] Drive credentials could not be propagated`.
+3. **SSH & Reconnect (`commands/ssh.py:294-358, 840-894`):**
+   - Accepts `id_ed25519.pub` or `id_ecdsa.pub` ONLY (rejects RSA).
+   - Supports `--force` (`Kill all existing SSH sessions on the runtime before connecting. Use when a dead client causes HTTP 429 on reconnect.`) — hugely beneficial for reliable recovery!
+   - Exact 429 strings: `SSH session limit reached (HTTP 429):` and `Already-active SSH session (HTTP 429):`.
+   - Exact allocation failure strings (`commands/session.py:132-173`): `Allocation refused (precondition failed)`, `Backend rejected accelerator`, `Backend returned HTTP 502/503/504`, `[colab] Session READY.`
+4. **`colab sessions` & `~/.config/colab-cli/sessions.json` (`state.py:25-38`, `session.py:73-96`):**
+   - CLI line format: `[<name>] <endpoint> | Hardware: <X> | Shape: <Y> | Variant: <Z>[ | Status: <W>]`.
+   - Empty state: `[colab] No active sessions found on server.`
+   - `sessions.json` is a JSON dictionary keyed by session `name` with `token`, `url`, `endpoint`, `variant`, `accelerator`, `machine_shape`.
+
+### Apple SDK 27.2 Liquid Glass & Bundling Findings
+- **`xcodegen` is not installed** -> use SwiftPM (`swift build -c release`) + `scripts/build_app.sh` to assemble `build/ComfyColab.app` signed with `ComfyColab.entitlements`.
+- **Native Liquid Glass APIs verified in `SwiftUICore.swiftinterface` & `SwiftUI.swiftinterface`:**
+  - `@available(macOS 26.0, *) View.glassEffect(_ glass: Glass = .regular, in shape: some Shape = DefaultGlassEffectShape())`
+  - `@available(macOS 26.0, *) Glass` (`.regular`, `.clear`, `.identity`, `.tint(_:)`, `.interactive(_:)`)
+  - `@available(macOS 26.0, *) GlassEffectContainer(spacing:content:)`
+  - `@available(macOS 26.0, *) .buttonStyle(.glass)` (and `.buttonStyle(.glass(_:))` on `@available(macOS 26.1, *)`).
+  - Fallback for macOS `14.0...15.x`: dark smoked `.ultraThinMaterial` + specular hairline border.

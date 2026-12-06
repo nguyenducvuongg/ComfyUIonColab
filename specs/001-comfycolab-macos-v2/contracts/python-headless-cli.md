@@ -64,12 +64,12 @@ python3 -m comfycolab download \
 
 ---
 
-## 2. Remote Bootstrap Launcher (`scripts/remote_bootstrap.sh`)
+## 2. Remote Bootstrap Launcher (`v2-macos-app/scripts/remote_bootstrap.sh`)
 
 Executed as the remote payload over the single SSH connection:
 
 ```bash
-bash -lc 'curl -fsSL https://raw.githubusercontent.com/nguyenducvuongg/ComfyUIonColab/main/scripts/remote_bootstrap.sh | bash -s -- \
+bash -lc 'curl -fsSL https://raw.githubusercontent.com/nguyenducvuongg/ComfyUIonColab/main/v2-macos-app/scripts/remote_bootstrap.sh | bash -s -- \
   --drive-path "/content/drive/MyDrive/ComfyUI_Data" \
   --port 8188 \
   --update-nodes 1 \
@@ -81,9 +81,10 @@ bash -lc 'curl -fsSL https://raw.githubusercontent.com/nguyenducvuongg/ComfyUIon
 **Responsibilities (strictly thin):**
 1. Emit `[COMFYCOLAB_STAGE:REPO_SYNC]`.
 2. `git clone --depth 1` or `git fetch + reset --hard FETCH_HEAD` of `https://github.com/nguyenducvuongg/ComfyUIonColab.git` into `/content/ComfyUIonColab`.
-3. Check `/tmp/comfycolab_server.pid` + `curl -sf http://127.0.0.1:${PORT}/system_stats`:
+3. Resolve engine root dynamically: use `/content/ComfyUIonColab/v2-macos-app` if `comfycolab/` resides there, else `/content/ComfyUIonColab`.
+4. Check `/tmp/comfycolab_server.pid` + `curl -sf http://127.0.0.1:${PORT}/system_stats`:
    - If healthy (Re-attach scenario), emit `[COMFYCOLAB_STAGE:READY]` immediately and exec `tail -n 100 -F /tmp/comfyui.log`.
-   - Otherwise, run `PYTHONPATH=/content/ComfyUIonColab python3 -u -m comfycolab serve-headless --detach ...` and, upon exit `0`, exec `tail -n 100 -F /tmp/comfyui.log` so the SSH tunnel stays alive and streams live ComfyUI logs cleanly without binding ComfyUI's lifetime to the SSH TTY (`SIGHUP`).
+   - Otherwise, run `PYTHONPATH="${ENGINE_DIR}" python3 -u -m comfycolab serve-headless --detach ...` and, upon exit `0`, exec `tail -n 100 -F /tmp/comfyui.log` so the SSH tunnel stays alive and streams live ComfyUI logs cleanly without binding ComfyUI's lifetime to the SSH TTY (`SIGHUP`).
 
 ---
 

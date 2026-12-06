@@ -28,6 +28,7 @@ Persisted user preferences (`UserDefaults` JSON-encoded or per-key under `com.co
 | `useDriveBackup` | `Bool` | Default `true` |
 | `enableOutputToInputSync` | `Bool` | Default `true` |
 | `openMode` | `OpenMode` (`String`, `Codable`) | `externalBrowser` (MVP default) \| `embeddedWebView` |
+| `language` | `AppLanguage` (`String`, `Codable`, `CaseIterable`) | `vi` (default, Tiếng Việt chính) \| `en` (English phụ) |
 
 ### 1.3 `AppState`
 Canonical session lifecycle state machine (`Equatable`, `Sendable`).
