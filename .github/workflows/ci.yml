@@ -7,17 +7,20 @@ on:
     branches: [main]
 
 jobs:
-  verify:
+  verify-python:
     runs-on: ubuntu-latest
     strategy:
       matrix:
         python-version: ["3.10", "3.11", "3.12"]
+        version-dir: ["v1-colab-notebook", "v2-macos-app"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Compile Python modules
+      - name: Compile Python modules (${{ matrix.version-dir }})
+        working-directory: ${{ matrix.version-dir }}
         run: python -m py_compile comfycolab/*.py scripts/*.py tests/*.py
-      - name: Run unit tests
+      - name: Run unit tests (${{ matrix.version-dir }})
+        working-directory: ${{ matrix.version-dir }}
         run: python -m unittest discover -s tests -v
