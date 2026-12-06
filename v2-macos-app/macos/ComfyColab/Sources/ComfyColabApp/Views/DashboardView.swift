@@ -9,6 +9,7 @@ struct DashboardView: View {
     @State private var selectedGPU: GPUConfig = .default
     @State private var isLogDrawerExpanded: Bool = false
     @State private var isCheckingSessions: Bool = false
+    @State private var isModelDownloaderPresented: Bool = false
 
     private var language: AppLanguage {
         orchestrator.settings.language
@@ -81,6 +82,9 @@ struct DashboardView: View {
             )
         ) { presentation in
             AuthPromptSheet(presentation: presentation, orchestrator: orchestrator)
+        }
+        .sheet(isPresented: $isModelDownloaderPresented) {
+            ModelDownloaderSheet(orchestrator: orchestrator)
         }
     }
 
@@ -402,6 +406,22 @@ struct DashboardView: View {
                         }
                         .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
                     }
+
+                    Button {
+                        isModelDownloaderPresented = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            if orchestrator.isDownloadingModel {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.down.circle.fill")
+                            }
+                            Text(AppStrings.text(.downloaderButton, language: language))
+                        }
+                    }
+                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.indigoAccent)
+                    .disabled(orchestrator.isDownloadingModel || orchestrator.state == .stopping)
 
                     Button {
                         Task {

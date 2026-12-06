@@ -174,18 +174,38 @@ public enum AppStringKey: CaseIterable, Sendable {
 
     // Model Downloader
     case downloaderTitle
+    case downloaderSubtitle
     case downloaderButton
+    case downloaderModeLabel
     case downloaderModeSingle
     case downloaderModeBatch
     case downloaderUrlLabel
+    case downloaderUrlPlaceholder
     case downloaderFolderLabel
+    case downloaderCustomFolderOption
+    case downloaderCustomFolderLabel
+    case downloaderCustomFolderPlaceholder
     case downloaderCustomFilenameLabel
+    case downloaderCustomFilenamePlaceholder
+    case downloaderBatchHelp
     case downloaderBatchPlaceholder
+    case downloaderCredentialsTitle
     case downloaderCivitaiKeyLabel
+    case downloaderCivitaiKeyPlaceholder
     case downloaderHfTokenLabel
+    case downloaderHfTokenPlaceholder
     case downloaderSkipExisting
     case downloaderStartButton
+    case downloaderCancelDownloadButton
+    case downloaderCloseButton
     case downloaderTokenRedactedNote
+    case downloaderDownloadingStatus
+    case downloaderSuccessStatus
+    case downloaderValidationInvalidUrl
+    case downloaderValidationInvalidFilename
+    case downloaderValidationInvalidFolder
+    case downloaderValidationEmptyBatch
+    case downloaderSessionNotReadyNote
 
     // Log Console
     case logConsoleTitle
@@ -387,18 +407,38 @@ public enum AppStrings {
         case .webViewOK: return "Đồng ý"
 
         case .downloaderTitle: return "Tải mô hình AI vào Google Drive"
+        case .downloaderSubtitle: return "Tải trực tiếp vào MyDrive/ComfyUI_Data/models qua kết nối SSH đang hoạt động."
         case .downloaderButton: return "Tải Model"
+        case .downloaderModeLabel: return "Chế độ tải"
         case .downloaderModeSingle: return "Đơn lẻ"
         case .downloaderModeBatch: return "Hàng loạt"
         case .downloaderUrlLabel: return "Đường dẫn tải (URL)"
+        case .downloaderUrlPlaceholder: return "https://civitai.com/api/download/models/... hoặc https://huggingface.co/..."
         case .downloaderFolderLabel: return "Danh mục thư mục"
+        case .downloaderCustomFolderOption: return "Thư mục tùy chỉnh..."
+        case .downloaderCustomFolderLabel: return "Tên thư mục tùy chỉnh"
+        case .downloaderCustomFolderPlaceholder: return "Ví dụ: diffusion_models hoặc custom_models"
         case .downloaderCustomFilenameLabel: return "Tên tệp tùy chọn (không bắt buộc)"
-        case .downloaderBatchPlaceholder: return "[checkpoints]\nhttps://example.com/model.safetensors | custom_name.safetensors"
+        case .downloaderCustomFilenamePlaceholder: return "Để trống để tự động nhận diện từ URL"
+        case .downloaderBatchHelp: return "Mỗi dòng một mục dạng `folder | url | filename` (hoặc nhóm `[folder]` và `url | filename`)."
+        case .downloaderBatchPlaceholder: return "checkpoints | https://example.com/model.safetensors | custom_name.safetensors\nloras | https://example.com/lora.safetensors"
+        case .downloaderCredentialsTitle: return "Khóa API & Token (tùy chọn)"
         case .downloaderCivitaiKeyLabel: return "CivitAI API Key (tùy chọn)"
+        case .downloaderCivitaiKeyPlaceholder: return "Nhập CivitAI API Key..."
         case .downloaderHfTokenLabel: return "HuggingFace Token (tùy chọn)"
+        case .downloaderHfTokenPlaceholder: return "Nhập HuggingFace Token (hf_...)..."
         case .downloaderSkipExisting: return "Bỏ qua nếu tệp đã tồn tại"
         case .downloaderStartButton: return "Bắt đầu tải lên Drive"
+        case .downloaderCancelDownloadButton: return "Hủy tải"
+        case .downloaderCloseButton: return "Đóng"
         case .downloaderTokenRedactedNote: return "API key và token được truyền an toàn và luôn được ẩn khỏi nhật ký."
+        case .downloaderDownloadingStatus: return "Đang tải mô hình vào Google Drive..."
+        case .downloaderSuccessStatus: return "Tải mô hình hoàn tất!"
+        case .downloaderValidationInvalidUrl: return "Vui lòng nhập URL http:// hoặc https:// hợp lệ."
+        case .downloaderValidationInvalidFilename: return "Tên tệp không được chứa `/`, `\\`, xuống dòng hoặc `.` / `..`."
+        case .downloaderValidationInvalidFolder: return "Vui lòng nhập tên thư mục đích hợp lệ."
+        case .downloaderValidationEmptyBatch: return "Vui lòng nhập ít nhất một dòng chứa URL http:// hoặc https:// hợp lệ."
+        case .downloaderSessionNotReadyNote: return "Cần phiên Colab ở trạng thái Sẵn sàng để bắt đầu tải."
 
         case .logConsoleTitle: return "Nhật ký hệ thống"
         case .logConsoleClear: return "Xóa nhật ký"
@@ -588,18 +628,38 @@ public enum AppStrings {
         case .webViewOK: return "OK"
 
         case .downloaderTitle: return "Download AI Models to Google Drive"
+        case .downloaderSubtitle: return "Stream directly into MyDrive/ComfyUI_Data/models over the active SSH tunnel."
         case .downloaderButton: return "Download Models"
+        case .downloaderModeLabel: return "Download Mode"
         case .downloaderModeSingle: return "Single URL"
         case .downloaderModeBatch: return "Batch List"
         case .downloaderUrlLabel: return "Model Download URL"
+        case .downloaderUrlPlaceholder: return "https://civitai.com/api/download/models/... or https://huggingface.co/..."
         case .downloaderFolderLabel: return "Target Folder Category"
+        case .downloaderCustomFolderOption: return "Custom folder..."
+        case .downloaderCustomFolderLabel: return "Custom Folder Name"
+        case .downloaderCustomFolderPlaceholder: return "e.g., diffusion_models or custom_models"
         case .downloaderCustomFilenameLabel: return "Custom Filename (optional)"
-        case .downloaderBatchPlaceholder: return "[checkpoints]\nhttps://example.com/model.safetensors | custom_name.safetensors"
+        case .downloaderCustomFilenamePlaceholder: return "Leave empty to auto-detect from URL"
+        case .downloaderBatchHelp: return "One entry per line as `folder | url | filename` (or `[folder]` headers with `url | filename`)."
+        case .downloaderBatchPlaceholder: return "checkpoints | https://example.com/model.safetensors | custom_name.safetensors\nloras | https://example.com/lora.safetensors"
+        case .downloaderCredentialsTitle: return "API Keys & Tokens (optional)"
         case .downloaderCivitaiKeyLabel: return "CivitAI API Key (optional)"
+        case .downloaderCivitaiKeyPlaceholder: return "Enter CivitAI API Key..."
         case .downloaderHfTokenLabel: return "HuggingFace Token (optional)"
+        case .downloaderHfTokenPlaceholder: return "Enter HuggingFace Token (hf_...)..."
         case .downloaderSkipExisting: return "Skip if file already exists"
         case .downloaderStartButton: return "Start Download to Drive"
+        case .downloaderCancelDownloadButton: return "Cancel Download"
+        case .downloaderCloseButton: return "Close"
         case .downloaderTokenRedactedNote: return "API keys and tokens are transmitted securely and redacted from all logs."
+        case .downloaderDownloadingStatus: return "Downloading model into Google Drive..."
+        case .downloaderSuccessStatus: return "Model download completed!"
+        case .downloaderValidationInvalidUrl: return "Please enter a valid http:// or https:// URL."
+        case .downloaderValidationInvalidFilename: return "Filename must not contain `/`, `\\`, newlines, or `.` / `..`."
+        case .downloaderValidationInvalidFolder: return "Please enter a valid target folder name."
+        case .downloaderValidationEmptyBatch: return "Please enter at least one line with a valid http:// or https:// URL."
+        case .downloaderSessionNotReadyNote: return "Colab session must be Ready to start downloading."
 
         case .logConsoleTitle: return "Live System Logs"
         case .logConsoleClear: return "Clear Logs"

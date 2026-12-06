@@ -151,5 +151,35 @@ final class ModelsAndStateTests: XCTestCase {
             batchText: "[loras]\nhttps://example.com/a.safetensors"
         )
         XCTAssertTrue(validBatch.isValid)
+
+        XCTAssertEqual(ModelDownloadRequest.canonicalFolders.count, 37)
+        XCTAssertTrue(ModelDownloadRequest.canonicalFolders.contains("checkpoints"))
+        XCTAssertTrue(ModelDownloadRequest.canonicalFolders.contains("SEEDVR2"))
+        XCTAssertTrue(ModelDownloadRequest.canonicalFolders.contains("ltx_video"))
+
+        let pipeBatch = """
+        loras | https://example.com/a.safetensors | my_lora.safetensors
+        models/vae | https://example.com/ae.safetensors
+        """
+        XCTAssertEqual(ModelDownloadRequest.validBatchEntryCount(in: pipeBatch), 2)
+        let normalizedPipe = ModelDownloadRequest.normalizedBatchText(pipeBatch)
+        XCTAssertEqual(
+            normalizedPipe,
+            "[loras]\nhttps://example.com/a.safetensors | my_lora.safetensors\n[models/vae]\nhttps://example.com/ae.safetensors"
+        )
+
+        let downloadErrors: [ModelDownloadError] = [
+            .sessionNotReady,
+            .controlSocketUnavailable,
+            .downloadAlreadyInProgress,
+            .invalidRequest,
+            .cancelled,
+            .commandFailed(exitCode: 1, detail: "aria2c error")
+        ]
+        for err in downloadErrors {
+            XCTAssertFalse(err.localizedMessage(language: .vi).isEmpty)
+            XCTAssertFalse(err.localizedMessage(language: .en).isEmpty)
+            XCTAssertNotNil(err.errorDescription)
+        }
     }
 }

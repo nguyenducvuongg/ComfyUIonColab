@@ -1566,6 +1566,206 @@ final class ColabOrchestratorTests: XCTestCase {
         await reconnectTask.value
     }
 
+    func testRunModelDownloadUsesControlMasterSocketAndRedactsAllSecrets() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let recorder = LockedRecorder()
+        let ptyFactory = MockTunnelFactory(
+            recorder: recorder,
+            spawnHandler: { id, _, _, handle in
+                if id == 2 {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(25)) {
+                        handle.emitOutput("🚀 Downloading https://civitai.com/api/download/models/123?token=url'secret\n")
+                        handle.emitOutput("CIVITAI_API_KEY='civ'\\''secret' HF_TOKEN='hf'\\''secret'\n")
+                        handle.emitOutput("🎉 Tải xuống thành công!\n")
+                        handle.finish(exitCode: 0)
+                    }
+                }
+            }
+        )
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: ptyFactory,
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            autoOpenBrowserOnReady: false
+        )
+
+        // Non-.ready state must reject without spawning any ssh command.
+        let sampleRequest = ModelDownloadRequest(
+            mode: .single,
+            url: "https://civitai.com/api/download/models/123?token=url'secret",
+            folder: "loras",
+            customFilename: "style.safetensors",
+            civitaiApiKey: "civ'secret",
+            hfToken: "hf'secret",
+            skipExisting: true
+        )
+        do {
+            try await orchestrator.runModelDownload(sampleRequest)
+            XCTFail("Expected non-.ready runModelDownload to throw")
+        } catch let error as ModelDownloadError {
+            XCTAssertEqual(error, .sessionNotReady)
+        }
+        XCTAssertTrue(recorder.spawnedCommands.isEmpty)
+
+        await orchestrator.seedReadyStateForTesting(localPort: 8188, sessionName: "comfy-app")
+        XCTAssertEqual(recorder.spawnedCommands.count, 1)
+
+        try await orchestrator.runModelDownload(sampleRequest)
+
+        // Must spawn /usr/bin/ssh using ControlMaster=no & ControlPath, never `colab ssh --proxy-mode`.
+        XCTAssertEqual(recorder.spawnedCommands.count, 2)
+        let downloadSpawn = recorder.spawnedCommands[1]
+        XCTAssertEqual(downloadSpawn.executable, SSHCommandBuilder.sshExecutableURL.path)
+        XCTAssertTrue(downloadSpawn.arguments.contains("ControlMaster=no"))
+        XCTAssertTrue(downloadSpawn.arguments.contains("ControlPath=\(SSHCommandBuilder.defaultControlPath(sessionName: "comfy-app"))"))
+        XCTAssertFalse(downloadSpawn.arguments.contains { $0.contains("ProxyCommand") })
+        XCTAssertFalse(downloadSpawn.arguments.contains { $0.contains("--proxy-mode") })
+        XCTAssertFalse(downloadSpawn.arguments.contains { $0.contains("colab ssh") })
+
+        let isDownloadingAfter = await orchestrator.isDownloadingModel
+        let finalState = await orchestrator.state
+        let logsSnapshot = await orchestrator.logs
+        let downloadLogsSnapshot = await orchestrator.modelDownloadLogs
+        XCTAssertFalse(isDownloadingAfter)
+        XCTAssertEqual(finalState, .ready(localURL: URL(string: "http://127.0.0.1:8188")!))
+
+        let joinedLogs = (logsSnapshot + downloadLogsSnapshot).joined(separator: "\n")
+        for leaked in ["civ'secret", "hf'secret", "url'secret", "secret"] {
+            XCTAssertFalse(joinedLogs.contains(leaked), "Found leaked secret '\(leaked)' in logs: \(joinedLogs)")
+        }
+        XCTAssertTrue(joinedLogs.contains("Tải xuống thành công"))
+    }
+
+    func testRunModelDownloadGuardsConcurrentDownloadsHandlesFailureAndStopSessionCancellation() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let recorder = LockedRecorder()
+        let ptyFactory = MockTunnelFactory(recorder: recorder)
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: ptyFactory,
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            autoOpenBrowserOnReady: false
+        )
+
+        await orchestrator.seedReadyStateForTesting(localPort: 8188, sessionName: "comfy-app")
+        let req = ModelDownloadRequest(
+            mode: .single,
+            url: "https://example.com/model.safetensors",
+            folder: "checkpoints",
+            civitaiApiKey: "top'secret",
+            skipExisting: true
+        )
+
+        // 1. Start first download and verify concurrent second call is rejected cleanly.
+        let firstTask = Task { @MainActor in
+            try await orchestrator.runModelDownload(req)
+        }
+        let startedFirst = await waitUntil(timeoutSeconds: 2.0) {
+            orchestrator.isDownloadingModel && ptyFactory.spawnedHandles.count == 2
+        }
+        XCTAssertTrue(startedFirst)
+
+        do {
+            try await orchestrator.runModelDownload(req)
+            XCTFail("Expected concurrent runModelDownload to throw")
+        } catch let error as ModelDownloadError {
+            XCTAssertEqual(error, .downloadAlreadyInProgress)
+        }
+        XCTAssertEqual(ptyFactory.spawnedHandles.count, 2)
+
+        // Fail first download with non-zero exit code and ensure session stays .ready.
+        let firstDownloadHandle = ptyFactory.spawnedHandles[1]
+        firstDownloadHandle.emitOutput("❌ Download failed for token=top'secret\n")
+        firstDownloadHandle.finish(exitCode: 1)
+
+        do {
+            try await firstTask.value
+            XCTFail("Expected commandFailed error")
+        } catch let error as ModelDownloadError {
+            guard case .commandFailed(let exitCode, let detail) = error else {
+                return XCTFail("Expected commandFailed, got \(error)")
+            }
+            XCTAssertEqual(exitCode, 1)
+            XCTAssertFalse(detail.contains("top'secret"))
+            XCTAssertFalse(detail.contains("secret"))
+        }
+
+        let stateAfterFailure = await orchestrator.state
+        let downloadingAfterFailure = await orchestrator.isDownloadingModel
+        XCTAssertEqual(stateAfterFailure, .ready(localURL: URL(string: "http://127.0.0.1:8188")!))
+        XCTAssertFalse(downloadingAfterFailure)
+
+        // 2. Start second download and verify stopSession() cancels it cleanly without clobbering .idle.
+        let secondTask = Task { @MainActor in
+            try await orchestrator.runModelDownload(req)
+        }
+        let startedSecond = await waitUntil(timeoutSeconds: 2.0) {
+            orchestrator.isDownloadingModel && ptyFactory.spawnedHandles.count == 3
+        }
+        XCTAssertTrue(startedSecond)
+
+        await orchestrator.stopSession()
+
+        do {
+            try await secondTask.value
+            XCTFail("Expected cancellation when stopSession() interrupts download")
+        } catch let error as ModelDownloadError {
+            XCTAssertEqual(error, .cancelled)
+        }
+
+        let stateAfterStop = await orchestrator.state
+        let downloadingAfterStop = await orchestrator.isDownloadingModel
+        XCTAssertEqual(stateAfterStop, .idle)
+        XCTAssertFalse(downloadingAfterStop)
+    }
+
+    func testCancelModelDownloadPreservesReadySessionState() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let ptyFactory = MockTunnelFactory()
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: ptyFactory,
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            autoOpenBrowserOnReady: false
+        )
+
+        await orchestrator.seedReadyStateForTesting(localPort: 8188, sessionName: "comfy-app")
+        let req = ModelDownloadRequest(
+            mode: .single,
+            url: "https://example.com/model.safetensors",
+            folder: "checkpoints"
+        )
+
+        let task = Task { @MainActor in
+            try await orchestrator.runModelDownload(req)
+        }
+        let started = await waitUntil(timeoutSeconds: 2.0) {
+            orchestrator.isDownloadingModel && ptyFactory.spawnedHandles.count == 2
+        }
+        XCTAssertTrue(started)
+
+        await orchestrator.cancelModelDownload()
+
+        do {
+            try await task.value
+            XCTFail("Expected cancelModelDownload to throw .cancelled")
+        } catch let error as ModelDownloadError {
+            XCTAssertEqual(error, .cancelled)
+        }
+
+        let stateAfterCancel = await orchestrator.state
+        let downloadingAfterCancel = await orchestrator.isDownloadingModel
+        XCTAssertEqual(stateAfterCancel, .ready(localURL: URL(string: "http://127.0.0.1:8188")!))
+        XCTAssertFalse(downloadingAfterCancel)
+    }
+
     private func waitUntil(timeoutSeconds: TimeInterval, predicate: @escaping @MainActor () async -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeoutSeconds)
         while Date() < deadline {

@@ -188,4 +188,122 @@ final class SSHCommandBuilderTests: XCTestCase {
         XCTAssertFalse(batchRedacted.contains("hf_abc123"))
         XCTAssertTrue(batchRedacted.contains("token=***"))
     }
+
+    func testBuildControlCommandArgumentsAndDefaultControlPath() {
+        let controlPath = SSHCommandBuilder.defaultControlPath(sessionName: "comfy app/v2:test")
+        XCTAssertTrue(controlPath.hasPrefix("/tmp/comfycolab-"))
+        XCTAssertTrue(controlPath.hasSuffix(".sock"))
+        XCTAssertLessThan(controlPath.utf8.count, 104)
+        XCTAssertFalse(controlPath.contains(" "))
+        XCTAssertFalse(controlPath.dropFirst("/tmp/".count).contains("/"))
+
+        let fallbackPath = SSHCommandBuilder.defaultControlPath(sessionName: "")
+        XCTAssertEqual(fallbackPath, "/tmp/comfycolab-comfy-app.sock")
+
+        let args = SSHCommandBuilder.buildControlCommandArguments(
+            controlPath: controlPath,
+            remoteCommand: "bash -lc 'echo ready'"
+        )
+        XCTAssertEqual(
+            args,
+            [
+                "-T",
+                "-o", "ControlMaster=no",
+                "-o", "ControlPath=\(controlPath)",
+                "root@colab-runtime",
+                "bash -lc 'echo ready'"
+            ]
+        )
+        XCTAssertFalse(args.contains { $0.contains("ProxyCommand") })
+        XCTAssertFalse(args.contains { $0.contains("--proxy-mode") })
+    }
+
+    func testRedactedLogPreviewFullyRedactsSecretsContainingSingleQuotes() {
+        let trickyCivitai = "abc'def'ghi"
+        let trickyHF = "hf_head'tail_secret"
+        let trickyURLToken = "qtok'secret'tail"
+
+        let req = ModelDownloadRequest(
+            mode: .single,
+            url: "https://civitai.com/api/download/models/987?token=\(trickyURLToken)&format=SafeTensor",
+            folder: "loras",
+            customFilename: "style.safetensors",
+            civitaiApiKey: trickyCivitai,
+            hfToken: trickyHF,
+            skipExisting: true
+        )
+
+        let cmd = SSHCommandBuilder.buildDownloadCommand(
+            request: req,
+            driveDataPath: "/content/drive/MyDrive/ComfyUI_Data"
+        )
+
+        // Auto-redaction without passing `secrets:` must strip the entire quoted value including tails after `'`.
+        let autoRedacted = SSHCommandBuilder.redactedLogPreview(cmd)
+        for leakedFragment in ["abc", "def", "ghi", "hf_head", "tail_secret", "qtok", "secret", "tail"] {
+            XCTAssertFalse(
+                autoRedacted.contains(leakedFragment),
+                "Leaked fragment '\(leakedFragment)' in autoRedacted: \(autoRedacted)"
+            )
+        }
+        XCTAssertTrue(autoRedacted.contains("CIVITAI_API_KEY=***"))
+        XCTAssertTrue(autoRedacted.contains("HF_TOKEN=***"))
+        XCTAssertTrue(autoRedacted.contains("token=***"))
+        XCTAssertTrue(autoRedacted.contains("--folder '\\''loras'\\''"))
+        XCTAssertTrue(autoRedacted.contains("&format=SafeTensor"))
+
+        // Convenience overload for ModelDownloadRequest must also redact everything.
+        let reqRedacted = SSHCommandBuilder.redactedLogPreview(
+            for: req,
+            driveDataPath: "/content/drive/MyDrive/ComfyUI_Data"
+        )
+        for leakedFragment in ["abc", "def", "ghi", "hf_head", "tail_secret", "qtok", "secret", "tail"] {
+            XCTAssertFalse(reqRedacted.contains(leakedFragment))
+        }
+
+        // Explicit `secrets:` must redact raw, 1x-escaped, and 2x-escaped forms plus Bearer headers.
+        let bearerAndRaw = "Authorization: Bearer \(trickyHF) raw=\(trickyCivitai) escaped=abc'\\''def'\\''ghi"
+        let explicitRedacted = SSHCommandBuilder.redactedLogPreview(
+            bearerAndRaw,
+            secrets: [trickyCivitai, trickyHF]
+        )
+        for leakedFragment in ["abc", "def", "ghi", "hf_head", "tail_secret"] {
+            XCTAssertFalse(explicitRedacted.contains(leakedFragment))
+        }
+        XCTAssertTrue(explicitRedacted.contains("Authorization: Bearer ***"))
+    }
+
+    func testBuildDownloadCommandBatchNormalizesPipeFolderSyntaxAndEscapesQuotes() {
+        let req = ModelDownloadRequest(
+            mode: .batch,
+            batchText: """
+            loras | https://civitai.com/api/download/models/42?token=pipe'secret | my 'cool' lora.safetensors
+            models/vae | https://huggingface.co/org/vae/resolve/main/ae.safetensors
+            """,
+            civitaiApiKey: "civitai_priv'key_99",
+            hfToken: "hf_priv'tok_88",
+            skipExisting: false
+        )
+
+        let cmd = SSHCommandBuilder.buildDownloadCommand(
+            request: req,
+            driveDataPath: "/content/drive/MyDrive/ComfyUI_Data"
+        )
+        XCTAssertTrue(cmd.hasPrefix("bash -lc '"))
+        XCTAssertTrue(cmd.contains("--batch-file"))
+        XCTAssertTrue(cmd.contains("--no-skip-existing"))
+        XCTAssertTrue(cmd.contains("[loras]"))
+        XCTAssertTrue(cmd.contains("[models/vae]"))
+
+        let redacted = SSHCommandBuilder.redactedLogPreview(for: req)
+        XCTAssertFalse(redacted.contains("pipe"))
+        XCTAssertFalse(redacted.contains("secret"))
+        XCTAssertFalse(redacted.contains("civitai_priv"))
+        XCTAssertFalse(redacted.contains("key_99"))
+        XCTAssertFalse(redacted.contains("hf_priv"))
+        XCTAssertFalse(redacted.contains("tok_88"))
+        XCTAssertTrue(redacted.contains("token=***"))
+        XCTAssertTrue(redacted.contains("CIVITAI_API_KEY=***"))
+        XCTAssertTrue(redacted.contains("HF_TOKEN=***"))
+    }
 }

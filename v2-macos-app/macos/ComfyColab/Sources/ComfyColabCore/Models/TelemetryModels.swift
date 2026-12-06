@@ -152,4 +152,169 @@ public struct ModelDownloadRequest: Equatable, Codable, Sendable {
         }
         return true
     }
+
+    /// Canonical ComfyUI model folder names synchronized with `v2-macos-app/config/model_folders.json`.
+    public static let canonicalFolders: [String] = [
+        "checkpoints",
+        "loras",
+        "vae",
+        "clip",
+        "clip_vision",
+        "controlnet",
+        "diffusion_models",
+        "unet",
+        "upscale_models",
+        "ipadapter",
+        "embeddings",
+        "style_models",
+        "animatediff_models",
+        "audio_encoders",
+        "model_patches",
+        "text_encoders",
+        "detection",
+        "latent_upscale_models",
+        "videodepthanything",
+        "frame_interpolation",
+        "photomaker",
+        "insightface",
+        "facerestore_models",
+        "SEEDVR2",
+        "background_removal",
+        "rembg",
+        "birefnet",
+        "rmbg",
+        "inspyrenet",
+        "modnet",
+        "flux",
+        "sdxl",
+        "sana",
+        "wan",
+        "hunyuan_video",
+        "cogvideox",
+        "ltx_video"
+    ]
+
+    /// Normalizes both `folder | url | filename` and `[folder]\nurl | filename` batch lines for `comfycolab download --batch-file`.
+    public static func normalizedBatchText(_ rawBatchText: String) -> String {
+        let rawLines = rawBatchText
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+
+        var normalizedLines: [String] = []
+        var activeSectionFolder: String?
+
+        for rawLine in rawLines {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                continue
+            }
+            if trimmed.hasPrefix("#") {
+                normalizedLines.append(trimmed)
+                continue
+            }
+            if trimmed.hasPrefix("[") && trimmed.hasSuffix("]") {
+                let sectionName = String(trimmed.dropFirst().dropLast())
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !sectionName.isEmpty {
+                    activeSectionFolder = sectionName
+                }
+                normalizedLines.append(trimmed)
+                continue
+            }
+
+            let parts = trimmed
+                .split(separator: "|", omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+            if parts.count >= 2,
+               !parts[0].isEmpty,
+               !isValidHTTPURL(parts[0]),
+               isValidHTTPURL(parts[1]) {
+                let folder = parts[0]
+                let url = parts[1]
+                let filename = parts.count >= 3 ? parts[2] : ""
+                if activeSectionFolder?.caseInsensitiveCompare(folder) != .orderedSame {
+                    normalizedLines.append("[\(folder)]")
+                    activeSectionFolder = folder
+                }
+                if filename.isEmpty {
+                    normalizedLines.append(url)
+                } else {
+                    normalizedLines.append("\(url) | \(filename)")
+                }
+            } else {
+                normalizedLines.append(trimmed)
+            }
+        }
+
+        return normalizedLines.joined(separator: "\n")
+    }
+
+    /// Counts valid HTTP(S) download entries in `rawBatchText` across both supported batch formats.
+    public static func validBatchEntryCount(in rawBatchText: String) -> Int {
+        let normalized = normalizedBatchText(rawBatchText)
+        return normalized
+            .components(separatedBy: "\n")
+            .reduce(into: 0) { count, line in
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty,
+                      !trimmed.hasPrefix("#"),
+                      !(trimmed.hasPrefix("[") && trimmed.hasSuffix("]")) else {
+                    return
+                }
+                let firstField = trimmed
+                    .split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+                    .first?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if isValidHTTPURL(firstField) {
+                    count += 1
+                }
+            }
+    }
+}
+
+/// Typed errors emitted by `ColabOrchestrator.runModelDownload(_:)`.
+public enum ModelDownloadError: Error, Equatable, LocalizedError, Sendable {
+    case sessionNotReady
+    case controlSocketUnavailable
+    case downloadAlreadyInProgress
+    case invalidRequest
+    case cancelled
+    case commandFailed(exitCode: Int32, detail: String)
+
+    public func localizedMessage(language: AppLanguage) -> String {
+        switch (self, language) {
+        case (.sessionNotReady, .vi):
+            return "Phiên Colab chưa sẵn sàng để tải mô hình."
+        case (.sessionNotReady, .en):
+            return "Colab session is not ready for model downloads."
+        case (.controlSocketUnavailable, .vi):
+            return "Không tìm thấy kênh điều khiển SSH dùng chung (ControlMaster)."
+        case (.controlSocketUnavailable, .en):
+            return "Shared SSH ControlMaster socket is unavailable."
+        case (.downloadAlreadyInProgress, .vi):
+            return "Đang có tác vụ tải mô hình khác chạy trên phiên này."
+        case (.downloadAlreadyInProgress, .en):
+            return "Another model download is already running on this session."
+        case (.invalidRequest, .vi):
+            return "Thông tin tải mô hình không hợp lệ."
+        case (.invalidRequest, .en):
+            return "Model download request parameters are invalid."
+        case (.cancelled, .vi):
+            return "Tác vụ tải mô hình đã bị hủy."
+        case (.cancelled, .en):
+            return "Model download was cancelled."
+        case (.commandFailed(let exitCode, let detail), .vi):
+            let suffix = detail.isEmpty ? "" : " (\(detail))"
+            return "Tải mô hình thất bại (mã thoát \(exitCode))\(suffix)"
+        case (.commandFailed(let exitCode, let detail), .en):
+            let suffix = detail.isEmpty ? "" : " (\(detail))"
+            return "Model download failed (exit code \(exitCode))\(suffix)"
+        }
+    }
+
+    public var errorDescription: String? {
+        localizedMessage(language: .vi)
+    }
 }

@@ -386,6 +386,9 @@ public final class ColabOrchestrator: ObservableObject {
     @Published public private(set) var activeLocalPort: Int?
     @Published public private(set) var activeLocalURL: URL?
     @Published public private(set) var preFlightReport: PreFlightReport?
+    @Published public private(set) var isDownloadingModel: Bool = false
+    @Published public private(set) var modelDownloadStatus: String?
+    @Published public private(set) var modelDownloadLogs: [String] = []
     @Published public var settings: AppSettings
 
     /// True whenever a remote VM may still be running and incurring Compute Units, including mid-session errors.
@@ -418,6 +421,10 @@ public final class ColabOrchestrator: ObservableObject {
     private var activeInteractiveHandleToken: UUID?
     private var activeTunnelHandle: (any PTYHandleProtocol)?
     private var activeTunnelGeneration: UInt64 = 0
+    private var activeControlPath: String?
+    private var activeDownloadHandle: (any PTYHandleProtocol)?
+    private var activeDownloadToken: UUID?
+    private var cancelledDownloadTokens: Set<UUID> = []
     private var sessionGeneration: UInt64 = 0
     private var activeOperationToken: UUID?
     private var activeGPUConfig: GPUConfig = .default
@@ -795,6 +802,158 @@ public final class ColabOrchestrator: ObservableObject {
         }
     }
 
+    /// Executes `python3 -u -m comfycolab download` over the existing SSH `ControlMaster` socket without opening a duplicate `colab ssh`.
+    public func runModelDownload(_ request: ModelDownloadRequest) async throws {
+        guard case .ready = state else {
+            throw ModelDownloadError.sessionNotReady
+        }
+        guard request.isValid else {
+            throw ModelDownloadError.invalidRequest
+        }
+        if case .batch = request.mode, ModelDownloadRequest.validBatchEntryCount(in: request.batchText) == 0 {
+            throw ModelDownloadError.invalidRequest
+        }
+        guard !isDownloadingModel else {
+            throw ModelDownloadError.downloadAlreadyInProgress
+        }
+        guard let controlPath = activeControlPath,
+              !controlPath.isEmpty,
+              activeTunnelHandle != nil else {
+            throw ModelDownloadError.controlSocketUnavailable
+        }
+        if ptyRunner is PTYProcessRunner,
+           !FileManager.default.fileExists(atPath: controlPath) {
+            throw ModelDownloadError.controlSocketUnavailable
+        }
+
+        let downloadToken = UUID()
+        let expectedGeneration = sessionGeneration
+        let secrets = SSHCommandBuilder.extractedSecrets(from: request)
+        let remoteCommand = SSHCommandBuilder.buildDownloadCommand(
+            request: request,
+            driveDataPath: settings.driveDataPath
+        )
+        let sshArgs = SSHCommandBuilder.buildControlCommandArguments(
+            controlPath: controlPath,
+            remoteCommand: remoteCommand
+        )
+        let redactedCommandPreview = SSHCommandBuilder.redactedLogPreview(remoteCommand, secrets: secrets)
+
+        isDownloadingModel = true
+        modelDownloadLogs.removeAll()
+        modelDownloadStatus = AppStrings.text(.downloaderDownloadingStatus, language: settings.language)
+
+        defer {
+            if activeDownloadToken == downloadToken {
+                activeDownloadHandle = nil
+                activeDownloadToken = nil
+            }
+            cancelledDownloadTokens.remove(downloadToken)
+            isDownloadingModel = false
+        }
+
+        appendLog("[ModelDownloader] Executing via ControlMaster (\(controlPath)): \(redactedCommandPreview)", secrets: secrets)
+
+        let streamPair = AsyncStream.makeStream(of: String.self)
+        let handle: any PTYHandleProtocol
+        do {
+            handle = try ptyRunner.spawn(
+                executableURL: SSHCommandBuilder.sshExecutableURL,
+                arguments: sshArgs,
+                environment: nil
+            ) { chunk in
+                streamPair.continuation.yield(chunk)
+            }
+        } catch {
+            let detail = SSHCommandBuilder.redactedLogPreview(error.localizedDescription, secrets: secrets)
+            modelDownloadStatus = detail
+            appendLog("[ModelDownloader] Failed to spawn SSH ControlMaster command: \(detail)", secrets: secrets)
+            throw ModelDownloadError.commandFailed(exitCode: -1, detail: detail)
+        }
+
+        activeDownloadHandle = handle
+        activeDownloadToken = downloadToken
+
+        var recentRedactedLines: [String] = []
+        let consumerTask = Task { @MainActor in
+            for await chunk in streamPair.stream {
+                let cleaned = PTYOutputParser.stripANSI(chunk)
+                let redacted = SSHCommandBuilder.redactedLogPreview(cleaned, secrets: secrets)
+                let lines = redacted
+                    .split(whereSeparator: \.isNewline)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                guard !lines.isEmpty else { continue }
+
+                appendLog(redacted, secrets: secrets)
+                modelDownloadLogs.append(contentsOf: lines)
+                if modelDownloadLogs.count > 200 {
+                    modelDownloadLogs.removeFirst(modelDownloadLogs.count - 200)
+                }
+                recentRedactedLines.append(contentsOf: lines)
+                if recentRedactedLines.count > 20 {
+                    recentRedactedLines.removeFirst(recentRedactedLines.count - 20)
+                }
+                if let lastLine = lines.last {
+                    modelDownloadStatus = lastLine
+                }
+            }
+        }
+
+        let exitCode = await withTaskCancellationHandler {
+            await handle.waitUntilExit()
+        } onCancel: {
+            Task {
+                await handle.terminateGracefully(timeout: 3.0)
+            }
+        }
+
+        streamPair.continuation.finish()
+        await consumerTask.value
+
+        let wasCancelled = cancelledDownloadTokens.remove(downloadToken) != nil ||
+            Task.isCancelled ||
+            sessionGeneration != expectedGeneration ||
+            state == .stopping ||
+            state == .idle
+
+        if wasCancelled {
+            let cancelMessage = ModelDownloadError.cancelled.localizedMessage(language: settings.language)
+            modelDownloadStatus = cancelMessage
+            appendLog("[ModelDownloader] \(cancelMessage)", secrets: secrets)
+            throw ModelDownloadError.cancelled
+        }
+
+        guard exitCode == 0 else {
+            let rawDetail = recentRedactedLines.last ?? "exit code \(exitCode)"
+            let safeDetail = SSHCommandBuilder.redactedLogPreview(rawDetail, secrets: secrets)
+            modelDownloadStatus = ModelDownloadError.commandFailed(exitCode: exitCode, detail: safeDetail)
+                .localizedMessage(language: settings.language)
+            appendLog("[ModelDownloader] Download exited with code \(exitCode): \(safeDetail)", secrets: secrets)
+            throw ModelDownloadError.commandFailed(exitCode: exitCode, detail: safeDetail)
+        }
+
+        let doneMessage = AppStrings.text(.downloaderSuccessStatus, language: settings.language)
+        modelDownloadStatus = doneMessage
+        appendLog("[ModelDownloader] \(doneMessage)", secrets: secrets)
+    }
+
+    /// Cancels an active model download over the ControlMaster channel without stopping the Colab GPU runtime.
+    public func cancelModelDownload() {
+        guard isDownloadingModel, let token = activeDownloadToken else {
+            return
+        }
+        cancelledDownloadTokens.insert(token)
+        let handle = activeDownloadHandle
+        activeDownloadHandle = nil
+        activeDownloadToken = nil
+        if let handle {
+            Task {
+                await handle.terminateGracefully(timeout: 3.0)
+            }
+        }
+    }
+
     private func stopActiveRuntimeForRestart() async {
         if let existingStopTask = activeStopTask {
             await existingStopTask.value
@@ -831,6 +990,15 @@ public final class ColabOrchestrator: ObservableObject {
     }
 
     private func performStopTeardown(sessionToStop: String, shouldStopRemote: Bool) async {
+        if let downloadHandle = activeDownloadHandle {
+            if let token = activeDownloadToken {
+                cancelledDownloadTokens.insert(token)
+            }
+            activeDownloadHandle = nil
+            activeDownloadToken = nil
+            await downloadHandle.terminateGracefully(timeout: 3.0)
+        }
+
         await terminateActiveTunnelIfNeeded()
 
         if let interactive = activeInteractiveHandle {
@@ -964,6 +1132,7 @@ public final class ColabOrchestrator: ObservableObject {
         activeLocalURL = url
         state = .ready(localURL: url)
 
+        let controlPath = SSHCommandBuilder.defaultControlPath(sessionName: name)
         let resolvedHandle: (any PTYHandleProtocol)?
         if let tunnelHandle {
             resolvedHandle = tunnelHandle
@@ -973,7 +1142,7 @@ public final class ColabOrchestrator: ObservableObject {
                 sessionName: name,
                 localPort: localPort,
                 remotePort: SSHCommandBuilder.defaultRemotePort,
-                controlPath: SSHCommandBuilder.defaultControlPath(sessionName: name),
+                controlPath: controlPath,
                 forceSSH: false,
                 remoteCommand: SSHCommandBuilder.buildRemoteBootstrapShellCommand(settings: settings)
             )
@@ -987,6 +1156,7 @@ public final class ColabOrchestrator: ObservableObject {
 
         if let handle = resolvedHandle {
             activeTunnelHandle = handle
+            activeControlPath = controlPath
             activeTunnelGeneration &+= 1
             let generation = activeTunnelGeneration
             let dummyStream = AsyncStream.makeStream(of: String.self)
@@ -1271,13 +1441,14 @@ public final class ColabOrchestrator: ObservableObject {
             }
 
             let localURL = URL(string: "http://127.0.0.1:\(localPort)")!
+            let controlPath = SSHCommandBuilder.defaultControlPath(sessionName: sessionName)
             let remoteCommand = SSHCommandBuilder.buildRemoteBootstrapShellCommand(settings: settings)
             let sshArgs = SSHCommandBuilder.buildTunnelArguments(
                 colabBinaryPath: colabBinaryURL.path,
                 sessionName: sessionName,
                 localPort: localPort,
                 remotePort: SSHCommandBuilder.defaultRemotePort,
-                controlPath: SSHCommandBuilder.defaultControlPath(sessionName: sessionName),
+                controlPath: controlPath,
                 forceSSH: attemptForceSSH,
                 remoteCommand: remoteCommand
             )
@@ -1302,6 +1473,7 @@ public final class ColabOrchestrator: ObservableObject {
 
             let handleToken = UUID()
             activeTunnelHandle = handle
+            activeControlPath = controlPath
             activeLocalPort = localPort
             activeTunnelGeneration &+= 1
             let generation = activeTunnelGeneration
@@ -1397,6 +1569,7 @@ public final class ColabOrchestrator: ObservableObject {
                 await consumerTask.value
                 if activeTunnelGeneration == generation {
                     activeTunnelHandle = nil
+                    activeControlPath = nil
                 }
 
                 guard isCurrentSessionGeneration(expectedGeneration) else { return }
@@ -1520,13 +1693,14 @@ public final class ColabOrchestrator: ObservableObject {
             }
 
             let localURL = URL(string: "http://127.0.0.1:\(localPort)")!
+            let controlPath = SSHCommandBuilder.defaultControlPath(sessionName: sessionName)
             let remoteCommand = SSHCommandBuilder.buildRemoteBootstrapShellCommand(settings: settings)
             let sshArgs = SSHCommandBuilder.buildTunnelArguments(
                 colabBinaryPath: colabURL.path,
                 sessionName: sessionName,
                 localPort: localPort,
                 remotePort: SSHCommandBuilder.defaultRemotePort,
-                controlPath: SSHCommandBuilder.defaultControlPath(sessionName: sessionName),
+                controlPath: controlPath,
                 forceSSH: true,
                 remoteCommand: remoteCommand
             )
@@ -1547,6 +1721,7 @@ public final class ColabOrchestrator: ObservableObject {
             }
 
             activeTunnelHandle = handle
+            activeControlPath = controlPath
             activeLocalPort = localPort
             activeTunnelGeneration &+= 1
             let generation = activeTunnelGeneration
@@ -1653,6 +1828,7 @@ public final class ColabOrchestrator: ObservableObject {
         if activeTunnelGeneration == generation {
             activeTunnelGeneration &+= 1
             activeTunnelHandle = nil
+            activeControlPath = nil
         }
         await handle.terminateGracefully(timeout: 3.0)
     }
@@ -1661,6 +1837,7 @@ public final class ColabOrchestrator: ObservableObject {
         taskBag.cancel(tunnelMonitorTaskID)
         tunnelMonitorTaskID = nil
         activeTunnelGeneration &+= 1
+        activeControlPath = nil
 
         if let handle = activeTunnelHandle {
             activeTunnelHandle = nil
@@ -1679,9 +1856,9 @@ public final class ColabOrchestrator: ObservableObject {
         reconnectTaskToken = nil
     }
 
-    private func appendLog(_ rawText: String) {
+    private func appendLog(_ rawText: String, secrets: [String] = []) {
         let cleaned = PTYOutputParser.stripANSI(rawText)
-        let redacted = SSHCommandBuilder.redactedLogPreview(cleaned)
+        let redacted = SSHCommandBuilder.redactedLogPreview(cleaned, secrets: secrets)
         let lines = redacted.split(whereSeparator: \.isNewline).map(String.init)
         guard !lines.isEmpty else { return }
         logs.append(contentsOf: lines)

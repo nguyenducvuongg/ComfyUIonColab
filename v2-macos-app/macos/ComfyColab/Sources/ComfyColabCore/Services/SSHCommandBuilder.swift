@@ -44,12 +44,12 @@ public enum SSHCommandBuilder {
         "https://raw.githubusercontent.com/nguyenducvuongg/ComfyUIonColab/main/v2-macos-app/scripts/remote_bootstrap.sh"
 
     private static let redactedReplacement = "***"
-    private static let queryTokenRegex = try? NSRegularExpression(
-        pattern: #"([?&](?:token|api_key|apikey|key|access_token|auth)=)([^&#\s'"]+)"#,
+    private static let queryTokenPrefixRegex = try? NSRegularExpression(
+        pattern: #"([?&](?:token|api_key|apikey|key|access_token|auth)=)"#,
         options: [.caseInsensitive]
     )
-    private static let envSecretRegex = try? NSRegularExpression(
-        pattern: #"\b(CIVITAI_API_KEY|HF_TOKEN)=('\\''.*?'\\''|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[^\s'"]+)"#,
+    private static let envSecretPrefixRegex = try? NSRegularExpression(
+        pattern: #"\b(CIVITAI_API_KEY|HF_TOKEN)="#,
         options: []
     )
     private static let bearerHeaderRegex = try? NSRegularExpression(
@@ -242,39 +242,85 @@ public enum SSHCommandBuilder {
             innerScript = "\(engineResolve); PYTHONPATH=\"$ENGINE_DIR\" \(envPrefix)python3 -u -m comfycolab download \(cliArgs.joined(separator: " "))"
 
         case .batch:
+            let normalizedBatch = ModelDownloadRequest.normalizedBatchText(request.batchText)
             let cliArgs = [
                 "--drive-path", shellSingleQuote(driveDataPath),
                 "--batch-file", "\"$BATCH_FILE\"",
                 skipFlag
             ]
             innerScript =
-                "\(engineResolve); BATCH_FILE=$(mktemp /tmp/comfycolab_batch.XXXXXX); trap 'rm -f \"$BATCH_FILE\"' EXIT; printf '%s\\n' \(shellSingleQuote(request.batchText)) > \"$BATCH_FILE\"; PYTHONPATH=\"$ENGINE_DIR\" \(envPrefix)python3 -u -m comfycolab download \(cliArgs.joined(separator: " "))"
+                "\(engineResolve); BATCH_FILE=$(mktemp /tmp/comfycolab_batch.XXXXXX); trap 'rm -f \"$BATCH_FILE\"' EXIT; printf '%s\\n' \(shellSingleQuote(normalizedBatch)) > \"$BATCH_FILE\"; PYTHONPATH=\"$ENGINE_DIR\" \(envPrefix)python3 -u -m comfycolab download \(cliArgs.joined(separator: " "))"
         }
 
         return "bash -lc \(shellSingleQuote(innerScript))"
+    }
+
+    /// Returns a fully redacted log preview for a `ModelDownloadRequest` command payload.
+    public static func redactedLogPreview(
+        for request: ModelDownloadRequest,
+        driveDataPath: String = AppSettings.defaultDriveDataPath
+    ) -> String {
+        let command = buildDownloadCommand(request: request, driveDataPath: driveDataPath)
+        return redactedLogPreview(command, secrets: extractedSecrets(from: request))
+    }
+
+    /// Extracts explicit secret values (API keys, tokens, and query token values) from a `ModelDownloadRequest`.
+    public static func extractedSecrets(from request: ModelDownloadRequest) -> [String] {
+        var secrets: [String] = []
+        if let civitaiKey = request.civitaiApiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !civitaiKey.isEmpty {
+            secrets.append(civitaiKey)
+        }
+        if let hfToken = request.hfToken?.trimmingCharacters(in: .whitespacesAndNewlines), !hfToken.isEmpty {
+            secrets.append(hfToken)
+        }
+
+        let candidateTexts = [request.url, request.batchText]
+        for text in candidateTexts where !text.isEmpty {
+            if let regex = queryTokenPrefixRegex {
+                let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+                let matches = regex.matches(in: text, options: [], range: nsRange)
+                for match in matches {
+                    guard let prefixRange = Range(match.range, in: text) else { continue }
+                    var cursor = prefixRange.upperBound
+                    while cursor < text.endIndex {
+                        let ch = text[cursor]
+                        if ch == "&" || ch == "#" || ch == "\"" || ch.isWhitespace {
+                            break
+                        }
+                        cursor = text.index(after: cursor)
+                    }
+                    let tokenValue = String(text[prefixRange.upperBound..<cursor])
+                    if !tokenValue.isEmpty {
+                        secrets.append(tokenValue)
+                    }
+                }
+            }
+        }
+        return secrets
     }
 
     /// Redacts API keys, tokens, and query credentials before logging commands or output.
     public static func redactedLogPreview(_ text: String, secrets: [String] = []) -> String {
         var result = text
 
+        // Replace explicit secrets (including 1x and 2x shell-single-quote-escaped forms) longest-first.
+        var expandedSecrets: [String] = []
         for secret in secrets {
             let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                result = result.replacingOccurrences(of: trimmed, with: redactedReplacement)
+            guard !trimmed.isEmpty else { continue }
+            let onceEscaped = trimmed.replacingOccurrences(of: "'", with: "'\\''")
+            let twiceEscaped = onceEscaped.replacingOccurrences(of: "'", with: "'\\''")
+            for variant in [twiceEscaped, onceEscaped, trimmed] where !expandedSecrets.contains(variant) {
+                expandedSecrets.append(variant)
             }
         }
+        expandedSecrets.sort { $0.count > $1.count }
+        for variant in expandedSecrets {
+            result = result.replacingOccurrences(of: variant, with: redactedReplacement)
+        }
 
-        result = replaceMatches(
-            regex: envSecretRegex,
-            in: result,
-            template: "$1=\(redactedReplacement)"
-        )
-        result = replaceMatches(
-            regex: queryTokenRegex,
-            in: result,
-            template: "$1\(redactedReplacement)"
-        )
+        result = redactEnvAssignments(in: result)
+        result = redactQueryTokens(in: result)
         result = replaceMatches(
             regex: bearerHeaderRegex,
             in: result,
@@ -282,6 +328,149 @@ public enum SSHCommandBuilder {
         )
 
         return result
+    }
+
+    private static func redactEnvAssignments(in text: String) -> String {
+        guard let regex = envSecretPrefixRegex else { return text }
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        let matches = regex.matches(in: text, options: [], range: nsRange)
+        guard !matches.isEmpty else { return text }
+
+        var output = ""
+        var copyCursor = text.startIndex
+
+        for match in matches {
+            guard let prefixRange = Range(match.range, in: text) else { continue }
+            if prefixRange.lowerBound < copyCursor {
+                continue
+            }
+
+            output.append(contentsOf: text[copyCursor..<prefixRange.upperBound])
+            let valueEnd = scanShellQuotedOrTokenEnd(in: text, from: prefixRange.upperBound)
+            output.append(redactedReplacement)
+            copyCursor = valueEnd
+        }
+
+        output.append(contentsOf: text[copyCursor..<text.endIndex])
+        return output
+    }
+
+    private static let level2Quote = "'\\''"
+    private static let level2EscapedInnerQuote = level2Quote.replacingOccurrences(of: "'", with: level2Quote)
+
+    private static func scanShellQuotedOrTokenEnd(in text: String, from start: String.Index) -> String.Index {
+        guard start < text.endIndex else { return start }
+
+        if text[start...].hasPrefix(level2Quote) {
+            var cursor = text.index(start, offsetBy: level2Quote.count)
+            while cursor < text.endIndex {
+                if text[cursor...].hasPrefix(level2EscapedInnerQuote) {
+                    cursor = text.index(cursor, offsetBy: level2EscapedInnerQuote.count)
+                } else if text[cursor...].hasPrefix(level2Quote) {
+                    return text.index(cursor, offsetBy: level2Quote.count)
+                } else {
+                    cursor = text.index(after: cursor)
+                }
+            }
+            return text.endIndex
+        }
+
+        if text[start] == "'" {
+            var cursor = text.index(after: start)
+            while cursor < text.endIndex {
+                if text[cursor...].hasPrefix(level2Quote) {
+                    cursor = text.index(cursor, offsetBy: level2Quote.count)
+                } else if text[cursor] == "'" {
+                    return text.index(after: cursor)
+                } else {
+                    cursor = text.index(after: cursor)
+                }
+            }
+            return text.endIndex
+        }
+
+        if text[start] == "\"" {
+            var cursor = text.index(after: start)
+            while cursor < text.endIndex {
+                let ch = text[cursor]
+                if ch == "\\" {
+                    let next = text.index(after: cursor)
+                    cursor = next < text.endIndex ? text.index(after: next) : text.endIndex
+                } else if ch == "\"" {
+                    return text.index(after: cursor)
+                } else {
+                    cursor = text.index(after: cursor)
+                }
+            }
+            return text.endIndex
+        }
+
+        var cursor = start
+        while cursor < text.endIndex && !text[cursor].isWhitespace {
+            cursor = text.index(after: cursor)
+        }
+        return cursor
+    }
+
+    private static func redactQueryTokens(in text: String) -> String {
+        guard let regex = queryTokenPrefixRegex else { return text }
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        let matches = regex.matches(in: text, options: [], range: nsRange)
+        guard !matches.isEmpty else { return text }
+
+        var output = ""
+        var copyCursor = text.startIndex
+
+        for match in matches {
+            guard let prefixRange = Range(match.range, in: text) else { continue }
+            if prefixRange.lowerBound < copyCursor {
+                continue
+            }
+
+            output.append(contentsOf: text[copyCursor..<prefixRange.upperBound])
+            var cursor = prefixRange.upperBound
+
+            while cursor < text.endIndex {
+                let ch = text[cursor]
+                if ch == "&" || ch == "#" || ch == "\"" || ch.isWhitespace {
+                    break
+                }
+                if text[cursor...].hasPrefix(level2EscapedInnerQuote) {
+                    cursor = text.index(cursor, offsetBy: level2EscapedInnerQuote.count)
+                    continue
+                }
+                if text[cursor...].hasPrefix(level2Quote) {
+                    let afterQuote = text.index(cursor, offsetBy: level2Quote.count)
+                    let isTerminator: Bool = {
+                        if afterQuote == text.endIndex { return true }
+                        let nextChar = text[afterQuote]
+                        if nextChar.isWhitespace || nextChar == "&" || nextChar == "#" {
+                            return true
+                        }
+                        if nextChar == "'" {
+                            let afterOuter = text.index(after: afterQuote)
+                            return afterOuter == text.endIndex || text[afterOuter].isWhitespace
+                        }
+                        return false
+                    }()
+                    if isTerminator {
+                        break
+                    }
+                    cursor = afterQuote
+                    continue
+                }
+                if ch == "'" {
+                    break
+                }
+                cursor = text.index(after: cursor)
+            }
+
+            output.append(redactedReplacement)
+            copyCursor = cursor
+        }
+
+        output.append(contentsOf: text[copyCursor..<text.endIndex])
+        return output
     }
 
     private static func replaceMatches(regex: NSRegularExpression?, in text: String, template: String) -> String {
