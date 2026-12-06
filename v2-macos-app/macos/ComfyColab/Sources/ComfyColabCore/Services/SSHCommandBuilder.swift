@@ -1,0 +1,290 @@
+import Darwin
+import Foundation
+
+/// Abstraction for probing whether a local TCP port is available to bind.
+public protocol PortProbing: Sendable {
+    func isPortAvailable(_ port: Int) -> Bool
+}
+
+/// Default POSIX socket probe checking whether `127.0.0.1:<port>` is free to bind.
+public struct SocketPortProbe: PortProbing, Sendable {
+    public init() {}
+
+    public func isPortAvailable(_ port: Int) -> Bool {
+        guard (1...65535).contains(port) else {
+            return false
+        }
+
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            return false
+        }
+        defer { Darwin.close(fd) }
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = UInt16(port).bigEndian
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+
+        let result = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                Darwin.bind(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        return result == 0
+    }
+}
+
+/// Builds OpenSSH tunnel commands, remote bootstrap payloads, model download invocations, and redacted logs.
+public enum SSHCommandBuilder {
+    public static let sshExecutableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+    public static let defaultRemotePort = 8188
+    public static let defaultBootstrapScriptURL =
+        "https://raw.githubusercontent.com/nguyenducvuongg/ComfyUIonColab/main/v2-macos-app/scripts/remote_bootstrap.sh"
+
+    private static let redactedReplacement = "***"
+    private static let queryTokenRegex = try? NSRegularExpression(
+        pattern: #"([?&](?:token|api_key|apikey|key|access_token|auth)=)([^&#\s'"]+)"#,
+        options: [.caseInsensitive]
+    )
+    private static let envSecretRegex = try? NSRegularExpression(
+        pattern: #"\b(CIVITAI_API_KEY|HF_TOKEN)=('\\''.*?'\\''|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[^\s'"]+)"#,
+        options: []
+    )
+    private static let bearerHeaderRegex = try? NSRegularExpression(
+        pattern: #"(Authorization:\s*Bearer\s+)([^\s'"]+)"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Finds the first available TCP port in `range` using `isAvailable`.
+    public static func findFreeLocalPort(
+        in range: ClosedRange<Int> = 8188...8199,
+        isAvailable: (Int) -> Bool
+    ) -> Int? {
+        for port in range where (1...65535).contains(port) {
+            if isAvailable(port) {
+                return port
+            }
+        }
+        return nil
+    }
+
+    /// Finds the first available TCP port in `range` using an injectable `PortProbing` implementation.
+    public static func findAvailablePort(
+        in range: ClosedRange<Int> = 8188...8199,
+        probe: any PortProbing = SocketPortProbe()
+    ) -> Int? {
+        findFreeLocalPort(in: range) { probe.isPortAvailable($0) }
+    }
+
+    /// Returns a compact Unix socket path under `/tmp` well within macOS `sun_path` limits.
+    public static func defaultControlPath(sessionName: String) -> String {
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+        let sanitizedScalars = sessionName.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" }
+        let suffix = String(sanitizedScalars)
+        let normalized = suffix.isEmpty ? "comfy-app" : String(suffix.prefix(32))
+        return "/tmp/comfycolab-\(normalized).sock"
+    }
+
+    /// Escapes `value` with POSIX single quotes (`'` -> `'\''`) for safe remote shell execution.
+    public static func shellSingleQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// Quotes `value` with `shellSingleQuote` only when it contains whitespace or shell metacharacters.
+    public static func shellEscapeTokenIfNeeded(_ value: String) -> String {
+        guard !value.isEmpty else {
+            return "''"
+        }
+        let isSafe = value.unicodeScalars.allSatisfy { scalar in
+            switch scalar.value {
+            case 0x30...0x39, // 0-9
+                 0x41...0x5A, // A-Z
+                 0x61...0x7A, // a-z
+                 0x2D,        // -
+                 0x2E,        // .
+                 0x2F,        // /
+                 0x3A,        // :
+                 0x40,        // @
+                 0x5F,        // _
+                 0x2B,        // +
+                 0x3D,        // =
+                 0x2C:        // ,
+                return true
+            default:
+                return false
+            }
+        }
+        return isSafe ? value : shellSingleQuote(value)
+    }
+
+    /// Builds `/usr/bin/ssh` arguments enforcing `ProxyCommand` with an absolute `colab` path and `ExitOnForwardFailure=yes`.
+    public static func buildTunnelArguments(
+        colabBinaryPath: String,
+        sessionName: String,
+        localPort: Int,
+        remotePort: Int = defaultRemotePort,
+        controlPath: String? = nil,
+        forceSSH: Bool = false,
+        remoteCommand: String? = nil
+    ) -> [String] {
+        let escapedColabPath = shellEscapeTokenIfNeeded(colabBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines))
+        let escapedSessionName = shellEscapeTokenIfNeeded(sessionName.trimmingCharacters(in: .whitespacesAndNewlines))
+
+        var proxyTokens = [escapedColabPath, "ssh", "--proxy-mode"]
+        if forceSSH {
+            proxyTokens.append("--force")
+        }
+        proxyTokens.append(contentsOf: ["-s", escapedSessionName])
+        let proxyCommand = proxyTokens.joined(separator: " ")
+
+        var args = [
+            "-T",
+            "-L", "127.0.0.1:\(localPort):127.0.0.1:\(remotePort)",
+            "-o", "ProxyCommand=\(proxyCommand)",
+            "-o", "StrictHostKeyChecking=no",
+            "-o", "UserKnownHostsFile=/dev/null",
+            "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=30",
+            "-o", "ServerAliveCountMax=3"
+        ]
+
+        if let controlPath = controlPath?.trimmingCharacters(in: .whitespacesAndNewlines), !controlPath.isEmpty {
+            args.append(contentsOf: [
+                "-o", "ControlMaster=auto",
+                "-o", "ControlPath=\(controlPath)",
+                "-o", "ControlPersist=no"
+            ])
+        }
+
+        args.append("root@colab-runtime")
+
+        if let remoteCommand = remoteCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !remoteCommand.isEmpty {
+            args.append(remoteCommand)
+        }
+
+        return args
+    }
+
+    /// Builds SSH arguments to run a one-shot command over an active `ControlMaster` socket without opening a second `colab ssh`.
+    public static func buildControlCommandArguments(
+        controlPath: String,
+        remoteCommand: String
+    ) -> [String] {
+        [
+            "-T",
+            "-o", "ControlMaster=no",
+            "-o", "ControlPath=\(controlPath)",
+            "root@colab-runtime",
+            remoteCommand
+        ]
+    }
+
+    /// Builds the remote `bash -lc` bootstrap command with single-quote-escaped paths and flags.
+    public static func buildRemoteBootstrapShellCommand(
+        settings: AppSettings,
+        remotePort: Int = defaultRemotePort,
+        extraArgs: String? = nil,
+        bootstrapScriptURL: String = defaultBootstrapScriptURL
+    ) -> String {
+        var flags: [String] = [
+            "--drive-path", shellSingleQuote(settings.driveDataPath),
+            "--port", "\(remotePort)",
+            "--update-nodes", settings.updateNodes ? "1" : "0",
+            "--install-video-nodes", settings.installVideoNodes ? "1" : "0",
+            "--use-backup", settings.useDriveBackup ? "1" : "0",
+            "--sync-output-input", settings.enableOutputToInputSync ? "1" : "0"
+        ]
+
+        if let extraArgs = extraArgs?.trimmingCharacters(in: .whitespacesAndNewlines), !extraArgs.isEmpty {
+            flags.append(contentsOf: ["--extra-args", shellSingleQuote(extraArgs)])
+        }
+
+        let innerCommand =
+            "set -o pipefail; curl -fsSL \(shellSingleQuote(bootstrapScriptURL)) | bash -s -- \(flags.joined(separator: " "))"
+        return "bash -lc \(shellSingleQuote(innerCommand))"
+    }
+
+    /// Builds a remote `python3 -u -m comfycolab download` shell payload for single or batch downloads.
+    public static func buildDownloadCommand(
+        request: ModelDownloadRequest,
+        driveDataPath: String = AppSettings.defaultDriveDataPath
+    ) -> String {
+        var envAssignments: [String] = []
+        if let civitaiKey = request.civitaiApiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !civitaiKey.isEmpty {
+            envAssignments.append("CIVITAI_API_KEY=\(shellSingleQuote(civitaiKey))")
+        }
+        if let hfToken = request.hfToken?.trimmingCharacters(in: .whitespacesAndNewlines), !hfToken.isEmpty {
+            envAssignments.append("HF_TOKEN=\(shellSingleQuote(hfToken))")
+        }
+
+        let engineResolve =
+            "ENGINE_DIR='/content/ComfyUIonColab/v2-macos-app'; [ -d \"$ENGINE_DIR/comfycolab\" ] || ENGINE_DIR='/content/ComfyUIonColab'"
+        let envPrefix = envAssignments.isEmpty ? "" : envAssignments.joined(separator: " ") + " "
+        let skipFlag = request.skipExisting ? "--skip-existing" : "--no-skip-existing"
+
+        let innerScript: String
+        switch request.mode {
+        case .single:
+            var cliArgs = [
+                "--drive-path", shellSingleQuote(driveDataPath),
+                "--url", shellSingleQuote(request.url.trimmingCharacters(in: .whitespacesAndNewlines)),
+                "--folder", shellSingleQuote(request.folder.trimmingCharacters(in: .whitespacesAndNewlines))
+            ]
+            if let customFilename = request.customFilename?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !customFilename.isEmpty {
+                cliArgs.append(contentsOf: ["--filename", shellSingleQuote(customFilename)])
+            }
+            cliArgs.append(skipFlag)
+            innerScript = "\(engineResolve); PYTHONPATH=\"$ENGINE_DIR\" \(envPrefix)python3 -u -m comfycolab download \(cliArgs.joined(separator: " "))"
+
+        case .batch:
+            let cliArgs = [
+                "--drive-path", shellSingleQuote(driveDataPath),
+                "--batch-file", "\"$BATCH_FILE\"",
+                skipFlag
+            ]
+            innerScript =
+                "\(engineResolve); BATCH_FILE=$(mktemp /tmp/comfycolab_batch.XXXXXX); trap 'rm -f \"$BATCH_FILE\"' EXIT; printf '%s\\n' \(shellSingleQuote(request.batchText)) > \"$BATCH_FILE\"; PYTHONPATH=\"$ENGINE_DIR\" \(envPrefix)python3 -u -m comfycolab download \(cliArgs.joined(separator: " "))"
+        }
+
+        return "bash -lc \(shellSingleQuote(innerScript))"
+    }
+
+    /// Redacts API keys, tokens, and query credentials before logging commands or output.
+    public static func redactedLogPreview(_ text: String, secrets: [String] = []) -> String {
+        var result = text
+
+        for secret in secrets {
+            let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                result = result.replacingOccurrences(of: trimmed, with: redactedReplacement)
+            }
+        }
+
+        result = replaceMatches(
+            regex: envSecretRegex,
+            in: result,
+            template: "$1=\(redactedReplacement)"
+        )
+        result = replaceMatches(
+            regex: queryTokenRegex,
+            in: result,
+            template: "$1\(redactedReplacement)"
+        )
+        result = replaceMatches(
+            regex: bearerHeaderRegex,
+            in: result,
+            template: "$1\(redactedReplacement)"
+        )
+
+        return result
+    }
+
+    private static func replaceMatches(regex: NSRegularExpression?, in text: String, template: String) -> String {
+        guard let regex else { return text }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: template)
+    }
+}

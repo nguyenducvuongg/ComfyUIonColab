@@ -1,0 +1,191 @@
+import Darwin
+import Foundation
+import XCTest
+@testable import ComfyColabCore
+
+private struct MockPortProbe: PortProbing {
+    let availablePorts: Set<Int>
+
+    func isPortAvailable(_ port: Int) -> Bool {
+        availablePorts.contains(port)
+    }
+}
+
+final class SSHCommandBuilderTests: XCTestCase {
+    func testBuildSSHArgumentsUsesAbsoluteColabPathAndFreePort() {
+        let freePort = SSHCommandBuilder.findFreeLocalPort(in: 8188...8199) { port in port != 8188 }
+        XCTAssertEqual(freePort, 8189)
+
+        let args = SSHCommandBuilder.buildTunnelArguments(
+            colabBinaryPath: "/Users/test/.local/bin/colab",
+            sessionName: "comfy-app",
+            localPort: 8189,
+            remotePort: 8188,
+            controlPath: "/tmp/comfycolab-ctrl.sock",
+            forceSSH: true,
+            remoteCommand: "bash -lc 'echo ok'"
+        )
+        XCTAssertTrue(args.contains("127.0.0.1:8189:127.0.0.1:8188"))
+        XCTAssertTrue(args.contains("ProxyCommand=/Users/test/.local/bin/colab ssh --proxy-mode --force -s comfy-app"))
+        XCTAssertTrue(args.contains("ExitOnForwardFailure=yes"))
+        XCTAssertTrue(args.contains("StrictHostKeyChecking=no"))
+        XCTAssertTrue(args.contains("UserKnownHostsFile=/dev/null"))
+        XCTAssertTrue(args.contains("ServerAliveInterval=30"))
+        XCTAssertTrue(args.contains("ServerAliveCountMax=3"))
+        XCTAssertTrue(args.contains("ControlMaster=auto"))
+        XCTAssertTrue(args.contains("ControlPath=/tmp/comfycolab-ctrl.sock"))
+        XCTAssertTrue(args.contains("ControlPersist=no"))
+        XCTAssertEqual(args.suffix(2), ["root@colab-runtime", "bash -lc 'echo ok'"])
+    }
+
+    func testBuildSSHArgumentsWithoutForceOmitsForceAndShellEscapesSpacesInPath() {
+        let args = SSHCommandBuilder.buildTunnelArguments(
+            colabBinaryPath: "/Applications/My Colab/bin/colab",
+            sessionName: "comfy-app",
+            localPort: 8188,
+            remotePort: 8188,
+            controlPath: nil,
+            forceSSH: false,
+            remoteCommand: nil
+        )
+        XCTAssertTrue(args.contains("ProxyCommand='/Applications/My Colab/bin/colab' ssh --proxy-mode -s comfy-app"))
+        XCTAssertFalse(args.contains { $0.contains("--force") })
+        XCTAssertFalse(args.contains { $0.contains("ControlPath=") })
+        XCTAssertEqual(args.last, "root@colab-runtime")
+    }
+
+    func testFindAvailablePortWithInjectedProbeAndRealSocketProbe() throws {
+        let probe = MockPortProbe(availablePorts: [8190, 8195])
+        XCTAssertEqual(SSHCommandBuilder.findAvailablePort(in: 8188...8199, probe: probe), 8190)
+
+        let exhaustedProbe = MockPortProbe(availablePorts: [])
+        XCTAssertNil(SSHCommandBuilder.findAvailablePort(in: 8188...8199, probe: exhaustedProbe))
+
+        // Bind a real ephemeral localhost listener socket and verify SocketPortProbe detects it as occupied.
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        defer { Darwin.close(fd) }
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+
+        let bindResult = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                Darwin.bind(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        XCTAssertEqual(bindResult, 0)
+        XCTAssertEqual(Darwin.listen(fd, 1), 0)
+
+        var boundAddr = sockaddr_in()
+        var boundLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let getsockResult = withUnsafeMutablePointer(to: &boundAddr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                Darwin.getsockname(fd, sockPtr, &boundLen)
+            }
+        }
+        XCTAssertEqual(getsockResult, 0)
+        let occupiedPort = Int(UInt16(bigEndian: boundAddr.sin_port))
+
+        let socketProbe = SocketPortProbe()
+        XCTAssertFalse(socketProbe.isPortAvailable(occupiedPort))
+        XCTAssertFalse(socketProbe.isPortAvailable(0))
+        XCTAssertFalse(socketProbe.isPortAvailable(70000))
+    }
+
+    func testBuildRemoteBootstrapShellCommandEscapesPathsAndExtraArgsWithSingleQuotes() {
+        let settings = AppSettings(
+            sessionName: "comfy-app",
+            driveDataPath: "/content/drive/MyDrive/O'Brien; touch /tmp/pwned",
+            preferredLocalPort: 8188,
+            idleStopMinutes: 20,
+            updateNodes: false,
+            installVideoNodes: false,
+            useDriveBackup: false,
+            enableOutputToInputSync: false,
+            openMode: .externalBrowser,
+            language: .vi
+        )
+
+        let command = SSHCommandBuilder.buildRemoteBootstrapShellCommand(
+            settings: settings,
+            remotePort: 8188,
+            extraArgs: "--preview-method auto --cors-origin 'http://localhost'"
+        )
+
+        XCTAssertTrue(command.hasPrefix("bash -lc '"))
+        XCTAssertTrue(command.contains("remote_bootstrap.sh"))
+        XCTAssertTrue(command.contains("--port 8188"))
+        XCTAssertTrue(command.contains("--update-nodes 0"))
+        XCTAssertTrue(command.contains("--install-video-nodes 0"))
+        XCTAssertTrue(command.contains("--use-backup 0"))
+        XCTAssertTrue(command.contains("--sync-output-input 0"))
+        // Verify shell-single-quote escaping survives nested bash -lc without unescaped metacharacters.
+        XCTAssertTrue(command.contains("O'\\''"))
+        XCTAssertTrue(command.contains("--extra-args"))
+    }
+
+    func testBuildDownloadCommandAndRedactedLogPreview() {
+        let singleRequest = ModelDownloadRequest(
+            mode: .single,
+            url: "https://civitai.com/api/download/models/12345?token=raw-civitai-token&type=Model",
+            folder: "loras",
+            customFilename: "my 'cool' lora.safetensors",
+            civitaiApiKey: "civitai-secret-key",
+            hfToken: "hf_secret_token",
+            skipExisting: true
+        )
+
+        let singleCmd = SSHCommandBuilder.buildDownloadCommand(
+            request: singleRequest,
+            driveDataPath: "/content/drive/MyDrive/ComfyUI_Data"
+        )
+        XCTAssertTrue(singleCmd.hasPrefix("bash -lc '"))
+        XCTAssertTrue(singleCmd.contains("python3 -u -m comfycolab download"))
+        XCTAssertTrue(singleCmd.contains("--drive-path '\\''/content/drive/MyDrive/ComfyUI_Data'\\''"))
+        XCTAssertTrue(singleCmd.contains("--folder '\\''loras'\\''"))
+        XCTAssertTrue(singleCmd.contains(#"--filename '\''my '\''\'\'''\''cool'\''\'\'''\'' lora.safetensors'\''"#))
+        XCTAssertTrue(singleCmd.contains("--skip-existing"))
+        XCTAssertTrue(singleCmd.contains("CIVITAI_API_KEY='\\''civitai-secret-key'\\''"))
+        XCTAssertTrue(singleCmd.contains("HF_TOKEN='\\''hf_secret_token'\\''"))
+
+        // Verify redaction works automatically even without explicit `secrets:` list.
+        let autoRedacted = SSHCommandBuilder.redactedLogPreview(singleCmd)
+        XCTAssertFalse(autoRedacted.contains("civitai-secret-key"))
+        XCTAssertFalse(autoRedacted.contains("hf_secret_token"))
+        XCTAssertFalse(autoRedacted.contains("raw-civitai-token"))
+        XCTAssertTrue(autoRedacted.contains("CIVITAI_API_KEY=***"))
+        XCTAssertTrue(autoRedacted.contains("HF_TOKEN=***"))
+        XCTAssertTrue(autoRedacted.contains("token=***"))
+
+        let redacted = SSHCommandBuilder.redactedLogPreview(
+            singleCmd,
+            secrets: ["civitai-secret-key", "hf_secret_token", "raw-civitai-token"]
+        )
+        XCTAssertFalse(redacted.contains("civitai-secret-key"))
+        XCTAssertFalse(redacted.contains("hf_secret_token"))
+        XCTAssertFalse(redacted.contains("raw-civitai-token"))
+        XCTAssertTrue(redacted.contains("CIVITAI_API_KEY=***"))
+        XCTAssertTrue(redacted.contains("HF_TOKEN=***"))
+        XCTAssertTrue(redacted.contains("token=***"))
+
+        let batchRequest = ModelDownloadRequest(
+            mode: .batch,
+            batchText: "[checkpoints]\nhttps://huggingface.co/org/repo/resolve/main/model.safetensors?token=hf_abc123 | model.safetensors",
+            skipExisting: false
+        )
+        let batchCmd = SSHCommandBuilder.buildDownloadCommand(
+            request: batchRequest,
+            driveDataPath: "/content/drive/MyDrive/ComfyUI_Data"
+        )
+        XCTAssertTrue(batchCmd.contains("--batch-file"))
+        XCTAssertTrue(batchCmd.contains("--no-skip-existing"))
+
+        let batchRedacted = SSHCommandBuilder.redactedLogPreview(batchCmd)
+        XCTAssertFalse(batchRedacted.contains("hf_abc123"))
+        XCTAssertTrue(batchRedacted.contains("token=***"))
+    }
+}
