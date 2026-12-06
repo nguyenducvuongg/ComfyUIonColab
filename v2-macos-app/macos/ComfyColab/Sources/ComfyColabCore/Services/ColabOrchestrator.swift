@@ -399,8 +399,8 @@ public final class ColabOrchestrator: ObservableObject {
     private let sessionDiscovery: any SessionDiscovering
     private let healthProbe: any LocalHealthProbing
     private let browserOpener: any BrowserOpening
-    private weak var telemetryMonitor: (any TelemetryMonitoring)?
-    private weak var idleWatchdog: (any IdleWatchdogMonitoring)?
+    private var telemetryMonitor: (any TelemetryMonitoring)?
+    private var idleWatchdog: (any IdleWatchdogMonitoring)?
 
     private let reconnectCooldownSeconds: TimeInterval
     private let reconnectAttemptTimeoutSeconds: TimeInterval
@@ -414,14 +414,22 @@ public final class ColabOrchestrator: ObservableObject {
 
     private var resolvedColabBinaryURL: URL?
     private var activeInteractiveHandle: (any PTYHandleProtocol)?
+    private var activeInteractiveHandleToken: UUID?
     private var activeTunnelHandle: (any PTYHandleProtocol)?
     private var activeTunnelGeneration: UInt64 = 0
+    private var sessionGeneration: UInt64 = 0
+    private var activeOperationToken: UUID?
     private var activeGPUConfig: GPUConfig = .default
+    private var authReturnState: AppState?
 
     private let taskBag = TaskBag()
     private var tunnelMonitorTaskID: UUID?
     private var driveTimeoutTaskID: UUID?
     private var reconnectTask: Task<Void, Never>?
+    private var reconnectTaskToken: UUID?
+    private var activeStopTask: Task<Void, Never>?
+    private var activeStopTaskToken: UUID?
+    private var activeRaceCoordinator: TunnelRaceCoordinator?
     private var didTriggerDriveTimeout = false
 
     public init(
@@ -496,23 +504,38 @@ public final class ColabOrchestrator: ObservableObject {
 
     /// Runs the full PreFlight -> Provision -> Drive Mount -> Single SSH Tunnel -> Ready lifecycle.
     public func startSession(gpu config: GPUConfig = .default) async {
-        guard !state.isActiveSession else {
-            appendLog("[ColabOrchestrator] Ignoring startSession because a session is already active.")
+        guard activeOperationToken == nil, !state.isActiveSession, state != .preFlight, activeStopTask == nil else {
+            appendLog("[ColabOrchestrator] Ignoring startSession because a session lifecycle operation is already active.")
             return
         }
 
+        let opToken = UUID()
+        activeOperationToken = opToken
+        defer {
+            if activeOperationToken == opToken {
+                activeOperationToken = nil
+            }
+        }
+
+        sessionGeneration &+= 1
+        var expectedGeneration = sessionGeneration
+
         if canForceStopRemoteRuntime {
             await stopSession()
-            guard case .idle = state else { return }
+            guard case .idle = state, !Task.isCancelled, activeOperationToken == opToken else { return }
+            sessionGeneration &+= 1
+            expectedGeneration = sessionGeneration
         }
 
         activeGPUConfig = config
+        authReturnState = nil
         let targetSessionName = validatedSessionName()
 
+        state = .preFlight
         // Ensure no stale local tunnel remains before starting a fresh session.
         await terminateActiveTunnelIfNeeded()
+        guard isCurrentSessionGeneration(expectedGeneration) else { return }
 
-        state = .preFlight
         guard let colabURL = preparePreFlightEnvironment() else {
             return
         }
@@ -520,8 +543,13 @@ public final class ColabOrchestrator: ObservableObject {
         appendLog("[ColabOrchestrator] Provisioning session '\(targetSessionName)' with GPU \(config.gpuType.rawValue)\(config.highMem ? " (High-RAM)" : "")...")
         state = .provisioning(gpu: config)
 
-        let provisionPassed = await runProvisioningPhase(colabURL: colabURL, sessionName: targetSessionName, gpu: config)
-        guard provisionPassed else {
+        let provisionPassed = await runProvisioningPhase(
+            colabURL: colabURL,
+            sessionName: targetSessionName,
+            gpu: config,
+            expectedGeneration: expectedGeneration
+        )
+        guard provisionPassed, isCurrentSessionGeneration(expectedGeneration) else {
             return
         }
 
@@ -529,8 +557,13 @@ public final class ColabOrchestrator: ObservableObject {
         hasActiveRemoteRuntime = true
         activeSessionName = targetSessionName
 
-        let driveMountPassed = await runDriveMountPhase(colabURL: colabURL, sessionName: targetSessionName, gpuType: config.gpuType)
-        guard driveMountPassed else {
+        let driveMountPassed = await runDriveMountPhase(
+            colabURL: colabURL,
+            sessionName: targetSessionName,
+            gpuType: config.gpuType,
+            expectedGeneration: expectedGeneration
+        )
+        guard driveMountPassed, isCurrentSessionGeneration(expectedGeneration) else {
             return
         }
 
@@ -539,26 +572,41 @@ public final class ColabOrchestrator: ObservableObject {
             sessionName: targetSessionName,
             gpuType: config.gpuType,
             initialForceSSH: false,
-            initialStage: .REPO_SYNC
+            initialStage: .REPO_SYNC,
+            expectedGeneration: expectedGeneration
         )
     }
 
     /// Re-attaches to an already-running Colab session (including `Hardware: CPU` or `nil`) using `--force`.
     public func reattachSession(_ record: ColabSessionRecord) async {
-        guard !state.isActiveSession else {
-            appendLog("[ColabOrchestrator] Ignoring reattachSession because a session is already active.")
+        guard activeOperationToken == nil, !state.isActiveSession, state != .preFlight, activeStopTask == nil else {
+            appendLog("[ColabOrchestrator] Ignoring reattachSession because a session lifecycle operation is already active.")
             return
         }
 
-        await terminateActiveTunnelIfNeeded()
+        let opToken = UUID()
+        activeOperationToken = opToken
+        defer {
+            if activeOperationToken == opToken {
+                activeOperationToken = nil
+            }
+        }
 
+        sessionGeneration &+= 1
+        let expectedGeneration = sessionGeneration
+        authReturnState = nil
         state = .preFlight
+
+        await terminateActiveTunnelIfNeeded()
+        guard isCurrentSessionGeneration(expectedGeneration) else { return }
+
         guard let colabURL = preparePreFlightEnvironment() else {
             return
         }
 
         if record.source == .sessionsJson {
             let isAlive = await sessionDiscovery.verifySessionAlive(sessionName: record.id, colabBinaryURL: colabURL)
+            guard isCurrentSessionGeneration(expectedGeneration) else { return }
             if !isAlive {
                 existingSessions.removeAll { $0.id == record.id }
                 hasActiveRemoteRuntime = false
@@ -584,7 +632,8 @@ public final class ColabOrchestrator: ObservableObject {
             sessionName: record.id,
             gpuType: resolvedGPUType,
             initialForceSSH: true,
-            initialStage: .REPO_SYNC
+            initialStage: .REPO_SYNC,
+            expectedGeneration: expectedGeneration
         )
     }
 
@@ -599,8 +648,10 @@ public final class ColabOrchestrator: ObservableObject {
             let payload = input.hasSuffix("\n") ? input : input + "\n"
             do {
                 try handle.sendInput(payload)
-                state = .provisioning(gpu: activeGPUConfig)
+                state = authReturnState ?? .provisioning(gpu: activeGPUConfig)
+                authReturnState = nil
             } catch {
+                authReturnState = nil
                 state = .error(.colabAuthFailed(detail: error.localizedDescription))
             }
 
@@ -625,6 +676,30 @@ public final class ColabOrchestrator: ObservableObject {
 
     /// Terminates active SSH/PTY handles, halts telemetry, and stops the remote Colab runtime via `colab stop -s`.
     public func stopSession() async {
+        if let existingStopTask = activeStopTask {
+            await existingStopTask.value
+            return
+        }
+
+        let stopToken = UUID()
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.performStopSequence()
+        }
+        activeStopTask = task
+        activeStopTaskToken = stopToken
+        await task.value
+        if activeStopTaskToken == stopToken {
+            activeStopTask = nil
+            activeStopTaskToken = nil
+        }
+    }
+
+    private func performStopSequence() async {
+        sessionGeneration &+= 1
+        activeOperationToken = nil
+        authReturnState = nil
+
         let sessionToStop = activeSessionName ?? validatedSessionName()
         let shouldStopRemote = canForceStopRemoteRuntime
 
@@ -637,6 +712,7 @@ public final class ColabOrchestrator: ObservableObject {
 
         if let interactive = activeInteractiveHandle {
             activeInteractiveHandle = nil
+            activeInteractiveHandleToken = nil
             await interactive.terminateGracefully(timeout: 3.0)
         }
 
@@ -698,13 +774,19 @@ public final class ColabOrchestrator: ObservableObject {
             return
         }
 
+        let expectedGeneration = sessionGeneration
+        let token = UUID()
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.performReconnectSequence()
+            await self.performReconnectSequence(expectedGeneration: expectedGeneration)
         }
         reconnectTask = task
+        reconnectTaskToken = token
         await task.value
-        reconnectTask = nil
+        if reconnectTaskToken == token {
+            reconnectTask = nil
+            reconnectTaskToken = nil
+        }
     }
 
     /// Alias matching Task 7/8 reconnect naming.
@@ -714,14 +796,16 @@ public final class ColabOrchestrator: ObservableObject {
 
     /// Updates live telemetry snapshot and forwards it to the idle watchdog.
     public func applyTelemetrySnapshot(_ snapshot: TelemetrySnapshot) {
-        telemetry = snapshot
-        let isReconnecting: Bool
-        if case .reconnecting = state {
-            isReconnecting = true
-        } else {
-            isReconnecting = false
+        switch state {
+        case .ready:
+            telemetry = snapshot
+            idleWatchdog?.recordSnapshot(snapshot, isReconnecting: false)
+        case .reconnecting:
+            telemetry = snapshot
+            idleWatchdog?.recordSnapshot(snapshot, isReconnecting: true)
+        default:
+            break
         }
-        idleWatchdog?.recordSnapshot(snapshot, isReconnecting: isReconnecting)
     }
 
     /// Triggers reconnect when steady-state telemetry hits 3 consecutive failures.
@@ -830,10 +914,18 @@ public final class ColabOrchestrator: ObservableObject {
         return colabURL
     }
 
+    private func isCurrentSessionGeneration(_ expectedGeneration: UInt64) -> Bool {
+        !Task.isCancelled &&
+            sessionGeneration == expectedGeneration &&
+            state != .stopping &&
+            state != .idle
+    }
+
     private func runProvisioningPhase(
         colabURL: URL,
         sessionName: String,
-        gpu: GPUConfig
+        gpu: GPUConfig,
+        expectedGeneration: UInt64
     ) async -> Bool {
         let streamPair = AsyncStream.makeStream(of: String.self)
         let handle: any PTYHandleProtocol
@@ -846,11 +938,14 @@ public final class ColabOrchestrator: ObservableObject {
                 streamPair.continuation.yield(chunk)
             }
         } catch {
+            guard isCurrentSessionGeneration(expectedGeneration) else { return false }
             state = .error(.unknown(detail: "Failed to launch colab new: \(error.localizedDescription)"))
             return false
         }
 
+        let handleToken = UUID()
         activeInteractiveHandle = handle
+        activeInteractiveHandleToken = handleToken
 
         var parser = PTYOutputParser(gpuType: gpu.gpuType)
         var accumulatedOutput = ""
@@ -859,15 +954,22 @@ public final class ColabOrchestrator: ObservableObject {
 
         let consumerTask = Task { @MainActor in
             for await chunk in streamPair.stream {
+                guard isCurrentSessionGeneration(expectedGeneration) else { break }
                 appendLog(chunk)
                 accumulatedOutput.append(chunk)
                 let signals = parser.feed(chunk, phase: .provisioning)
                 for signal in signals {
+                    guard isCurrentSessionGeneration(expectedGeneration) else { break }
                     switch signal {
                     case .colabAuthRequired(let authURL):
                         if PTYOutputParser.shouldAutoOpenBrowser(for: .provisioning, output: accumulatedOutput),
                            openedAuthURLs.insert(authURL).inserted {
                             _ = browserOpener.open(authURL)
+                        }
+                        if case .waitingForColabAuth = state {
+                            // Keep original return state
+                        } else {
+                            authReturnState = state
                         }
                         state = .waitingForColabAuth(authURL: authURL)
                     case .errorDetected(let err):
@@ -884,10 +986,13 @@ public final class ColabOrchestrator: ObservableObject {
         let exitCode = await handle.waitUntilExit()
         streamPair.continuation.finish()
         await consumerTask.value
-        activeInteractiveHandle = nil
+        if activeInteractiveHandleToken == handleToken {
+            activeInteractiveHandle = nil
+            activeInteractiveHandleToken = nil
+        }
 
-        if case .stopping = state { return false }
-        if case .idle = state { return false }
+        guard isCurrentSessionGeneration(expectedGeneration) else { return false }
+        authReturnState = nil
 
         if exitCode == 0 && detectedError == nil {
             return true
@@ -901,7 +1006,8 @@ public final class ColabOrchestrator: ObservableObject {
     private func runDriveMountPhase(
         colabURL: URL,
         sessionName: String,
-        gpuType: GPUType
+        gpuType: GPUType,
+        expectedGeneration: UInt64
     ) async -> Bool {
         let streamPair = AsyncStream.makeStream(of: String.self)
         let handle: any PTYHandleProtocol
@@ -914,11 +1020,14 @@ public final class ColabOrchestrator: ObservableObject {
                 streamPair.continuation.yield(chunk)
             }
         } catch {
+            guard isCurrentSessionGeneration(expectedGeneration) else { return false }
             state = .error(.unknown(detail: "Failed to launch colab drivemount: \(error.localizedDescription)"))
             return false
         }
 
+        let handleToken = UUID()
         activeInteractiveHandle = handle
+        activeInteractiveHandleToken = handleToken
         didTriggerDriveTimeout = false
 
         var parser = PTYOutputParser(gpuType: gpuType)
@@ -928,10 +1037,12 @@ public final class ColabOrchestrator: ObservableObject {
 
         let consumerTask = Task { @MainActor in
             for await chunk in streamPair.stream {
+                guard isCurrentSessionGeneration(expectedGeneration) else { break }
                 appendLog(chunk)
                 accumulatedOutput.append(chunk)
                 let signals = parser.feed(chunk, phase: .driveMount)
                 for signal in signals {
+                    guard isCurrentSessionGeneration(expectedGeneration) else { break }
                     switch signal {
                     case .driveAuthRequired(let authURL, let promptKind):
                         if let authURL,
@@ -941,7 +1052,7 @@ public final class ColabOrchestrator: ObservableObject {
                         }
                         let deadline = Date().addingTimeInterval(driveAuthTimeoutSeconds)
                         state = .waitingForDriveAuth(authURL: authURL, promptKind: promptKind, deadline: deadline)
-                        scheduleDriveAuthTimeout(for: handle)
+                        scheduleDriveAuthTimeout(for: handle, expectedGeneration: expectedGeneration)
 
                     case .driveAuthPropagated:
                         cancelDriveTimeoutTask()
@@ -963,10 +1074,12 @@ public final class ColabOrchestrator: ObservableObject {
         streamPair.continuation.finish()
         await consumerTask.value
         cancelDriveTimeoutTask()
-        activeInteractiveHandle = nil
+        if activeInteractiveHandleToken == handleToken {
+            activeInteractiveHandle = nil
+            activeInteractiveHandleToken = nil
+        }
 
-        if case .stopping = state { return false }
-        if case .idle = state { return false }
+        guard isCurrentSessionGeneration(expectedGeneration) else { return false }
 
         if didTriggerDriveTimeout {
             state = .error(.driveMountTimeout)
@@ -982,13 +1095,13 @@ public final class ColabOrchestrator: ObservableObject {
         return false
     }
 
-    private func scheduleDriveAuthTimeout(for handle: any PTYHandleProtocol) {
+    private func scheduleDriveAuthTimeout(for handle: any PTYHandleProtocol, expectedGeneration: UInt64) {
         cancelDriveTimeoutTask()
         let timeoutSeconds = driveAuthTimeoutSeconds
         let timeoutTask = Task { @MainActor [weak self] in
             let ns = UInt64(max(0.01, timeoutSeconds) * 1_000_000_000)
             try? await Task.sleep(nanoseconds: ns)
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, self.isCurrentSessionGeneration(expectedGeneration) else { return }
             guard case .waitingForDriveAuth = self.state else { return }
             self.didTriggerDriveTimeout = true
             self.appendLog("[ColabOrchestrator] Google Drive authorization timed out after \(Int(timeoutSeconds))s.")
@@ -1007,13 +1120,16 @@ public final class ColabOrchestrator: ObservableObject {
         sessionName: String,
         gpuType: GPUType,
         initialForceSSH: Bool,
-        initialStage: BootstrapStage
+        initialStage: BootstrapStage,
+        expectedGeneration: UInt64
     ) async {
         var attemptForceSSH = initialForceSSH
         var retriesUsed = 0
 
         while true {
+            guard isCurrentSessionGeneration(expectedGeneration) else { return }
             await terminateActiveTunnelIfNeeded()
+            guard isCurrentSessionGeneration(expectedGeneration) else { return }
 
             guard let localPort = SSHCommandBuilder.findAvailablePort(
                 in: settings.localPortProbeRange,
@@ -1048,10 +1164,12 @@ public final class ColabOrchestrator: ObservableObject {
                     streamPair.continuation.yield(chunk)
                 }
             } catch {
+                guard isCurrentSessionGeneration(expectedGeneration) else { return }
                 state = .error(.bootstrapFailed(detail: error.localizedDescription))
                 return
             }
 
+            let handleToken = UUID()
             activeTunnelHandle = handle
             activeLocalPort = localPort
             activeTunnelGeneration &+= 1
@@ -1064,21 +1182,31 @@ public final class ColabOrchestrator: ObservableObject {
 
             let consumerTask = Task { @MainActor in
                 for await chunk in streamPair.stream {
+                    guard isCurrentSessionGeneration(expectedGeneration) else { break }
                     appendLog(chunk)
                     accumulatedOutput.append(chunk)
                     let signals = parser.feed(chunk, phase: .bootstrapping)
                     for signal in signals {
+                        guard isCurrentSessionGeneration(expectedGeneration) else { break }
                         switch signal {
                         case .bootstrapStage(let stage):
                             if case .bootstrapping = state {
                                 state = .bootstrapping(stage: stage, progress: stage.progress)
+                            } else if case .waitingForColabAuth = state {
+                                authReturnState = .bootstrapping(stage: stage, progress: stage.progress)
                             }
                         case .colabAuthRequired(let authURL):
                             if PTYOutputParser.shouldAutoOpenBrowser(for: .bootstrapping, output: accumulatedOutput),
                                openedAuthURLs.insert(authURL).inserted {
                                 _ = browserOpener.open(authURL)
                             }
+                            if case .waitingForColabAuth = state {
+                                // Preserve existing return state
+                            } else {
+                                authReturnState = state
+                            }
                             activeInteractiveHandle = handle
+                            activeInteractiveHandleToken = handleToken
                             state = .waitingForColabAuth(authURL: authURL)
                         case .errorDetected(let err):
                             if detectedError == nil {
@@ -1104,9 +1232,21 @@ public final class ColabOrchestrator: ObservableObject {
                 healthProbe: healthProbe
             )
 
+            if activeInteractiveHandleToken == handleToken {
+                activeInteractiveHandle = nil
+                activeInteractiveHandleToken = nil
+            }
+            authReturnState = nil
+
+            guard isCurrentSessionGeneration(expectedGeneration) else {
+                streamPair.continuation.finish()
+                await consumerTask.value
+                await terminateTunnelHandleIfMatches(handle, generation: generation)
+                return
+            }
+
             switch outcome {
             case .ready:
-                activeInteractiveHandle = nil
                 activeLocalURL = localURL
                 state = .ready(localURL: localURL)
                 if autoOpenBrowserOnReady && settings.openMode == .externalBrowser {
@@ -1124,13 +1264,11 @@ public final class ColabOrchestrator: ObservableObject {
             case .exited(let exitCode):
                 streamPair.continuation.finish()
                 await consumerTask.value
-                activeInteractiveHandle = nil
                 if activeTunnelGeneration == generation {
                     activeTunnelHandle = nil
                 }
 
-                if case .stopping = state { return }
-                if case .idle = state { return }
+                guard isCurrentSessionGeneration(expectedGeneration) else { return }
 
                 if detectedError == .sshConcurrencyLimit429 && retriesUsed < maxBootstrap429Retries {
                     retriesUsed += 1
@@ -1139,6 +1277,7 @@ public final class ColabOrchestrator: ObservableObject {
                     if reconnectCooldownSeconds > 0 {
                         try? await Task.sleep(nanoseconds: UInt64(reconnectCooldownSeconds * 1_000_000_000))
                     }
+                    guard isCurrentSessionGeneration(expectedGeneration) else { return }
                     continue
                 }
 
@@ -1205,7 +1344,7 @@ public final class ColabOrchestrator: ObservableObject {
         tunnelMonitorTaskID = taskBag.insert(monitorTask)
     }
 
-    private func performReconnectSequence() async {
+    private func performReconnectSequence(expectedGeneration: UInt64) async {
         telemetryMonitor?.stopMonitoring()
 
         let sessionName = activeSessionName ?? validatedSessionName()
@@ -1213,28 +1352,25 @@ public final class ColabOrchestrator: ObservableObject {
             refreshPreFlight()
         }
         guard let colabURL = resolvedColabBinaryURL else {
+            guard isCurrentSessionGeneration(expectedGeneration) else { return }
             state = .error(.cliMissing)
             return
         }
 
         for attempt in 1...maxReconnectAttempts {
-            if Task.isCancelled { return }
-            if case .stopping = state { return }
-            if case .idle = state { return }
+            guard isCurrentSessionGeneration(expectedGeneration) else { return }
 
             state = .reconnecting(attempt: attempt, maxAttempts: maxReconnectAttempts)
             appendLog("[ColabOrchestrator] Reconnect attempt \(attempt)/\(maxReconnectAttempts) using --force...")
 
             // Strictly await full teardown/exit of any prior tunnel BEFORE spawning replacement tunnel.
             await terminateActiveTunnelIfNeeded()
+            guard isCurrentSessionGeneration(expectedGeneration) else { return }
 
             if reconnectCooldownSeconds > 0 {
                 try? await Task.sleep(nanoseconds: UInt64(reconnectCooldownSeconds * 1_000_000_000))
             }
-
-            if Task.isCancelled { return }
-            if case .stopping = state { return }
-            if case .idle = state { return }
+            guard isCurrentSessionGeneration(expectedGeneration) else { return }
 
             let chosenPort: Int?
             if let preferredPreviousPort = activeLocalPort, portProbe.isPortAvailable(preferredPreviousPort) {
@@ -1283,6 +1419,7 @@ public final class ColabOrchestrator: ObservableObject {
             var parser = PTYOutputParser(gpuType: activeGPUConfig.gpuType)
             let consumerTask = Task { @MainActor in
                 for await chunk in streamPair.stream {
+                    guard isCurrentSessionGeneration(expectedGeneration) else { break }
                     appendLog(chunk)
                     _ = parser.feed(chunk, phase: .bootstrapping)
                 }
@@ -1298,6 +1435,13 @@ public final class ColabOrchestrator: ObservableObject {
                 attemptTimeout: attemptTimeout,
                 healthProbe: healthProbe
             )
+
+            guard isCurrentSessionGeneration(expectedGeneration) else {
+                streamPair.continuation.finish()
+                await consumerTask.value
+                await terminateTunnelHandleIfMatches(handle, generation: generation)
+                return
+            }
 
             switch outcome {
             case .ready:
@@ -1317,10 +1461,12 @@ public final class ColabOrchestrator: ObservableObject {
                 await terminateActiveTunnelIfNeeded()
                 streamPair.continuation.finish()
                 await consumerTask.value
+                guard isCurrentSessionGeneration(expectedGeneration) else { return }
             }
         }
 
         await terminateActiveTunnelIfNeeded()
+        guard isCurrentSessionGeneration(expectedGeneration) else { return }
         state = .error(.unknown(detail: "Mất kết nối tới ComfyUI sau \(maxReconnectAttempts) lần thử"))
     }
 
@@ -1332,6 +1478,12 @@ public final class ColabOrchestrator: ObservableObject {
         healthProbe: any LocalHealthProbing
     ) async -> TunnelAttemptOutcome {
         let coordinator = TunnelRaceCoordinator()
+        activeRaceCoordinator = coordinator
+        defer {
+            if activeRaceCoordinator === coordinator {
+                activeRaceCoordinator = nil
+            }
+        }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 coordinator.attach(continuation: continuation)
@@ -1362,6 +1514,14 @@ public final class ColabOrchestrator: ObservableObject {
         }
     }
 
+    private func terminateTunnelHandleIfMatches(_ handle: any PTYHandleProtocol, generation: UInt64) async {
+        if activeTunnelGeneration == generation {
+            activeTunnelGeneration &+= 1
+            activeTunnelHandle = nil
+        }
+        await handle.terminateGracefully(timeout: 3.0)
+    }
+
     private func terminateActiveTunnelIfNeeded() async {
         taskBag.cancel(tunnelMonitorTaskID)
         tunnelMonitorTaskID = nil
@@ -1377,8 +1537,11 @@ public final class ColabOrchestrator: ObservableObject {
         taskBag.cancelAll()
         tunnelMonitorTaskID = nil
         driveTimeoutTaskID = nil
+        activeRaceCoordinator?.cancel()
+        activeRaceCoordinator = nil
         reconnectTask?.cancel()
         reconnectTask = nil
+        reconnectTaskToken = nil
     }
 
     private func appendLog(_ rawText: String) {

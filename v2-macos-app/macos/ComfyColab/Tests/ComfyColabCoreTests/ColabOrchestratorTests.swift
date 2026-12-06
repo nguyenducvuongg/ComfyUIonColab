@@ -297,6 +297,82 @@ private final class MockBrowserOpener: BrowserOpening, @unchecked Sendable {
     }
 }
 
+private final class AsyncSessionDiscovery: SessionDiscovering, @unchecked Sendable {
+    private let sessions: [ColabSessionRecord]
+    private let verifyHandler: @Sendable (String, URL) async -> Bool
+
+    init(
+        sessions: [ColabSessionRecord],
+        verifyHandler: @escaping @Sendable (String, URL) async -> Bool
+    ) {
+        self.sessions = sessions
+        self.verifyHandler = verifyHandler
+    }
+
+    func discoverSessions(colabBinaryURL: URL?) async throws -> [ColabSessionRecord] {
+        sessions
+    }
+
+    func verifySessionAlive(sessionName: String, colabBinaryURL: URL) async -> Bool {
+        await verifyHandler(sessionName, colabBinaryURL)
+    }
+}
+
+@MainActor
+private final class InlineTelemetryMonitor: TelemetryMonitoring {
+    private(set) var startedURLs: [URL] = []
+    private(set) var stopCount = 0
+    private var snapshotCallback: (@MainActor (TelemetrySnapshot) -> Void)?
+    private var failureCallback: (@MainActor (Int) -> Void)?
+
+    func startMonitoring(
+        baseURL: URL,
+        onSnapshot: @escaping @MainActor (TelemetrySnapshot) -> Void,
+        onConsecutiveFailures: @escaping @MainActor (Int) -> Void
+    ) {
+        startedURLs.append(baseURL)
+        snapshotCallback = onSnapshot
+        failureCallback = onConsecutiveFailures
+    }
+
+    func stopMonitoring() {
+        stopCount += 1
+        snapshotCallback = nil
+        failureCallback = nil
+    }
+
+    func emitSnapshot(_ snapshot: TelemetrySnapshot) {
+        snapshotCallback?(snapshot)
+    }
+
+    func emitFailures(_ count: Int) {
+        failureCallback?(count)
+    }
+}
+
+@MainActor
+private final class InlineIdleWatchdog: IdleWatchdogMonitoring {
+    private(set) var configuredMinutes: [Int] = []
+    private(set) var recordedSnapshots: [(TelemetrySnapshot, Bool)] = []
+    private(set) var resetCount = 0
+
+    func configure(
+        idleStopMinutes: Int,
+        onWarning: @escaping @MainActor (TimeInterval) -> Void,
+        onTimeout: @escaping @MainActor () -> Void
+    ) {
+        configuredMinutes.append(idleStopMinutes)
+    }
+
+    func recordSnapshot(_ snapshot: TelemetrySnapshot, isReconnecting: Bool) {
+        recordedSnapshots.append((snapshot, isReconnecting))
+    }
+
+    func reset() {
+        resetCount += 1
+    }
+}
+
 private struct MockPortProber: PortProbing {
     let availablePorts: Set<Int>
 
@@ -806,6 +882,368 @@ final class ColabOrchestratorTests: XCTestCase {
         let hasRuntime = await orchestrator.hasActiveRemoteRuntime
         XCTAssertEqual(state, .error(.localPortBusy(range: 8188...8199)))
         XCTAssertTrue(hasRuntime)
+    }
+
+    func testStopSessionInterrupts429SleepReadyRaceAndReconnectWithoutClobberingIdle() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        // A. Interrupt during HTTP 429 cooldown sleep: tunnel #4 must never spawn and state stays .idle.
+        let stopRunner = MockCommandRunner { _, _, _ in
+            PreFlightCommandResult(exitCode: 0, stdout: "", stderr: "")
+        }
+        let recorder429 = LockedRecorder()
+        let factory429 = MockTunnelFactory(
+            recorder: recorder429,
+            spawnHandler: { id, _, _, handle in
+                if id == 1 {
+                    handle.emitOutput("[colab] Session READY.\n")
+                    handle.finish(exitCode: 0)
+                } else if id == 2 {
+                    handle.emitOutput("[colab] Credentials propagated. Resuming mount...\n")
+                    handle.finish(exitCode: 0)
+                } else if id == 3 {
+                    handle.emitOutput("[colab] Already-active SSH session (HTTP 429): pass --force\n")
+                    handle.finish(exitCode: 1)
+                }
+            }
+        )
+        let orch429 = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: factory429,
+            commandRunner: stopRunner,
+            portProbe: MockPortProber(availablePorts: [8188]),
+            healthProbe: MockHealthProbe { _ in false },
+            browserOpener: MockBrowserOpener(),
+            reconnectCooldownSeconds: 0.25,
+            readinessPollIntervalSeconds: 0.01,
+            autoOpenBrowserOnReady: false
+        )
+
+        let start429Task = Task { @MainActor in
+            await orch429.startSession(gpu: .default)
+        }
+        let entered429Sleep = await waitUntil(timeoutSeconds: 2.0) {
+            orch429.logs.contains { $0.contains("Detected HTTP 429 SSH limit") }
+        }
+        XCTAssertTrue(entered429Sleep)
+
+        await orch429.stopSession()
+        await start429Task.value
+        try await Task.sleep(nanoseconds: 280_000_000)
+
+        let state429 = await orch429.state
+        let runtime429 = await orch429.hasActiveRemoteRuntime
+        XCTAssertEqual(state429, .idle)
+        XCTAssertFalse(runtime429)
+        XCTAssertEqual(recorder429.spawnedCommands.count, 3)
+
+        // B. Interrupt during .ready readiness race: .ready must never resurrect after stopSession().
+        let browserOpener = MockBrowserOpener()
+        let recorderRace = LockedRecorder()
+        let factoryRace = MockTunnelFactory(recorder: recorderRace)
+        let orchRace = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: factoryRace,
+            commandRunner: stopRunner,
+            portProbe: MockPortProber(availablePorts: [8188]),
+            healthProbe: MockHealthProbe { _ in true },
+            browserOpener: browserOpener,
+            readinessPollIntervalSeconds: 0.08,
+            autoOpenBrowserOnReady: true
+        )
+
+        let reattachTask = Task { @MainActor in
+            await orchRace.reattachSession(ColabSessionRecord(id: "comfy-app", gpu: "T4", status: "running", source: .cli))
+        }
+        let enteredBootstrapping = await waitUntil(timeoutSeconds: 2.0) {
+            if case .bootstrapping = orchRace.state { return true }
+            return false
+        }
+        XCTAssertTrue(enteredBootstrapping)
+
+        await orchRace.stopSession()
+        await reattachTask.value
+        try await Task.sleep(nanoseconds: 120_000_000)
+
+        let stateRace = await orchRace.state
+        let runtimeRace = await orchRace.hasActiveRemoteRuntime
+        XCTAssertEqual(stateRace, .idle)
+        XCTAssertFalse(runtimeRace)
+        XCTAssertTrue(browserOpener.openedURLs.isEmpty)
+
+        // C. Interrupt during final reconnect attempt: .error("Mất kết nối...") must not clobber .idle.
+        let factoryReconnect = MockTunnelFactory()
+        let orchReconnect = await ColabOrchestrator(
+            ptyRunner: factoryReconnect,
+            commandRunner: stopRunner,
+            portProbe: MockPortProber(availablePorts: [8188]),
+            healthProbe: MockHealthProbe { _ in false },
+            browserOpener: MockBrowserOpener(),
+            reconnectCooldownSeconds: 0.08,
+            reconnectAttemptTimeoutSeconds: 0.25,
+            readinessPollIntervalSeconds: 0.05,
+            maxReconnectAttempts: 1,
+            autoOpenBrowserOnReady: false
+        )
+        await orchReconnect.seedReadyStateForTesting(localPort: 8188)
+
+        let reconnectTask = Task { @MainActor in
+            await orchReconnect.handleUnexpectedTunnelDisconnect()
+        }
+        let enteredReconnect = await waitUntil(timeoutSeconds: 2.0) {
+            if case .reconnecting(1, 1) = orchReconnect.state { return true }
+            return false
+        }
+        XCTAssertTrue(enteredReconnect)
+
+        await orchReconnect.stopSession()
+        await reconnectTask.value
+        try await Task.sleep(nanoseconds: 120_000_000)
+
+        let stateReconnect = await orchReconnect.state
+        let runtimeReconnect = await orchReconnect.hasActiveRemoteRuntime
+        XCTAssertEqual(stateReconnect, .idle)
+        XCTAssertFalse(runtimeReconnect)
+    }
+
+    func testConcurrentStartReattachDuringPreFlightAndConcurrentStopDoNotDuplicate() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let recorder = LockedRecorder()
+        let commandRunner = MockCommandRunner { _, arguments, _ in
+            if arguments.first == "stop" {
+                Thread.sleep(forTimeInterval: 0.04)
+            }
+            return PreFlightCommandResult(exitCode: 0, stdout: "", stderr: "")
+        }
+        let discovery = AsyncSessionDiscovery(
+            sessions: [ColabSessionRecord(id: "comfy-app", gpu: "T4", status: "running", source: .sessionsJson)]
+        ) { _, _ in
+            try? await Task.sleep(nanoseconds: 70_000_000)
+            return true
+        }
+        let ptyFactory = MockTunnelFactory(recorder: recorder)
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: ptyFactory,
+            commandRunner: commandRunner,
+            portProbe: MockPortProber(availablePorts: [8188]),
+            sessionDiscovery: discovery,
+            healthProbe: MockHealthProbe { _ in true },
+            browserOpener: MockBrowserOpener(),
+            readinessPollIntervalSeconds: 0.01,
+            autoOpenBrowserOnReady: false
+        )
+
+        let record = ColabSessionRecord(id: "comfy-app", gpu: "T4", status: "running", source: .sessionsJson)
+        let firstReattach = Task { @MainActor in
+            await orchestrator.reattachSession(record)
+        }
+
+        // Wait until first reattachSession is suspended in .preFlight (inside verifySessionAlive).
+        let inPreFlight = await waitUntil(timeoutSeconds: 2.0) {
+            orchestrator.state == .preFlight
+        }
+        XCTAssertTrue(inPreFlight)
+
+        // Concurrent startSession & reattachSession must both be ignored while preFlight is in flight.
+        async let concurrentStart: Void = orchestrator.startSession(gpu: .default)
+        async let concurrentReattach: Void = orchestrator.reattachSession(record)
+        _ = await (concurrentStart, concurrentReattach, firstReattach.value)
+
+        XCTAssertEqual(recorder.spawnedCommands.count, 1)
+        let readyState = await orchestrator.state
+        XCTAssertEqual(readyState, .ready(localURL: URL(string: "http://127.0.0.1:8188")!))
+
+        // Concurrent stopSession calls coalesce onto one in-flight stop task and invoke `colab stop -s` once.
+        async let stop1: Void = orchestrator.stopSession()
+        async let stop2: Void = orchestrator.stopSession()
+        _ = await (stop1, stop2)
+
+        let finalState = await orchestrator.state
+        XCTAssertEqual(finalState, .idle)
+        let stopInvocations = commandRunner.invocations.filter { $0.arguments == ["stop", "-s", "comfy-app"] }
+        XCTAssertEqual(stopInvocations.count, 1)
+    }
+
+    func testBootstrappingColabOAuthRestoresBootstrappingAndAppliesSubsequentStages() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let recorder = LockedRecorder()
+        let ptyFactory = MockTunnelFactory(
+            recorder: recorder,
+            inputHandler: { id, input, handle in
+                if id == 1 && input == "reattach-oauth-code\n" {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(10)) {
+                        handle.emitOutput("[COMFYCOLAB_STAGE:CUSTOM_NODES]\n")
+                    }
+                }
+            },
+            spawnHandler: { id, _, _, handle in
+                if id == 1 {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(5)) {
+                        handle.emitOutput(
+                            "To authorize colab-cli, visit this URL in any browser:\n\n  https://accounts.google.com/o/oauth2/auth?client_id=764&token_usage=remote\n\nAfter approving, Google will display an authorization code.\nEnter the authorization code: "
+                        )
+                    }
+                }
+            }
+        )
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: ptyFactory,
+            portProbe: MockPortProber(availablePorts: [8188]),
+            healthProbe: MockHealthProbe { _ in
+                recorder.events.contains("comfy-ready")
+            },
+            browserOpener: MockBrowserOpener(),
+            readinessPollIntervalSeconds: 0.01,
+            autoOpenBrowserOnReady: false
+        )
+
+        let reattachTask = Task { @MainActor in
+            await orchestrator.reattachSession(ColabSessionRecord(id: "comfy-app", gpu: "T4", status: "running", source: .cli))
+        }
+
+        let waitingAuth = await waitUntil(timeoutSeconds: 2.0) {
+            if case .waitingForColabAuth = orchestrator.state { return true }
+            return false
+        }
+        XCTAssertTrue(waitingAuth)
+
+        await orchestrator.submitAuthInput("reattach-oauth-code")
+        let restoredBootstrapping = await orchestrator.state
+        XCTAssertEqual(restoredBootstrapping, .bootstrapping(stage: .REPO_SYNC, progress: BootstrapStage.REPO_SYNC.progress))
+
+        let reachedCustomNodes = await waitUntil(timeoutSeconds: 2.0) {
+            orchestrator.state == .bootstrapping(stage: .CUSTOM_NODES, progress: BootstrapStage.CUSTOM_NODES.progress)
+        }
+        XCTAssertTrue(reachedCustomNodes)
+
+        let firstHandle = try XCTUnwrap(ptyFactory.spawnedHandles.first)
+        firstHandle.emitOutput("[COMFYCOLAB_STAGE:READY]\n")
+        // Trigger health probe readiness by recording marker event
+        recorder.appendEvent("comfy-ready")
+        await reattachTask.value
+
+        let finalState = await orchestrator.state
+        XCTAssertEqual(finalState, .ready(localURL: URL(string: "http://127.0.0.1:8188")!))
+    }
+
+    func testTelemetryMonitorAndIdleWatchdogStronglyRetainedWithoutRetainCycle() async {
+        final class WeakBox: @unchecked Sendable {
+            weak var monitor: InlineTelemetryMonitor?
+            weak var watchdog: InlineIdleWatchdog?
+        }
+        let weakBox = WeakBox()
+
+        var orchestrator: ColabOrchestrator? = await MainActor.run {
+            let monitor = InlineTelemetryMonitor()
+            let watchdog = InlineIdleWatchdog()
+            weakBox.monitor = monitor
+            weakBox.watchdog = watchdog
+            return ColabOrchestrator(
+                ptyRunner: MockTunnelFactory(),
+                commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+                telemetryMonitor: monitor,
+                idleWatchdog: watchdog,
+                autoOpenBrowserOnReady: false
+            )
+        }
+
+        // Monitors constructed inline must remain strongly retained inside ColabOrchestrator.
+        XCTAssertNotNil(weakBox.monitor)
+        XCTAssertNotNil(weakBox.watchdog)
+
+        await orchestrator?.seedReadyStateForTesting(localPort: 8188)
+
+        let startedURLs = await MainActor.run { weakBox.monitor?.startedURLs ?? [] }
+        let configuredMinutes = await MainActor.run { weakBox.watchdog?.configuredMinutes ?? [] }
+        XCTAssertEqual(startedURLs, [URL(string: "http://127.0.0.1:8188")!])
+        XCTAssertEqual(configuredMinutes, [AppSettings.defaultIdleStopMinutes])
+
+        let sample = TelemetrySnapshot(
+            gpuName: "Tesla T4",
+            vramUsedBytes: 1_000,
+            vramTotalBytes: 16_000,
+            ramUsedBytes: 2_000,
+            ramTotalBytes: 32_000,
+            queueRunningCount: 0,
+            queuePendingCount: 0,
+            idleSeconds: 60
+        )
+        await MainActor.run {
+            weakBox.monitor?.emitSnapshot(sample)
+        }
+
+        let currentTelemetry = await orchestrator?.telemetry
+        let recorded = await MainActor.run { weakBox.watchdog?.recordedSnapshots ?? [] }
+        XCTAssertEqual(currentTelemetry, sample)
+        XCTAssertEqual(recorded.count, 1)
+        XCTAssertEqual(recorded.first?.0, sample)
+        XCTAssertEqual(recorded.first?.1, false)
+
+        await orchestrator?.stopSession()
+        let stopCount = await MainActor.run { weakBox.monitor?.stopCount ?? 0 }
+        let resetCount = await MainActor.run { weakBox.watchdog?.resetCount ?? 0 }
+        XCTAssertEqual(stopCount, 1)
+        XCTAssertEqual(resetCount, 1)
+
+        orchestrator = nil
+        XCTAssertNil(weakBox.monitor)
+        XCTAssertNil(weakBox.watchdog)
+    }
+
+    func testStaleSessionsJsonVerifyFalseAbortsReattachAndTelemetry3FailuresTriggerReconnect() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let recorder = LockedRecorder()
+        let staleRecord = ColabSessionRecord(id: "stale-session", gpu: "T4", status: "running", source: .sessionsJson)
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: MockTunnelFactory(recorder: recorder),
+            portProbe: MockPortProber(availablePorts: [8188]),
+            sessionDiscovery: MockSessionDiscovery(sessions: [staleRecord], statusResult: false),
+            healthProbe: MockHealthProbe { _ in true },
+            browserOpener: MockBrowserOpener(),
+            reconnectCooldownSeconds: 0.01,
+            readinessPollIntervalSeconds: 0.01,
+            autoOpenBrowserOnReady: false
+        )
+
+        await orchestrator.checkExistingSessions()
+        let discoveredBefore = await orchestrator.existingSessions
+        XCTAssertEqual(discoveredBefore, [staleRecord])
+
+        await orchestrator.reattachSession(staleRecord)
+        let afterStaleState = await orchestrator.state
+        let discoveredAfter = await orchestrator.existingSessions
+        let hasRuntimeAfterStale = await orchestrator.hasActiveRemoteRuntime
+        if case .error = afterStaleState {
+            // Expected error when stale sessions.json entry fails verifySessionAlive
+        } else {
+            XCTFail("Expected .error when verifySessionAlive returns false, got \(afterStaleState)")
+        }
+        XCTAssertTrue(discoveredAfter.isEmpty)
+        XCTAssertFalse(hasRuntimeAfterStale)
+        XCTAssertTrue(recorder.spawnedCommands.isEmpty)
+
+        // Verify 2 consecutive telemetry failures do NOT reconnect, while 3 failures trigger reconnect with --force.
+        await orchestrator.seedReadyStateForTesting(localPort: 8188)
+        await orchestrator.handleTelemetryPollFailure(consecutiveFailures: 2)
+        XCTAssertEqual(recorder.spawnedCommands.count, 1)
+
+        await orchestrator.handleTelemetryPollFailure(consecutiveFailures: 3)
+        XCTAssertEqual(recorder.spawnedCommands.count, 2)
+        XCTAssertTrue(recorder.spawnedCommands[1].arguments.contains { $0.contains("--force") })
+        let reconnectedState = await orchestrator.state
+        XCTAssertEqual(reconnectedState, .ready(localURL: URL(string: "http://127.0.0.1:8188")!))
     }
 
     private func waitUntil(timeoutSeconds: TimeInterval, predicate: @escaping @MainActor () async -> Bool) async -> Bool {
