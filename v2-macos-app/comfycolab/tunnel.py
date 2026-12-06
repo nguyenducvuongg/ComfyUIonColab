@@ -318,6 +318,50 @@ def _stream_live_output(process, on_line=None):
         on_line(buf)
 
 
+def _launch_detached_server(cmd_args, comfyui_dir, env, port, pid_file, log_file):
+    """Khởi chạy ComfyUI ở chế độ nền (detach), ghi PID và đợi cổng lắng nghe."""
+    for path in (pid_file, log_file):
+        parent = os.path.dirname(os.path.abspath(path))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+
+    try:
+        # Đóng handle ở tiến trình cha sau khi fork/spawn; tiến trình con giữ FD stdout/stderr.
+        with open(log_file, "ab") as log_f:
+            process = subprocess.Popen(
+                cmd_args,
+                cwd=comfyui_dir,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=log_f,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                close_fds=True,
+            )
+        with open(pid_file, "w", encoding="utf-8") as pf:
+            pf.write(f"{process.pid}\n")
+    except Exception as e:
+        print(f"\n❌ Không thể khởi chạy ComfyUI ở chế độ nền: {e}", file=sys.stderr, flush=True)
+        return 1
+
+    if wait_for_port(port, timeout=180):
+        print("[COMFYCOLAB_STAGE:READY]", flush=True)
+        return 0
+
+    try:
+        os.remove(pid_file)
+    except OSError:
+        pass
+    if hasattr(process, "poll"):
+        _terminate_process_gracefully(process, timeout=2.0)
+    print(
+        f"\n❌ Timeout: ComfyUI không mở cổng 127.0.0.1:{port} trong 180s (xem log: {log_file}).",
+        file=sys.stderr,
+        flush=True,
+    )
+    return 1
+
+
 def run_comfyui(
     method="Colab-Proxy",
     port=8188,
@@ -329,9 +373,12 @@ def run_comfyui(
     extra_args="--preview-method auto --enable-cors-header",
     data_dir=DEFAULT_DRIVE_DATA_DIR,
     comfyui_dir=DEFAULT_COMFYUI_DIR,
+    detach=False,
+    pid_file="/tmp/comfycolab_server.pid",
+    log_file="/tmp/comfyui.log",
 ):
     """
-    Khởi chạy đường truyền (Colab-Proxy, SSH-Tailscale, Cloudflare) và ComfyUI Server.
+    Khởi chạy đường truyền (Colab-Proxy, SSH-Tailscale, Cloudflare, hoặc None) và ComfyUI Server.
     """
     kill_existing_processes(comfyui_dir)
 
@@ -385,6 +432,8 @@ def run_comfyui(
             print(f"\033[93m⚠️ Không thể tạo Colab Proxy trực tiếp ({e}). Tự động kích hoạt Cloudflare Tunnel...\033[0m")
             method = "Cloudflare"
             start_tunnel_service("Cloudflare", port)
+    elif method in ("None", "none", None):
+        use_local_only = bool(local_only_bind)
     else:
         start_tunnel_service(method, port)
 
@@ -437,6 +486,18 @@ def run_comfyui(
     print(f"\n🚀 Đang khởi động ComfyUI Server trên cổng {port}...")
     print(f"📋 Lệnh thực thi: {' '.join(cmd_args)}")
     print("-" * 60)
+
+    if detach:
+        print(f"📜 Chế độ nền (detach): log={log_file} | pid={pid_file}")
+        return _launch_detached_server(
+            cmd_args=cmd_args,
+            comfyui_dir=comfyui_dir,
+            env=env,
+            port=port,
+            pid_file=pid_file,
+            log_file=log_file,
+        )
+
     print("📜 COMFYUI LIVE LOG STREAM (Theo dõi tiến trình tải model, render và websocket bên dưới):")
     print("-" * 60)
 

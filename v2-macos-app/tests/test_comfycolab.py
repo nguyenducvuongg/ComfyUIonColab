@@ -4,9 +4,10 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from comfycolab import cli, launch_and_run
@@ -557,6 +558,155 @@ class TestHeadlessAndPreMountDrive(unittest.TestCase):
                 )
             self.assertEqual(resolved, target_data)
             self.assertTrue(os.path.isdir(target_data))
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_launch_headless_detaches_server_and_writes_pid(self):
+        from comfycolab.tunnel import run_comfyui
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_detach_")
+        try:
+            data_dir = os.path.join(tmp_dir, "drive_data")
+            comfy_dir = os.path.join(tmp_dir, "ComfyUI")
+            os.makedirs(comfy_dir, exist_ok=True)
+            pid_file = os.path.join(tmp_dir, "server.pid")
+            log_file = os.path.join(tmp_dir, "comfyui.log")
+
+            class FakeProc:
+                pid = 42424
+
+            buf = io.StringIO()
+            with patch("comfycolab.tunnel.kill_existing_processes"), \
+                 patch("comfycolab.tunnel.validate_and_heal_symlinks"), \
+                 patch("comfycolab.tunnel.ensure_pixaroma_latest"), \
+                 patch("comfycolab.tunnel.importlib.util.find_spec", return_value=object()), \
+                 patch("comfycolab.tunnel.subprocess.Popen", return_value=FakeProc()) as popen_mock, \
+                 patch("comfycolab.tunnel.wait_for_port", return_value=True) as wait_mock, \
+                 redirect_stdout(buf):
+                rc = run_comfyui(
+                    method="None",
+                    port=8188,
+                    local_only_bind=True,
+                    data_dir=data_dir,
+                    comfyui_dir=comfy_dir,
+                    detach=True,
+                    pid_file=pid_file,
+                    log_file=log_file,
+                )
+
+            self.assertEqual(rc, 0)
+            self.assertTrue(popen_mock.call_args.kwargs.get("start_new_session"))
+            self.assertTrue(popen_mock.call_args.kwargs.get("close_fds"))
+            self.assertEqual(popen_mock.call_args.kwargs.get("stdin"), subprocess.DEVNULL)
+            cmd = popen_mock.call_args.args[0]
+            self.assertEqual(cmd[cmd.index("--listen") + 1], "127.0.0.1")
+            wait_mock.assert_called_once_with(8188, timeout=180)
+            self.assertIn("[COMFYCOLAB_STAGE:READY]", buf.getvalue())
+            with open(pid_file, "r", encoding="utf-8") as pf:
+                self.assertEqual(pf.read().strip(), "42424")
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_run_comfyui_detached_timeout_returns_nonzero_and_cleans_pid(self):
+        from comfycolab.tunnel import run_comfyui
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_detach_to_")
+        try:
+            data_dir = os.path.join(tmp_dir, "drive_data")
+            comfy_dir = os.path.join(tmp_dir, "ComfyUI")
+            os.makedirs(comfy_dir, exist_ok=True)
+            pid_file = os.path.join(tmp_dir, "server.pid")
+            log_file = os.path.join(tmp_dir, "comfyui.log")
+
+            class FakeProc:
+                pid = 51515
+
+            out_buf = io.StringIO()
+            err_buf = io.StringIO()
+            with patch("comfycolab.tunnel.kill_existing_processes"), \
+                 patch("comfycolab.tunnel.validate_and_heal_symlinks"), \
+                 patch("comfycolab.tunnel.ensure_pixaroma_latest"), \
+                 patch("comfycolab.tunnel.importlib.util.find_spec", return_value=object()), \
+                 patch("comfycolab.tunnel.subprocess.Popen", return_value=FakeProc()), \
+                 patch("comfycolab.tunnel.wait_for_port", return_value=False), \
+                 redirect_stdout(out_buf), \
+                 redirect_stderr(err_buf):
+                rc = run_comfyui(
+                    method="None",
+                    port=8188,
+                    local_only_bind=True,
+                    data_dir=data_dir,
+                    comfyui_dir=comfy_dir,
+                    detach=True,
+                    pid_file=pid_file,
+                    log_file=log_file,
+                )
+
+            self.assertEqual(rc, 1)
+            self.assertFalse(os.path.exists(pid_file))
+            self.assertNotIn("[COMFYCOLAB_STAGE:READY]", out_buf.getvalue())
+            self.assertTrue(err_buf.getvalue().strip())
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_launch_headless_skips_tunnel_and_emits_stages(self):
+        from comfycolab import launch_headless
+
+        buf = io.StringIO()
+        with patch("comfycolab.launch_setup") as mock_setup, \
+             patch("comfycolab.start_comfyui_and_tunnel", return_value=0) as mock_start, \
+             redirect_stdout(buf):
+            rc = launch_headless(drive_path="/tmp/d", port=8188, detach=True, sync_output_input=False)
+
+        self.assertEqual(rc, 0)
+        mock_setup.assert_called_once()
+        self.assertFalse(mock_setup.call_args.kwargs["sync_output_input"])
+        self.assertEqual(mock_start.call_args.kwargs["method"], "None")
+        self.assertTrue(mock_start.call_args.kwargs["detach"])
+        self.assertIn("[COMFYCOLAB_STAGE:LAUNCHING]", buf.getvalue())
+
+    def test_launch_setup_emits_stage_markers_and_respects_sync_flag(self):
+        from comfycolab import launch_setup
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_setup_stages_")
+        try:
+            drive_in = os.path.join(tmp_dir, "input")
+            drive_out = os.path.join(tmp_dir, "output")
+            drive_wf = os.path.join(tmp_dir, "workflows")
+            buf = io.StringIO()
+            with patch("comfycolab.mount_google_drive", return_value=tmp_dir), \
+                 patch("comfycolab.clone_or_update_comfyui"), \
+                 patch("comfycolab.install_system_dependencies"), \
+                 patch("comfycolab.install_comfyui_requirements"), \
+                 patch("comfycolab.setup_model_symlinks"), \
+                 patch("comfycolab.setup_io_directories", return_value=(drive_in, drive_out)), \
+                 patch("comfycolab.setup_user_and_workflows", return_value=drive_wf), \
+                 patch("comfycolab.start_output_to_input_sync_daemon") as mock_sync, \
+                 patch("comfycolab.apply_all_patches"), \
+                 patch("comfycolab.restore_custom_nodes_backup", return_value=(True, os.path.join(tmp_dir, "bkp.zip"))), \
+                 patch("comfycolab.setup_all_custom_nodes", return_value=False), \
+                 patch("comfycolab.create_compact_nodes_backup"), \
+                 patch("comfycolab.start_custom_nodes_backup_daemon"), \
+                 patch("comfycolab.install_custom_nodes_requirements"), \
+                 patch("comfycolab.verify_pytorch_cuda"), \
+                 patch("comfycolab.ensure_transformers_compatibility"), \
+                 redirect_stdout(buf):
+                launch_setup(drive_path=tmp_dir, use_backup=False, sync_output_input=False)
+                mock_sync.assert_not_called()
+
+                launch_setup(drive_path=tmp_dir, use_backup=False, sync_output_input=True)
+                mock_sync.assert_called_once_with(drive_out, drive_in)
+
+            out = buf.getvalue()
+            markers = [
+                "[COMFYCOLAB_STAGE:DRIVE_CHECK]",
+                "[COMFYCOLAB_STAGE:COMFY_CORE]",
+                "[COMFYCOLAB_STAGE:SYMLINKS]",
+                "[COMFYCOLAB_STAGE:PATCHES]",
+                "[COMFYCOLAB_STAGE:CUSTOM_NODES]",
+            ]
+            positions = [out.index(m) for m in markers]
+            self.assertEqual(positions, sorted(positions))
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 

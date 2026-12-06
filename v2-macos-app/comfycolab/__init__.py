@@ -59,7 +59,8 @@ def launch_setup(
     update_nodes=True,
     install_video_nodes=True,
     force_reinstall=False,
-    comfyui_dir=DEFAULT_COMFYUI_DIR
+    comfyui_dir=DEFAULT_COMFYUI_DIR,
+    sync_output_input=True,
 ):
     """
     Hàm khởi chạy toàn bộ quy trình thiết lập môi trường, Google Drive,
@@ -71,9 +72,11 @@ def launch_setup(
     print("=" * 65)
 
     # 1. Mount Google Drive
+    print("[COMFYCOLAB_STAGE:DRIVE_CHECK]", flush=True)
     ACTIVE_DATA_DIR = mount_google_drive(connect_drive, drive_path)
 
     # 2. Clone / Cập nhật ComfyUI Core
+    print("[COMFYCOLAB_STAGE:COMFY_CORE]", flush=True)
     clone_or_update_comfyui(comfyui_dir)
 
     # 3. Cài đặt các công cụ hệ thống và requirements
@@ -81,6 +84,7 @@ def launch_setup(
     install_comfyui_requirements(comfyui_dir)
 
     # 4. Thiết lập Symlink thư mục Models trên Drive
+    print("[COMFYCOLAB_STAGE:SYMLINKS]", flush=True)
     print("\n[4/10] 📁 Thiết lập liên kết Symlinks Google Drive cho 38 danh mục Model AI...")
     setup_model_symlinks(ACTIVE_DATA_DIR, comfyui_dir)
 
@@ -90,12 +94,15 @@ def launch_setup(
     drive_wf = setup_user_and_workflows(ACTIVE_DATA_DIR, comfyui_dir)
 
     # Kích hoạt daemon đồng bộ 1 chiều Output -> Input
-    start_output_to_input_sync_daemon(drive_out, drive_in)
+    if sync_output_input:
+        start_output_to_input_sync_daemon(drive_out, drive_in)
 
     # Áp dụng bản vá hệ thống lõi
+    print("[COMFYCOLAB_STAGE:PATCHES]", flush=True)
     apply_all_patches(comfyui_dir)
 
     # 6. Khôi phục Custom Nodes từ bản sao lưu
+    print("[COMFYCOLAB_STAGE:CUSTOM_NODES]", flush=True)
     custom_nodes_dir = os.path.join(comfyui_dir, "custom_nodes")
     restored, backup_archive = restore_custom_nodes_backup(ACTIVE_DATA_DIR, custom_nodes_dir, force_reinstall)
 
@@ -139,10 +146,13 @@ def start_comfyui_and_tunnel(
     ssh_port=DEFAULT_SSH_PORT,
     local_only_bind=True,
     extra_args="--preview-method auto --enable-cors-header",
-    comfyui_dir=DEFAULT_COMFYUI_DIR
+    comfyui_dir=DEFAULT_COMFYUI_DIR,
+    detach=False,
+    pid_file="/tmp/comfycolab_server.pid",
+    log_file="/tmp/comfyui.log",
 ):
     """
-    Kích hoạt TCMalloc, khởi chạy đường truyền Tunnel (Colab-Proxy, SSH-Tailscale, Cloudflare) và ComfyUI Server.
+    Kích hoạt TCMalloc, khởi chạy đường truyền Tunnel (Colab-Proxy, SSH-Tailscale, Cloudflare, hoặc None) và ComfyUI Server.
     """
     global ACTIVE_DATA_DIR
     enable_tcmalloc()
@@ -154,7 +164,7 @@ def start_comfyui_and_tunnel(
         else:
             active_dir = DEFAULT_LOCAL_DATA_DIR
 
-    run_comfyui(
+    return run_comfyui(
         method=method,
         port=port,
         tailscale_auth_key=tailscale_auth_key,
@@ -164,7 +174,10 @@ def start_comfyui_and_tunnel(
         local_only_bind=local_only_bind,
         extra_args=extra_args,
         data_dir=active_dir,
-        comfyui_dir=comfyui_dir
+        comfyui_dir=comfyui_dir,
+        detach=detach,
+        pid_file=pid_file,
+        log_file=log_file,
     )
 
 
@@ -206,6 +219,46 @@ def launch_and_run(
         extra_args=extra_args,
         comfyui_dir=comfyui_dir,
     )
+
+
+def launch_headless(
+    connect_drive=True,
+    drive_path=DEFAULT_DRIVE_DATA_DIR,
+    use_backup=True,
+    update_nodes=True,
+    install_video_nodes=True,
+    force_reinstall=False,
+    sync_output_input=True,
+    port=8188,
+    detach=True,
+    extra_args="--preview-method auto --enable-cors-header",
+    comfyui_dir=DEFAULT_COMFYUI_DIR,
+    pid_file="/tmp/comfycolab_server.pid",
+    log_file="/tmp/comfyui.log",
+) -> int:
+    """Cài đặt môi trường và khởi chạy ComfyUI ở chế độ headless (không tunnel ngoài) qua SSH."""
+    launch_setup(
+        connect_drive=connect_drive,
+        drive_path=drive_path,
+        use_backup=use_backup,
+        update_nodes=update_nodes,
+        install_video_nodes=install_video_nodes,
+        force_reinstall=force_reinstall,
+        comfyui_dir=comfyui_dir,
+        sync_output_input=sync_output_input,
+    )
+    print("[COMFYCOLAB_STAGE:LAUNCHING]", flush=True)
+    rc = start_comfyui_and_tunnel(
+        method="None",
+        port=port,
+        local_only_bind=True,
+        extra_args=extra_args,
+        comfyui_dir=comfyui_dir,
+        detach=detach,
+        pid_file=pid_file,
+        log_file=log_file,
+    )
+    return 0 if rc is None else int(rc)
 
 def setup_downloader_env(drive_path=DEFAULT_DRIVE_DATA_DIR):
     """Thiết lập môi trường cho ComfyUI Model Downloader."""
