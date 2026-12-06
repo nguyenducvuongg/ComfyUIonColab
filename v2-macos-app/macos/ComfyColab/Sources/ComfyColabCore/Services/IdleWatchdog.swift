@@ -10,7 +10,7 @@ public enum WatchdogAction: Equatable, Sendable {
 /// Tracks idle GPU duration when ComfyUI has no active/queued prompts, pausing during reconnects.
 @MainActor
 public final class IdleWatchdog: IdleWatchdogMonitoring {
-    public static let defaultWarningLeadSeconds: TimeInterval = 120
+    nonisolated public static let defaultWarningLeadSeconds: TimeInterval = 120
 
     public let warningLeadSeconds: TimeInterval
 
