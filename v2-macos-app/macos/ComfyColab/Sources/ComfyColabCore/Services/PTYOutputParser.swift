@@ -1,0 +1,430 @@
+import Foundation
+
+/// Execution phase used to disambiguate `google-colab-cli==0.8.1` PTY prompts and errors.
+public enum ParsePhase: Equatable, Hashable, Sendable {
+    case provisioning
+    case driveMount
+    case bootstrapping
+}
+
+/// Typed semantic events extracted from streaming PTY output.
+public enum PTYSignal: Equatable, Hashable, Sendable {
+    case colabAuthRequired(URL)
+    case driveAuthRequired(URL?, DrivePromptKind)
+    case driveAuthPropagated
+    case bootstrapStage(BootstrapStage)
+    case errorDetected(AppError)
+}
+
+/// Stateful streaming parser locked to `google-colab-cli==0.8.1` and `[COMFYCOLAB_STAGE:*]` contracts.
+public struct PTYOutputParser: Sendable {
+    private static let oauthURLPattern = #"https://accounts\.google\.com/o/oauth2/[^\s\)\]>\"']+"#
+    private static let stageMarkerPattern = #"\[COMFYCOLAB_STAGE:([A-Z0-9_]+)\]"#
+    private static let sessionLinePattern = #"^\[([^\]]+)\]\s+([^|]+?)\s*\|\s*(.+)$"#
+    private static let httpStatusPattern = #"\bHTTP\s+(502|503|504)\b"#
+    private static let http429Pattern = #"\bHTTP\s+429\b"#
+    private static let driveBrowserOpenedMarker = "[colab] Opened the authorization page in your default browser."
+
+    private let gpuType: GPUType
+
+    private var pendingEscapeSequence = ""
+    private var currentLine = ""
+    private var currentLineStageCursor = 0
+    private var currentLineMatchedColabHeader = false
+    private var currentLineMatchedDriveHeader = false
+    private var currentLineEmittedDrivePropagated = false
+    private var currentLineEmittedError = false
+
+    private var inColabAuthFlow = false
+    private var emittedColabAuthForCurrentPrompt = false
+
+    private var inDriveAuthFlow = false
+    private var pendingDriveAuthURL: URL?
+    private var emittedDriveAuthForCurrentPrompt = false
+
+    public init(gpuType: GPUType = .t4) {
+        self.gpuType = gpuType
+    }
+
+    /// Consumes a streaming PTY chunk for `phase` and returns newly detected signals in order.
+    public mutating func feed(_ chunk: String, phase: ParsePhase) -> [PTYSignal] {
+        let rawInput = pendingEscapeSequence + chunk
+        let (cleaned, trailingEscape) = Self.stripANSIPreservingIncompleteEscape(rawInput)
+        pendingEscapeSequence = trailingEscape
+
+        guard !cleaned.isEmpty else {
+            return []
+        }
+
+        var signals: [PTYSignal] = []
+        var segmentStart = cleaned.startIndex
+
+        while let newlineIndex = cleaned[segmentStart...].firstIndex(of: "\n") {
+            let fragment = String(cleaned[segmentStart..<newlineIndex])
+            currentLine.append(fragment)
+            signals.append(contentsOf: processCurrentLine(phase: phase))
+            resetCurrentLineState()
+            segmentStart = cleaned.index(after: newlineIndex)
+        }
+
+        if segmentStart < cleaned.endIndex {
+            currentLine.append(contentsOf: cleaned[segmentStart...])
+            signals.append(contentsOf: processCurrentLine(phase: phase))
+        }
+
+        return signals
+    }
+
+    /// Enforces the No Duplicate Tab Rule:
+    /// - `colab` OAuth (`oauth2`, `token_usage=remote`) does NOT auto-open a browser, so Swift opens it (`true`).
+    /// - `colab drivemount` calls `open_url_in_browser` and prints `Opened the authorization page in your default browser.` (`false`).
+    public static func shouldAutoOpenBrowser(for phase: ParsePhase, output: String) -> Bool {
+        let cleaned = stripANSI(output)
+        if cleaned.contains(driveBrowserOpenedMarker) {
+            return false
+        }
+
+        guard extractFirstOAuthURL(in: cleaned) != nil else {
+            return false
+        }
+
+        switch phase {
+        case .provisioning:
+            return true
+        case .driveMount:
+            return true
+        case .bootstrapping:
+            return cleaned.contains("To authorize colab-cli") || cleaned.contains("token_usage=remote")
+        }
+    }
+
+    /// Removes ANSI CSI/OSC escape sequences, terminal control bytes, and normalizes `\r\n` / `\r` to `\n`.
+    public static func stripANSI(_ text: String) -> String {
+        stripANSIPreservingIncompleteEscape(text).cleaned
+    }
+
+    /// Parses `colab sessions` stdout lines into `ColabSessionRecord` entries.
+    public static func parseSessionsList(_ output: String) -> [ColabSessionRecord] {
+        let cleaned = stripANSI(output)
+        var records: [ColabSessionRecord] = []
+
+        for rawLine in cleaned.split(whereSeparator: \.isNewline) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if trimmed.hasPrefix("[colab]") && !trimmed.contains("Hardware:") {
+                continue
+            }
+            guard let match = firstRegexMatch(pattern: sessionLinePattern, in: trimmed),
+                  let idRange = Range(match.range(at: 1), in: trimmed),
+                  let metadataRange = Range(match.range(at: 3), in: trimmed) else {
+                continue
+            }
+
+            let sessionID = String(trimmed[idRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !sessionID.isEmpty else { continue }
+
+            let metadata = String(trimmed[metadataRange])
+            var gpu: String?
+            var status = "running"
+
+            for part in metadata.split(separator: "|") {
+                let item = part.trimmingCharacters(in: .whitespacesAndNewlines)
+                if item.hasPrefix("Hardware:") {
+                    let value = item.dropFirst("Hardware:".count).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !value.isEmpty &&
+                        value.caseInsensitiveCompare("None") != .orderedSame &&
+                        value.caseInsensitiveCompare("null") != .orderedSame &&
+                        value != "-" {
+                        gpu = value
+                    }
+                } else if item.hasPrefix("Status:") {
+                    let value = item.dropFirst("Status:".count).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !value.isEmpty {
+                        status = value
+                    }
+                }
+            }
+
+            records.append(ColabSessionRecord(id: sessionID, gpu: gpu, status: status, source: .cli))
+        }
+
+        return records
+    }
+
+    private mutating func resetCurrentLineState() {
+        currentLine = ""
+        currentLineStageCursor = 0
+        currentLineMatchedColabHeader = false
+        currentLineMatchedDriveHeader = false
+        currentLineEmittedDrivePropagated = false
+        currentLineEmittedError = false
+    }
+
+    private mutating func processCurrentLine(phase: ParsePhase) -> [PTYSignal] {
+        guard !currentLine.isEmpty else { return [] }
+
+        var signals: [PTYSignal] = []
+
+        signals.append(contentsOf: extractNewStageMarkers())
+
+        if currentLine.contains("To authorize colab-cli"), !currentLineMatchedColabHeader {
+            currentLineMatchedColabHeader = true
+            inColabAuthFlow = true
+            inDriveAuthFlow = false
+            emittedColabAuthForCurrentPrompt = false
+        }
+
+        if currentLine.contains("REQUIRED: Google Drive Authorization needed."), !currentLineMatchedDriveHeader {
+            currentLineMatchedDriveHeader = true
+            inDriveAuthFlow = true
+            inColabAuthFlow = false
+            pendingDriveAuthURL = nil
+            emittedDriveAuthForCurrentPrompt = false
+        }
+
+        if let url = Self.extractFirstOAuthURL(in: currentLine) {
+            let isColabRemoteOAuth =
+                url.absoluteString.contains("token_usage=remote") ||
+                inColabAuthFlow ||
+                (phase == .provisioning && !inDriveAuthFlow)
+
+            if isColabRemoteOAuth {
+                if !emittedColabAuthForCurrentPrompt {
+                    emittedColabAuthForCurrentPrompt = true
+                    signals.append(.colabAuthRequired(url))
+                }
+            } else if inDriveAuthFlow || phase == .driveMount {
+                pendingDriveAuthURL = url
+            }
+        }
+
+        if currentLine.contains("Press Enter after you have granted access...") {
+            if (inDriveAuthFlow || phase == .driveMount) && !emittedDriveAuthForCurrentPrompt {
+                emittedDriveAuthForCurrentPrompt = true
+                signals.append(.driveAuthRequired(pendingDriveAuthURL, .pressEnter))
+            }
+        } else if Self.containsCodeEntryPrompt(currentLine) {
+            if (inDriveAuthFlow || phase == .driveMount) && !inColabAuthFlow && !emittedDriveAuthForCurrentPrompt {
+                emittedDriveAuthForCurrentPrompt = true
+                signals.append(.driveAuthRequired(pendingDriveAuthURL, .pasteCode))
+            }
+        }
+
+        if currentLine.contains("Credentials propagated. Resuming mount..."), !currentLineEmittedDrivePropagated {
+            currentLineEmittedDrivePropagated = true
+            inDriveAuthFlow = false
+            pendingDriveAuthURL = nil
+            emittedDriveAuthForCurrentPrompt = false
+            signals.append(.driveAuthPropagated)
+        }
+
+        if !currentLineEmittedError, let error = classifyError(in: currentLine, phase: phase) {
+            currentLineEmittedError = true
+            signals.append(.errorDetected(error))
+        }
+
+        return signals
+    }
+
+    private mutating func extractNewStageMarkers() -> [PTYSignal] {
+        guard let regex = try? NSRegularExpression(pattern: Self.stageMarkerPattern) else {
+            return []
+        }
+        let nsRange = NSRange(currentLine.startIndex..<currentLine.endIndex, in: currentLine)
+        let matches = regex.matches(in: currentLine, range: nsRange)
+        var emitted: [PTYSignal] = []
+
+        for match in matches {
+            let matchEnd = match.range.location + match.range.length
+            guard matchEnd > currentLineStageCursor else { continue }
+            currentLineStageCursor = matchEnd
+
+            if let rawRange = Range(match.range(at: 1), in: currentLine),
+               let stage = BootstrapStage(rawValue: String(currentLine[rawRange])) {
+                emitted.append(.bootstrapStage(stage))
+            }
+        }
+
+        return emitted
+    }
+
+    private func classifyError(in line: String, phase: ParsePhase) -> AppError? {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        if line.contains("SSH session limit reached (HTTP 429)") ||
+            line.contains("Already-active SSH session (HTTP 429)") {
+            return .sshConcurrencyLimit429
+        }
+
+        if line.contains("Drive credentials could not be propagated") {
+            return .colabAuthFailed(detail: trimmed)
+        }
+
+        if line.contains("Backend rejected accelerator") ||
+            line.contains("quota or entitlement") ||
+            line.contains("Forbidden (HTTP 403)") {
+            return .freeTierRestricted(detail: trimmed)
+        }
+
+        if line.localizedCaseInsensitiveContains("mount failed") ||
+            (phase == .driveMount && line.localizedCaseInsensitiveContains("timed out")) {
+            return .driveMountTimeout
+        }
+
+        if line.contains("Allocation refused (precondition failed)") ||
+            line.contains("Backend returned HTTP 502") ||
+            line.contains("Backend returned HTTP 503") ||
+            line.contains("Backend returned HTTP 504") ||
+            line.range(of: Self.httpStatusPattern, options: .regularExpression) != nil ||
+            (phase == .provisioning &&
+                (line.range(of: Self.http429Pattern, options: .regularExpression) != nil ||
+                    line.localizedCaseInsensitiveContains("timed out"))) {
+            return .gpuUnavailable(gpu: gpuType, detail: trimmed)
+        }
+
+        if phase == .provisioning &&
+            (line.localizedCaseInsensitiveContains("invalid_grant") ||
+                line.localizedCaseInsensitiveContains("Invalid authorization code") ||
+                line.localizedCaseInsensitiveContains("Error retrieving access token")) {
+            return .colabAuthFailed(detail: trimmed)
+        }
+
+        return nil
+    }
+
+    private static func containsCodeEntryPrompt(_ line: String) -> Bool {
+        line.contains("Enter the authorization code:") ||
+            line.contains("Enter authorization code:") ||
+            line.contains("Enter verification code:")
+    }
+
+    private static func extractFirstOAuthURL(in text: String) -> URL? {
+        guard let match = firstRegexMatch(pattern: oauthURLPattern, in: text),
+              let range = Range(match.range, in: text) else {
+            return nil
+        }
+        return URL(string: String(text[range]))
+    }
+
+    private static func firstRegexMatch(pattern: String, in text: String) -> NSTextCheckingResult? {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            return nil
+        }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.firstMatch(in: text, range: range)
+    }
+
+    private static func stripANSIPreservingIncompleteEscape(_ text: String) -> (cleaned: String, trailingEscape: String) {
+        let scalars = text.unicodeScalars
+        var output = String.UnicodeScalarView()
+        output.reserveCapacity(scalars.count)
+
+        var index = scalars.startIndex
+        let end = scalars.endIndex
+
+        while index < end {
+            let scalar = scalars[index]
+
+            if scalar.value == 0x1B {
+                let nextIndex = scalars.index(after: index)
+                guard nextIndex < end else {
+                    return (String(output), String(scalars[index..<end]))
+                }
+
+                let next = scalars[nextIndex]
+                if next.value == 0x5B {
+                    // CSI: ESC [ params intermediates final-byte(0x40..0x7E)
+                    var cursor = scalars.index(after: nextIndex)
+                    var stepCount = 0
+                    while cursor < end && stepCount < 256 {
+                        let code = scalars[cursor].value
+                        if (0x40...0x7E).contains(code) {
+                            index = scalars.index(after: cursor)
+                            break
+                        }
+                        if !(0x20...0x3F).contains(code) {
+                            index = cursor
+                            break
+                        }
+                        cursor = scalars.index(after: cursor)
+                        stepCount += 1
+                    }
+                    if cursor == end {
+                        return (String(output), String(scalars[index..<end]))
+                    }
+                    if stepCount >= 256 {
+                        index = scalars.index(after: nextIndex)
+                    }
+                    continue
+                } else if next.value == 0x5D {
+                    // OSC: ESC ] ... (BEL | ESC \)
+                    var cursor = scalars.index(after: nextIndex)
+                    var stepCount = 0
+                    var terminated = false
+                    while cursor < end && stepCount < 1024 {
+                        let code = scalars[cursor].value
+                        if code == 0x07 {
+                            index = scalars.index(after: cursor)
+                            terminated = true
+                            break
+                        }
+                        if code == 0x1B {
+                            let stNext = scalars.index(after: cursor)
+                            if stNext == end {
+                                return (String(output), String(scalars[index..<end]))
+                            }
+                            if scalars[stNext].value == 0x5C {
+                                index = scalars.index(after: stNext)
+                                terminated = true
+                                break
+                            }
+                        }
+                        cursor = scalars.index(after: cursor)
+                        stepCount += 1
+                    }
+                    if !terminated {
+                        if cursor == end && stepCount < 1024 {
+                            return (String(output), String(scalars[index..<end]))
+                        }
+                        index = scalars.index(after: nextIndex)
+                    }
+                    continue
+                } else if next.value == 0x28 || next.value == 0x29 || next.value == 0x2A || next.value == 0x2B {
+                    // 3-byte character set designator ESC ( X
+                    let thirdIndex = scalars.index(after: nextIndex)
+                    guard thirdIndex < end else {
+                        return (String(output), String(scalars[index..<end]))
+                    }
+                    index = scalars.index(after: thirdIndex)
+                    continue
+                } else {
+                    // 2-byte escape sequence
+                    index = scalars.index(after: nextIndex)
+                    continue
+                }
+            }
+
+            if scalar.value == 0x0D {
+                let nextIndex = scalars.index(after: index)
+                if nextIndex < end && scalars[nextIndex].value == 0x0A {
+                    index = nextIndex
+                    continue
+                }
+                output.append("\n")
+                index = nextIndex
+                continue
+            }
+
+            if scalar.value == 0x0A || scalar.value == 0x09 {
+                output.append(scalar)
+            } else if scalar.value >= 0x20 && scalar.value != 0x7F {
+                output.append(scalar)
+            }
+
+            index = scalars.index(after: index)
+        }
+
+        return (String(output), "")
+    }
+}
