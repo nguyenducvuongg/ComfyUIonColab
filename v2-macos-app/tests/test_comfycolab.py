@@ -537,5 +537,29 @@ class TestSSHTailscaleAndLocalConnect(unittest.TestCase):
         self.assertEqual(calls[1][1]["tailscale_auth_key"], "tskey-123")
 
 
+class TestHeadlessAndPreMountDrive(unittest.TestCase):
+    def test_mount_google_drive_uses_premounted_drive_in_ssh(self):
+        from comfycolab.environment import mount_google_drive
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_premount_")
+        try:
+            drive_root = os.path.join(tmp_dir, "drive")
+            mydrive = os.path.join(drive_root, "MyDrive")
+            target_data = os.path.join(mydrive, "ComfyUI_Data")
+            os.makedirs(mydrive, exist_ok=True)
+
+            with patch("comfycolab.environment.os.path.ismount", return_value=False), \
+                 patch.dict("sys.modules", {"google.colab": None}):
+                resolved = mount_google_drive(
+                    connect_drive=True,
+                    drive_data_path=target_data,
+                    drive_mount_root=drive_root,
+                )
+            self.assertEqual(resolved, target_data)
+            self.assertTrue(os.path.isdir(target_data))
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

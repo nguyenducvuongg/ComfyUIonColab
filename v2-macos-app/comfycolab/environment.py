@@ -117,7 +117,19 @@ def setup_timezone(tz="Asia/Ho_Chi_Minh"):
         pass
 
 
-def mount_google_drive(connect_drive=True, drive_data_path=DEFAULT_DRIVE_DATA_DIR):
+def _prepare_drive_data_dir(drive_data_path, pre_mounted=False):
+    """Đảm bảo thư mục dữ liệu trên Google Drive tồn tại và trả về đường dẫn."""
+    if os.path.exists(drive_data_path):
+        label = "Google Drive đã được mount sẵn" if pre_mounted else "thư mục ComfyUI_Data có sẵn trên Drive"
+        print(f"  \033[92m📁 Phát hiện {label}: {drive_data_path}\033[0m")
+    else:
+        suffix = " trên Google Drive đã mount sẵn" if pre_mounted else " trên Google Drive"
+        print(f"  📁 Đang tạo thư mục mới{suffix}: {drive_data_path}")
+        os.makedirs(drive_data_path, exist_ok=True)
+    return drive_data_path
+
+
+def mount_google_drive(connect_drive=True, drive_data_path=DEFAULT_DRIVE_DATA_DIR, drive_mount_root="/content/drive"):
     """
     Mount Google Drive nếu được chọn, hoặc tạo thư mục cục bộ.
     Trả về đường dẫn thư mục dữ liệu hoạt động.
@@ -126,16 +138,12 @@ def mount_google_drive(connect_drive=True, drive_data_path=DEFAULT_DRIVE_DATA_DI
 
     if connect_drive:
         print("\n[1/10] 🔗 Đang kết nối với Google Drive...")
+        if os.path.ismount(drive_mount_root) or os.path.isdir(os.path.join(drive_mount_root, "MyDrive")):
+            return _prepare_drive_data_dir(drive_data_path, pre_mounted=True)
         try:
             from google.colab import drive
-            drive.mount("/content/drive")
-            active_dir = drive_data_path
-            if os.path.exists(active_dir):
-                print(f"  \033[92m📁 Phát hiện thư mục ComfyUI_Data có sẵn trên Drive: {active_dir}\033[0m")
-            else:
-                print(f"  📁 Đang tạo thư mục mới trên Google Drive: {active_dir}")
-                os.makedirs(active_dir, exist_ok=True)
-            return active_dir
+            drive.mount(drive_mount_root)
+            return _prepare_drive_data_dir(drive_data_path, pre_mounted=False)
         except Exception as e:
             print(f"  \033[93m⚠️ Không thể mount Google Drive ({e}). Tự động chuyển sang chế độ Local.\033[0m")
             os.makedirs(DEFAULT_LOCAL_DATA_DIR, exist_ok=True)
