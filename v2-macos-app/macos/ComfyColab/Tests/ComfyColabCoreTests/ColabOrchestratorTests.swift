@@ -1366,6 +1366,206 @@ final class ColabOrchestratorTests: XCTestCase {
         XCTAssertEqual(preemptRecorder.spawnedCommands.count, 2)
     }
 
+    func testStopExistingSessionHappyPathMutualExclusionAndErrorPaths() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        // A. Happy path + mutual exclusion against concurrent startSession / reattachSession / duplicate stopExistingSession.
+        let stopRecorder = LockedRecorder()
+        let record = ColabSessionRecord(id: "stale-other", gpu: "T4", status: "running", source: .cli)
+        let ptyFactory = MockTunnelFactory()
+        let runner = MockCommandRunner { _, arguments, _ in
+            if arguments == ["stop", "-s", "stale-other"] {
+                stopRecorder.appendEvent("stop-entered")
+                Thread.sleep(forTimeInterval: 0.08)
+                return PreFlightCommandResult(exitCode: 0, stdout: "Stopped", stderr: "")
+            }
+            return PreFlightCommandResult(exitCode: 0, stdout: "", stderr: "")
+        }
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: ptyFactory,
+            commandRunner: runner,
+            sessionDiscovery: MockSessionDiscovery(sessions: [record]),
+            autoOpenBrowserOnReady: false
+        )
+
+        await orchestrator.checkExistingSessions()
+        let beforeStop = await orchestrator.existingSessions
+        XCTAssertEqual(beforeStop, [record])
+
+        let stopTask = Task { @MainActor in
+            await orchestrator.stopExistingSession(record)
+        }
+        let enteredStop = await waitUntil(timeoutSeconds: 2.0) {
+            stopRecorder.events.contains("stop-entered") && orchestrator.stoppingExistingSessionID == "stale-other"
+        }
+        XCTAssertTrue(enteredStop)
+
+        // Concurrent startSession, reattachSession, and duplicate stopExistingSession must be ignored.
+        async let concurrentStart: Void = orchestrator.startSession(gpu: .default)
+        async let concurrentReattach: Void = orchestrator.reattachSession(record)
+        async let duplicateStop: Void = orchestrator.stopExistingSession(record)
+        _ = await (concurrentStart, concurrentReattach, duplicateStop, stopTask.value)
+
+        let afterHappyState = await orchestrator.state
+        let afterHappySessions = await orchestrator.existingSessions
+        let afterHappyStoppingID = await orchestrator.stoppingExistingSessionID
+        XCTAssertEqual(afterHappyState, .idle)
+        XCTAssertTrue(afterHappySessions.isEmpty)
+        XCTAssertNil(afterHappyStoppingID)
+        XCTAssertTrue(ptyFactory.spawnedHandles.isEmpty)
+        XCTAssertEqual(runner.invocations.filter { $0.arguments == ["stop", "-s", "stale-other"] }.count, 1)
+
+        // B. Error path: non-zero `colab stop` failure transitions to .error and clears stoppingExistingSessionID.
+        let badRecord = ColabSessionRecord(id: "bad-session", gpu: "L4", status: "running", source: .cli)
+        let failingRunner = MockCommandRunner { _, _, _ in
+            PreFlightCommandResult(exitCode: 1, stdout: "", stderr: "permission denied")
+        }
+        let failingOrch = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: MockTunnelFactory(),
+            commandRunner: failingRunner,
+            sessionDiscovery: MockSessionDiscovery(sessions: [badRecord]),
+            autoOpenBrowserOnReady: false
+        )
+        await failingOrch.checkExistingSessions()
+        await failingOrch.stopExistingSession(badRecord)
+
+        let errState = await failingOrch.state
+        let errSessions = await failingOrch.existingSessions
+        let errStoppingID = await failingOrch.stoppingExistingSessionID
+        XCTAssertEqual(errState, .error(.unknown(detail: "colab stop failed: permission denied")))
+        XCTAssertEqual(errSessions, [badRecord])
+        XCTAssertNil(errStoppingID)
+
+        // C. Generation/token ownership: stopSession() preemption prevents stale stopExistingSession failure from clobbering .idle.
+        let preemptRunner = MockCommandRunner { _, _, _ in
+            Thread.sleep(forTimeInterval: 0.09)
+            return PreFlightCommandResult(exitCode: 1, stdout: "", stderr: "late failure")
+        }
+        let preemptOrch = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: MockTunnelFactory(),
+            commandRunner: preemptRunner,
+            sessionDiscovery: MockSessionDiscovery(sessions: [badRecord]),
+            autoOpenBrowserOnReady: false
+        )
+        await preemptOrch.checkExistingSessions()
+        let slowStopExisting = Task { @MainActor in
+            await preemptOrch.stopExistingSession(badRecord)
+        }
+        let enteredPreempt = await waitUntil(timeoutSeconds: 2.0) {
+            preemptOrch.stoppingExistingSessionID == "bad-session"
+        }
+        XCTAssertTrue(enteredPreempt)
+
+        await preemptOrch.stopSession()
+        await slowStopExisting.value
+        let preemptedState = await preemptOrch.state
+        let preemptedStoppingID = await preemptOrch.stoppingExistingSessionID
+        XCTAssertEqual(preemptedState, .idle)
+        XCTAssertNil(preemptedStoppingID)
+
+        // D. Missing `colab` binary sets .error(.cliMissing) and preserves canForceStopRemoteRuntime on failed stopSession().
+        let missingDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MissingCLI-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: missingDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: missingDir) }
+        let missingPreFlight = PreFlightService(
+            homeDirectory: missingDir,
+            extraSearchDirectories: [],
+            standardSearchDirectories: [],
+            environmentPath: nil
+        )
+        let missingCLIOrch = await ColabOrchestrator(
+            preFlightService: missingPreFlight,
+            ptyRunner: MockTunnelFactory(),
+            sessionDiscovery: MockSessionDiscovery(sessions: [badRecord]),
+            autoOpenBrowserOnReady: false
+        )
+        await missingCLIOrch.stopExistingSession(badRecord)
+        let cliErrState = await missingCLIOrch.state
+        let cliStoppingID = await missingCLIOrch.stoppingExistingSessionID
+        XCTAssertEqual(cliErrState, .error(.cliMissing))
+        XCTAssertNil(cliStoppingID)
+
+        // Failed stopSession() from .ready preserves canForceStopRemoteRuntime == true for Quit guard.
+        let stopFailOrch = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: MockTunnelFactory(),
+            commandRunner: failingRunner,
+            autoOpenBrowserOnReady: false
+        )
+        await stopFailOrch.seedReadyStateForTesting(localPort: 8188)
+        let invocationsBefore = failingRunner.invocations.count
+        await stopFailOrch.stopExistingSession(badRecord)
+        XCTAssertEqual(failingRunner.invocations.count, invocationsBefore)
+
+        await stopFailOrch.stopSession()
+        let stopFailState = await stopFailOrch.state
+        let stillArmed = await stopFailOrch.canForceStopRemoteRuntime
+        XCTAssertEqual(stopFailState, .error(.unknown(detail: "colab stop failed: permission denied")))
+        XCTAssertTrue(stillArmed)
+    }
+
+    func testRefreshIdleWatchdogConfigurationAppliesWhenReadyOrReconnectingAndIgnoresWhenIdle() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let watchdog = await MainActor.run { InlineIdleWatchdog() }
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: MockTunnelFactory(),
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            portProbe: MockPortProber(availablePorts: [8188]),
+            healthProbe: MockHealthProbe { _ in false },
+            idleWatchdog: watchdog,
+            reconnectCooldownSeconds: 0.15,
+            reconnectAttemptTimeoutSeconds: 0.30,
+            readinessPollIntervalSeconds: 0.05,
+            maxReconnectAttempts: 1,
+            autoOpenBrowserOnReady: false
+        )
+
+        // Ignored while .idle.
+        await MainActor.run {
+            orchestrator.settings.idleStopMinutes = 45
+            orchestrator.refreshIdleWatchdogConfiguration()
+        }
+        let idleConfigs = await MainActor.run { watchdog.configuredMinutes }
+        XCTAssertEqual(idleConfigs, [])
+
+        // Applies updated timeout when .ready.
+        await orchestrator.seedReadyStateForTesting(localPort: 8188)
+        await MainActor.run {
+            orchestrator.settings.idleStopMinutes = 10
+            orchestrator.refreshIdleWatchdogConfiguration()
+        }
+        let readyConfigs = await MainActor.run { watchdog.configuredMinutes }
+        XCTAssertEqual(readyConfigs, [45, 10])
+
+        // Also applies updated timeout while .reconnecting.
+        let reconnectTask = Task { @MainActor in
+            await orchestrator.handleUnexpectedTunnelDisconnect()
+        }
+        let enteredReconnect = await waitUntil(timeoutSeconds: 2.0) {
+            if case .reconnecting = orchestrator.state { return true }
+            return false
+        }
+        XCTAssertTrue(enteredReconnect)
+
+        await MainActor.run {
+            orchestrator.settings.idleStopMinutes = 30
+            orchestrator.refreshIdleWatchdogConfiguration()
+        }
+        let reconnectConfigs = await MainActor.run { watchdog.configuredMinutes }
+        XCTAssertEqual(reconnectConfigs, [45, 10, 30])
+
+        await orchestrator.stopSession()
+        await reconnectTask.value
+    }
+
     private func waitUntil(timeoutSeconds: TimeInterval, predicate: @escaping @MainActor () async -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeoutSeconds)
         while Date() < deadline {

@@ -95,8 +95,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             isFinalizingQuitAfterStop = true
             Task { @MainActor [weak self] in
                 await orchestrator.stopSession()
-                NSApp.reply(toApplicationShouldTerminate: true)
-                self?.isFinalizingQuitAfterStop = false
+                if orchestrator.canForceStopRemoteRuntime {
+                    self?.isFinalizingQuitAfterStop = false
+                    NSApp.reply(toApplicationShouldTerminate: false)
+                    self?.openDashboardHandler?()
+                    NSApp.activate(ignoringOtherApps: true)
+                } else {
+                    NSApp.reply(toApplicationShouldTerminate: true)
+                    self?.isFinalizingQuitAfterStop = false
+                }
             }
             return .terminateLater
 

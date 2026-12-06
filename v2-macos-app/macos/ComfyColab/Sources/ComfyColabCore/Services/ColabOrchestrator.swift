@@ -380,6 +380,7 @@ public final class ColabOrchestrator: ObservableObject {
     @Published public private(set) var logs: [String] = []
     @Published public private(set) var telemetry: TelemetrySnapshot?
     @Published public private(set) var existingSessions: [ColabSessionRecord] = []
+    @Published public private(set) var stoppingExistingSessionID: String?
     @Published public private(set) var activeSessionName: String?
     @Published public private(set) var hasActiveRemoteRuntime: Bool = false
     @Published public private(set) var activeLocalPort: Int?
@@ -493,9 +494,13 @@ public final class ColabOrchestrator: ObservableObject {
 
     /// Discovers existing remote Colab sessions for Re-attach without provisioning a duplicate VM.
     public func checkExistingSessions() async {
+        guard stoppingExistingSessionID == nil else {
+            return
+        }
         refreshPreFlight()
         do {
             let discovered = try await sessionDiscovery.discoverSessions(colabBinaryURL: resolvedColabBinaryURL)
+            guard stoppingExistingSessionID == nil else { return }
             existingSessions = discovered
         } catch {
             appendLog("[ColabOrchestrator] Session discovery failed: \(error.localizedDescription)")
@@ -504,7 +509,11 @@ public final class ColabOrchestrator: ObservableObject {
 
     /// Runs the full PreFlight -> Provision -> Drive Mount -> Single SSH Tunnel -> Ready lifecycle.
     public func startSession(gpu config: GPUConfig = .default) async {
-        guard activeOperationToken == nil, !state.isActiveSession, state != .preFlight, activeStopTask == nil else {
+        guard activeOperationToken == nil,
+              stoppingExistingSessionID == nil,
+              !state.isActiveSession,
+              state != .preFlight,
+              activeStopTask == nil else {
             appendLog("[ColabOrchestrator] Ignoring startSession because a session lifecycle operation is already active.")
             return
         }
@@ -584,7 +593,11 @@ public final class ColabOrchestrator: ObservableObject {
 
     /// Re-attaches to an already-running Colab session (including `Hardware: CPU` or `nil`) using `--force`.
     public func reattachSession(_ record: ColabSessionRecord) async {
-        guard activeOperationToken == nil, !state.isActiveSession, state != .preFlight, activeStopTask == nil else {
+        guard activeOperationToken == nil,
+              stoppingExistingSessionID == nil,
+              !state.isActiveSession,
+              state != .preFlight,
+              activeStopTask == nil else {
             appendLog("[ColabOrchestrator] Ignoring reattachSession because a session lifecycle operation is already active.")
             return
         }
@@ -684,6 +697,7 @@ public final class ColabOrchestrator: ObservableObject {
         // Synchronously invalidate any active lifecycle operation and transition to stopping before Task scheduling.
         sessionGeneration &+= 1
         activeOperationToken = nil
+        stoppingExistingSessionID = nil
         authReturnState = nil
 
         if let existingStopTask = activeStopTask {
@@ -701,11 +715,35 @@ public final class ColabOrchestrator: ObservableObject {
             return
         }
 
+        guard activeOperationToken == nil,
+              stoppingExistingSessionID == nil,
+              !state.isActiveSession,
+              state != .preFlight,
+              activeStopTask == nil else {
+            appendLog("[ColabOrchestrator] Ignoring stopExistingSession because a session lifecycle operation is already active.")
+            return
+        }
+
+        let opToken = UUID()
+        let expectedGeneration = sessionGeneration
+        activeOperationToken = opToken
+        stoppingExistingSessionID = record.id
+        defer {
+            if activeOperationToken == opToken {
+                activeOperationToken = nil
+            }
+            if stoppingExistingSessionID == record.id {
+                stoppingExistingSessionID = nil
+            }
+        }
+
         if resolvedColabBinaryURL == nil {
             refreshPreFlight()
         }
         guard let colabURL = resolvedColabBinaryURL else {
-            state = .error(.cliMissing)
+            if activeOperationToken == opToken && sessionGeneration == expectedGeneration {
+                state = .error(.cliMissing)
+            }
             return
         }
 
@@ -718,6 +756,12 @@ public final class ColabOrchestrator: ObservableObject {
                 environment: nil,
                 timeoutSeconds: stopTimeoutSeconds
             )
+            guard !Task.isCancelled,
+                  activeOperationToken == opToken,
+                  sessionGeneration == expectedGeneration else {
+                return
+            }
+
             let combined = PTYOutputParser.stripANSI(result.stdout + "\n" + result.stderr)
             let lower = combined.lowercased()
             let alreadyGone = lower.contains("not found") || lower.contains("no active session")
@@ -732,6 +776,11 @@ public final class ColabOrchestrator: ObservableObject {
             existingSessions.removeAll { $0.id == record.id }
             appendLog("[ColabOrchestrator] Stopped existing session '\(record.id)'.")
         } catch {
+            guard !Task.isCancelled,
+                  activeOperationToken == opToken,
+                  sessionGeneration == expectedGeneration else {
+                return
+            }
             state = .error(.unknown(detail: "colab stop failed: \(error.localizedDescription)"))
         }
     }
@@ -791,6 +840,8 @@ public final class ColabOrchestrator: ObservableObject {
         }
 
         if shouldStopRemote {
+            // Preserve remote runtime tracking across failed stop attempts (e.g., if stopped mid-provisioning).
+            hasActiveRemoteRuntime = true
             if resolvedColabBinaryURL == nil {
                 refreshPreFlight()
             }

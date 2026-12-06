@@ -9,7 +9,6 @@ struct DashboardView: View {
     @State private var selectedGPU: GPUConfig = .default
     @State private var isLogDrawerExpanded: Bool = false
     @State private var isCheckingSessions: Bool = false
-    @State private var stoppingExistingSessionID: String?
 
     private var language: AppLanguage {
         orchestrator.settings.language
@@ -17,6 +16,10 @@ struct DashboardView: View {
 
     private var isSessionBusy: Bool {
         orchestrator.state.isActiveSession || orchestrator.state == .preFlight
+    }
+
+    private var isStoppingExistingSession: Bool {
+        orchestrator.stoppingExistingSessionID != nil
     }
 
     private var shouldShowProgressTracker: Bool {
@@ -328,6 +331,7 @@ struct DashboardView: View {
                         )
                     }
                     .liquidGlassButton(prominent: true, tint: LiquidGlassPalette.indigoAccent)
+                    .disabled(isStoppingExistingSession)
 
                 case .error:
                     Button {
@@ -341,6 +345,7 @@ struct DashboardView: View {
                         )
                     }
                     .liquidGlassButton(prominent: true, tint: LiquidGlassPalette.indigoAccent)
+                    .disabled(isStoppingExistingSession)
 
                     if orchestrator.canForceStopRemoteRuntime {
                         Button {
@@ -601,7 +606,7 @@ struct DashboardView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
-                .disabled(isCheckingSessions)
+                .disabled(isCheckingSessions || isStoppingExistingSession)
                 .accessibilityLabel(AppStrings.text(.reattachCheckButton, language: language))
                 .help(AppStrings.text(.reattachCheckButton, language: language))
             }
@@ -639,23 +644,21 @@ struct DashboardView: View {
                                 Text(AppStrings.text(.reattachButton, language: language))
                             }
                             .liquidGlassButton(prominent: true, tint: LiquidGlassPalette.cyanAccent)
-                            .disabled(stoppingExistingSessionID != nil || isCheckingSessions)
+                            .disabled(isStoppingExistingSession || isCheckingSessions)
 
                             Button {
                                 Task {
-                                    stoppingExistingSessionID = record.id
                                     await orchestrator.stopExistingSession(record)
-                                    stoppingExistingSessionID = nil
                                 }
                             } label: {
-                                if stoppingExistingSessionID == record.id {
+                                if orchestrator.stoppingExistingSessionID == record.id {
                                     ProgressView().controlSize(.mini)
                                 } else {
                                     Text(AppStrings.text(.stopExistingSessionButton, language: language))
                                 }
                             }
                             .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.redAccent)
-                            .disabled(stoppingExistingSessionID != nil)
+                            .disabled(isStoppingExistingSession)
                         }
                     }
                 }
@@ -790,7 +793,7 @@ struct DashboardView: View {
                         .font(.system(size: 11, weight: .medium))
                     }
                     .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
-                    .disabled(isCheckingSessions)
+                    .disabled(isCheckingSessions || isStoppingExistingSession)
                 }
             }
 
@@ -806,7 +809,7 @@ struct DashboardView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .disabled(isSessionBusy)
+                .disabled(isSessionBusy || isStoppingExistingSession)
 
                 Text(selectedGPU.gpuType.displayName)
                     .font(.system(size: 11.5, weight: .medium).monospacedDigit())
@@ -819,7 +822,7 @@ struct DashboardView: View {
                     .foregroundStyle(LiquidGlassPalette.textPrimary)
             }
             .toggleStyle(.switch)
-            .disabled(isSessionBusy)
+            .disabled(isSessionBusy || isStoppingExistingSession)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
