@@ -29,6 +29,11 @@ public enum AppStringKey: CaseIterable, Sendable {
     case stageLaunching
     case stageReady
 
+    // Navigation & Sections
+    case navOverview
+    case navWorkspace
+    case navLogs
+
     // Pre-Flight Checks
     case preFlightTitle
     case preFlightColabCLI
@@ -37,6 +42,11 @@ public enum AppStringKey: CaseIterable, Sendable {
     case preFlightReady
     case preFlightMissingAction
     case preFlightInstalling
+    case preFlightRefreshAction
+    case preFlightUvMissingHint
+    case preFlightInstallCLIShort
+    case preFlightGenerateSSHKey
+    case preFlightApplyCLISettings
 
     // Primary Actions & Dashboard
     case gpuSectionTitle
@@ -49,8 +59,27 @@ public enum AppStringKey: CaseIterable, Sendable {
     case openComfyUIButton
     case openExternalBrowserButton
     case reattachBannerTitle
+    case reattachBannerSubtitle
     case reattachButton
+    case reattachCheckButton
     case stopExistingSessionButton
+    case sessionHardwareLabel
+    case openModeLabel
+    case idleWatchdogLabel
+    case idleWatchdogDisabled
+    case minutesUnit
+    case progressStepsTitle
+    case stepEnvCheck
+    case stepProvisioning
+    case stepDriveMount
+    case stepComfyBootstrap
+    case embeddedPlaceholderTitle
+    case embeddedPlaceholderReadySubtitle
+    case embeddedPlaceholderWaitingSubtitle
+    case localEndpointLabel
+    case sessionNameLabel
+    case activeSessionNotice
+    case reconnectBannerText
 
     // Auth Sheets
     case colabAuthTitle
@@ -58,12 +87,15 @@ public enum AppStringKey: CaseIterable, Sendable {
     case colabAuthCodePlaceholder
     case colabAuthOpenBrowser
     case colabAuthSubmit
+    case colabAuthPasteButton
     case driveAuthTitle
     case driveAuthPressEnterInstruction
     case driveAuthPasteCodeInstruction
     case driveAuthCodePlaceholder
     case driveAuthConfirmButton
     case driveAuthCountdownLabel
+    case authNoURLHint
+    case authTimeoutWarning
     case cancelButton
 
     // Telemetry & Menu Bar
@@ -74,6 +106,13 @@ public enum AppStringKey: CaseIterable, Sendable {
     case telemetryQueueLabel
     case telemetryIdleLabel
     case telemetryUptimeLabel
+    case telemetryQueueRunning
+    case telemetryQueuePending
+    case telemetryQueueIdle
+    case telemetryPausedBadge
+    case telemetryWaitingData
+    case menuBarOpenDashboardButton
+    case menuBarSettingsButton
     case menuBarQuitButton
 
     // Idle Watchdog & Quit/Sleep Safety
@@ -85,14 +124,20 @@ public enum AppStringKey: CaseIterable, Sendable {
     case quitConfirmMessage
     case quitStopAndExitButton
     case quitKeepRunningAndExitButton
+    case quitCancelButton
     case sleepWarningNotificationTitle
     case sleepWarningNotificationBody
 
     // Settings
     case settingsTitle
+    case settingsColabSectionTitle
+    case settingsSyncSectionTitle
+    case settingsAppSectionTitle
     case settingsSessionName
     case settingsDriveDataPath
     case settingsPreferredLocalPort
+    case settingsExtraArgs
+    case settingsExtraArgsPlaceholder
     case settingsIdleStopMinutes
     case settingsUpdateNodes
     case settingsInstallVideoNodes
@@ -104,6 +149,11 @@ public enum AppStringKey: CaseIterable, Sendable {
     case settingsLanguage
     case settingsSaveButton
     case settingsResetButton
+    case settingsSavedToast
+    case settingsValidationInvalidSession
+    case settingsValidationInvalidDrivePath
+    case settingsValidationInvalidPort
+    case settingsValidationInvalidIdle
 
     // Embedded WebView
     case webViewReload
@@ -131,7 +181,15 @@ public enum AppStringKey: CaseIterable, Sendable {
     case logConsoleTitle
     case logConsoleClear
     case logConsoleCopy
+    case logConsoleCopied
     case logConsoleEmpty
+    case logConsoleSearchPlaceholder
+    case logConsoleAutoScroll
+    case logConsoleShow
+    case logConsoleHide
+    case logConsoleLevelAll
+    case logConsoleLevelStages
+    case logConsoleLevelErrors
 
     // Errors
     case errorCliMissing
@@ -183,6 +241,10 @@ public enum AppStrings {
         case .stageLaunching: return "Khởi động máy chủ ComfyUI trên GPU..."
         case .stageReady: return "Máy chủ ComfyUI đã sẵn sàng"
 
+        case .navOverview: return "Tổng quan phiên"
+        case .navWorkspace: return "Không gian ComfyUI"
+        case .navLogs: return "Nhật ký hệ thống"
+
         case .preFlightTitle: return "Kiểm tra môi trường máy Mac"
         case .preFlightColabCLI: return "Công cụ google-colab-cli (colab)"
         case .preFlightSSHKey: return "Khóa SSH Ed25519 (~/.ssh/id_ed25519)"
@@ -190,6 +252,11 @@ public enum AppStrings {
         case .preFlightReady: return "Môi trường đã sẵn sàng"
         case .preFlightMissingAction: return "Cài đặt & sửa tự động"
         case .preFlightInstalling: return "Đang cài đặt thành phần còn thiếu..."
+        case .preFlightRefreshAction: return "Kiểm tra lại"
+        case .preFlightUvMissingHint: return "Cần công cụ `uv` (Homebrew: `brew install uv`) để cài đặt tự động `colab`."
+        case .preFlightInstallCLIShort: return "Cài colab"
+        case .preFlightGenerateSSHKey: return "Tạo khóa SSH"
+        case .preFlightApplyCLISettings: return "Cập nhật cấu hình"
 
         case .gpuSectionTitle: return "Cấu hình phần cứng GPU"
         case .gpuTypeLabel: return "Loại GPU"
@@ -201,20 +268,42 @@ public enum AppStrings {
         case .openComfyUIButton: return "Mở ComfyUI"
         case .openExternalBrowserButton: return "Mở trên trình duyệt ngoài"
         case .reattachBannerTitle: return "Phát hiện phiên Colab đang hoạt động"
+        case .reattachBannerSubtitle: return "Có thể nối lại trực tiếp mà không tạo thêm máy chủ GPU mới."
         case .reattachButton: return "Nối lại phiên này"
+        case .reattachCheckButton: return "Kiểm tra phiên cũ"
         case .stopExistingSessionButton: return "Dừng phiên cũ"
+        case .sessionHardwareLabel: return "Phần cứng"
+        case .openModeLabel: return "Chế độ mở ComfyUI"
+        case .idleWatchdogLabel: return "Tự dừng khi rảnh"
+        case .idleWatchdogDisabled: return "Tắt"
+        case .minutesUnit: return "phút"
+        case .progressStepsTitle: return "Tiến trình phiên làm việc"
+        case .stepEnvCheck: return "Môi trường"
+        case .stepProvisioning: return "Cấp phát GPU"
+        case .stepDriveMount: return "Gắn Drive"
+        case .stepComfyBootstrap: return "Khởi chạy ComfyUI"
+        case .embeddedPlaceholderTitle: return "Không gian ComfyUI tích hợp"
+        case .embeddedPlaceholderReadySubtitle: return "WebView tích hợp sẽ gắn trực tiếp vào vùng này ở bước tiếp theo. Bạn có thể mở ngay trên trình duyệt ngoài."
+        case .embeddedPlaceholderWaitingSubtitle: return "Khởi chạy GPU và hoàn tất kết nối để mở giao diện ComfyUI."
+        case .localEndpointLabel: return "Địa chỉ cục bộ"
+        case .sessionNameLabel: return "Phiên"
+        case .activeSessionNotice: return "Đang chạy"
+        case .reconnectBannerText: return "Đang tự khôi phục đường truyền SSH — tác vụ render trên GPU vẫn an toàn."
 
         case .colabAuthTitle: return "Xác thực tài khoản Google Colab"
         case .colabAuthInstruction: return "Đăng nhập Google trên trình duyệt vừa mở, sao chép mã xác thực và dán vào ô bên dưới:"
         case .colabAuthCodePlaceholder: return "Dán mã xác thực OAuth tại đây..."
-        case .colabAuthOpenBrowser: return "Mở lại trang đăng nhập"
+        case .colabAuthOpenBrowser: return "Mở lại trang xác thực"
         case .colabAuthSubmit: return "Xác nhận mã"
+        case .colabAuthPasteButton: return "Dán từ Clipboard"
         case .driveAuthTitle: return "Cấp quyền gắn kết Google Drive"
         case .driveAuthPressEnterInstruction: return "Hoàn tất cấp quyền Google Drive trên trình duyệt vừa mở, sau đó nhấn Tiếp tục bên dưới."
         case .driveAuthPasteCodeInstruction: return "Sao chép mã cấp quyền Google Drive từ trình duyệt và dán vào ô bên dưới:"
         case .driveAuthCodePlaceholder: return "Dán mã cấp quyền Google Drive..."
         case .driveAuthConfirmButton: return "Tiếp tục"
         case .driveAuthCountdownLabel: return "Thời gian còn lại"
+        case .authNoURLHint: return "Kiểm tra tab trình duyệt vừa tự động mở hoặc xem chi tiết trong nhật ký."
+        case .authTimeoutWarning: return "Phiên chờ sẽ tự hủy nếu quá 120 giây để tránh treo tiến trình."
         case .cancelButton: return "Hủy"
 
         case .telemetryTitle: return "Giám sát tài nguyên GPU"
@@ -224,6 +313,13 @@ public enum AppStrings {
         case .telemetryQueueLabel: return "Hàng đợi"
         case .telemetryIdleLabel: return "Thời gian rảnh"
         case .telemetryUptimeLabel: return "Thời gian chạy"
+        case .telemetryQueueRunning: return "đang chạy"
+        case .telemetryQueuePending: return "đang chờ"
+        case .telemetryQueueIdle: return "Rảnh"
+        case .telemetryPausedBadge: return "Tạm dừng đếm"
+        case .telemetryWaitingData: return "Đang đồng bộ chỉ số từ ComfyUI..."
+        case .menuBarOpenDashboardButton: return "Mở bảng điều khiển"
+        case .menuBarSettingsButton: return "Cài đặt..."
         case .menuBarQuitButton: return "Thoát ComfyColab"
 
         case .idleWarningNotificationTitle: return "GPU sắp tự động dừng"
@@ -234,13 +330,19 @@ public enum AppStrings {
         case .quitConfirmMessage: return "Thoát mà không dừng GPU sẽ tiếp tục tiêu tốn Compute Units. Bạn muốn xử lý thế nào?"
         case .quitStopAndExitButton: return "Dừng GPU rồi thoát"
         case .quitKeepRunningAndExitButton: return "Giữ GPU chạy nền và thoát"
+        case .quitCancelButton: return "Ở lại ứng dụng"
         case .sleepWarningNotificationTitle: return "Máy Mac sắp ngủ trong khi GPU đang chạy"
         case .sleepWarningNotificationBody: return "Tiến trình ComfyUI trên Colab vẫn tiếp tục chạy; ứng dụng sẽ tự nối lại SSH khi máy thức dậy."
 
         case .settingsTitle: return "Cài đặt ComfyColab"
+        case .settingsColabSectionTitle: return "Phiên & Google Colab"
+        case .settingsSyncSectionTitle: return "Đồng bộ & Khởi động ComfyUI"
+        case .settingsAppSectionTitle: return "Ứng dụng & An toàn Compute"
         case .settingsSessionName: return "Tên phiên Colab"
         case .settingsDriveDataPath: return "Đường dẫn kho Drive"
         case .settingsPreferredLocalPort: return "Cổng cục bộ ưu tiên"
+        case .settingsExtraArgs: return "Tham số CLI ComfyUI bổ sung"
+        case .settingsExtraArgsPlaceholder: return "Mặc định: --preview-method auto --enable-cors-header"
         case .settingsIdleStopMinutes: return "Tự dừng khi rảnh (phút, 0 để tắt)"
         case .settingsUpdateNodes: return "Tự động cập nhật Custom Nodes"
         case .settingsInstallVideoNodes: return "Cài đặt bộ Video Nodes mặc định"
@@ -252,6 +354,11 @@ public enum AppStrings {
         case .settingsLanguage: return "Ngôn ngữ giao diện"
         case .settingsSaveButton: return "Lưu cài đặt"
         case .settingsResetButton: return "Khôi phục mặc định"
+        case .settingsSavedToast: return "Đã lưu cài đặt"
+        case .settingsValidationInvalidSession: return "Tên phiên chỉ gồm chữ thường, số và dấu gạch ngang (2–32 ký tự)."
+        case .settingsValidationInvalidDrivePath: return "Đường dẫn Drive phải bắt đầu bằng `/` và không chứa ký tự xuống dòng."
+        case .settingsValidationInvalidPort: return "Cổng cục bộ phải nằm trong khoảng 1024–65535."
+        case .settingsValidationInvalidIdle: return "Thời gian rảnh phải là 0 (tắt) hoặc từ 5 đến 240 phút."
 
         case .webViewReload: return "Tải lại"
         case .webViewBack: return "Quay lại"
@@ -276,7 +383,15 @@ public enum AppStrings {
         case .logConsoleTitle: return "Nhật ký hệ thống"
         case .logConsoleClear: return "Xóa nhật ký"
         case .logConsoleCopy: return "Sao chép"
+        case .logConsoleCopied: return "Đã sao chép"
         case .logConsoleEmpty: return "Chưa có dòng nhật ký nào."
+        case .logConsoleSearchPlaceholder: return "Tìm kiếm nhật ký..."
+        case .logConsoleAutoScroll: return "Tự cuộn"
+        case .logConsoleShow: return "Hiện nhật ký"
+        case .logConsoleHide: return "Thu gọn nhật ký"
+        case .logConsoleLevelAll: return "Tất cả"
+        case .logConsoleLevelStages: return "Giai đoạn"
+        case .logConsoleLevelErrors: return "Lỗi"
 
         case .errorCliMissing: return "Chưa tìm thấy công cụ `colab` trên máy Mac. Hãy bấm cài đặt tự động trước khi khởi chạy."
         case .errorSshKeyGenerationFailed: return "Không thể tạo hoặc đọc khóa SSH Ed25519"
@@ -317,6 +432,10 @@ public enum AppStrings {
         case .stageLaunching: return "Starting ComfyUI server on GPU..."
         case .stageReady: return "ComfyUI server is ready"
 
+        case .navOverview: return "Session Overview"
+        case .navWorkspace: return "ComfyUI Workspace"
+        case .navLogs: return "System Logs"
+
         case .preFlightTitle: return "macOS Environment Check"
         case .preFlightColabCLI: return "google-colab-cli (colab)"
         case .preFlightSSHKey: return "Ed25519 SSH Key (~/.ssh/id_ed25519)"
@@ -324,6 +443,11 @@ public enum AppStrings {
         case .preFlightReady: return "Environment ready"
         case .preFlightMissingAction: return "Install & Fix Automatically"
         case .preFlightInstalling: return "Installing missing prerequisites..."
+        case .preFlightRefreshAction: return "Re-check"
+        case .preFlightUvMissingHint: return "Requires `uv` (Homebrew: `brew install uv`) for 1-click `colab` installation."
+        case .preFlightInstallCLIShort: return "Install colab"
+        case .preFlightGenerateSSHKey: return "Generate SSH Key"
+        case .preFlightApplyCLISettings: return "Update Config"
 
         case .gpuSectionTitle: return "GPU Hardware Configuration"
         case .gpuTypeLabel: return "GPU Type"
@@ -335,20 +459,42 @@ public enum AppStrings {
         case .openComfyUIButton: return "Open ComfyUI"
         case .openExternalBrowserButton: return "Open in External Browser"
         case .reattachBannerTitle: return "Active Colab session detected"
+        case .reattachBannerSubtitle: return "Re-attach directly without provisioning a duplicate GPU runtime."
         case .reattachButton: return "Re-attach Session"
+        case .reattachCheckButton: return "Check Sessions"
         case .stopExistingSessionButton: return "Stop Existing Session"
+        case .sessionHardwareLabel: return "Hardware"
+        case .openModeLabel: return "Open Mode"
+        case .idleWatchdogLabel: return "Idle Auto-Stop"
+        case .idleWatchdogDisabled: return "Off"
+        case .minutesUnit: return "min"
+        case .progressStepsTitle: return "Session Progress"
+        case .stepEnvCheck: return "Pre-Flight"
+        case .stepProvisioning: return "Provision GPU"
+        case .stepDriveMount: return "Mount Drive"
+        case .stepComfyBootstrap: return "Launch ComfyUI"
+        case .embeddedPlaceholderTitle: return "Embedded ComfyUI Workspace"
+        case .embeddedPlaceholderReadySubtitle: return "Embedded WKWebView attaches here in Task 10. Open in your external browser anytime."
+        case .embeddedPlaceholderWaitingSubtitle: return "Launch a GPU runtime and finish bootstrapping to open ComfyUI."
+        case .localEndpointLabel: return "Local Endpoint"
+        case .sessionNameLabel: return "Session"
+        case .activeSessionNotice: return "Active"
+        case .reconnectBannerText: return "Reconnecting SSH tunnel — remote GPU render jobs remain intact."
 
         case .colabAuthTitle: return "Authenticate Google Colab"
         case .colabAuthInstruction: return "Sign in with Google in the opened browser tab, then paste the authorization code below:"
         case .colabAuthCodePlaceholder: return "Paste OAuth authorization code here..."
-        case .colabAuthOpenBrowser: return "Re-open Sign-In Page"
+        case .colabAuthOpenBrowser: return "Re-open Auth Page"
         case .colabAuthSubmit: return "Submit Code"
+        case .colabAuthPasteButton: return "Paste from Clipboard"
         case .driveAuthTitle: return "Authorize Google Drive Mount"
         case .driveAuthPressEnterInstruction: return "Approve Google Drive access in the opened browser tab, then click Continue below."
         case .driveAuthPasteCodeInstruction: return "Copy the Google Drive authorization code from your browser and paste it below:"
         case .driveAuthCodePlaceholder: return "Paste Google Drive authorization code..."
         case .driveAuthConfirmButton: return "Continue"
         case .driveAuthCountdownLabel: return "Time remaining"
+        case .authNoURLHint: return "Check the opened browser tab or inspect the live logs."
+        case .authTimeoutWarning: return "Wait aborts cleanly after 120s to avoid hanging."
         case .cancelButton: return "Cancel"
 
         case .telemetryTitle: return "GPU Resource Telemetry"
@@ -358,6 +504,13 @@ public enum AppStrings {
         case .telemetryQueueLabel: return "Queue"
         case .telemetryIdleLabel: return "Idle Time"
         case .telemetryUptimeLabel: return "Uptime"
+        case .telemetryQueueRunning: return "running"
+        case .telemetryQueuePending: return "pending"
+        case .telemetryQueueIdle: return "Idle"
+        case .telemetryPausedBadge: return "Paused"
+        case .telemetryWaitingData: return "Waiting for ComfyUI telemetry..."
+        case .menuBarOpenDashboardButton: return "Open Dashboard"
+        case .menuBarSettingsButton: return "Settings..."
         case .menuBarQuitButton: return "Quit ComfyColab"
 
         case .idleWarningNotificationTitle: return "GPU Auto-Stop Warning"
@@ -368,13 +521,19 @@ public enum AppStrings {
         case .quitConfirmMessage: return "Quitting without stopping the GPU will keep consuming Compute Units. How would you like to proceed?"
         case .quitStopAndExitButton: return "Stop GPU & Quit"
         case .quitKeepRunningAndExitButton: return "Keep GPU Running & Quit"
+        case .quitCancelButton: return "Cancel"
         case .sleepWarningNotificationTitle: return "Mac Entering Sleep While GPU Is Active"
         case .sleepWarningNotificationBody: return "ComfyUI continues running on Colab; ComfyColab will automatically reconnect SSH on wake."
 
         case .settingsTitle: return "ComfyColab Settings"
+        case .settingsColabSectionTitle: return "Session & Google Colab"
+        case .settingsSyncSectionTitle: return "Sync & ComfyUI Bootstrap"
+        case .settingsAppSectionTitle: return "App & Compute Safety"
         case .settingsSessionName: return "Colab Session Name"
         case .settingsDriveDataPath: return "Google Drive Data Path"
         case .settingsPreferredLocalPort: return "Preferred Local Port"
+        case .settingsExtraArgs: return "Extra ComfyUI CLI Arguments"
+        case .settingsExtraArgsPlaceholder: return "Default: --preview-method auto --enable-cors-header"
         case .settingsIdleStopMinutes: return "Idle Auto-Stop (minutes, 0 to disable)"
         case .settingsUpdateNodes: return "Auto-update Custom Nodes"
         case .settingsInstallVideoNodes: return "Install Default Video Nodes"
@@ -386,6 +545,11 @@ public enum AppStrings {
         case .settingsLanguage: return "Interface Language"
         case .settingsSaveButton: return "Save Settings"
         case .settingsResetButton: return "Reset to Defaults"
+        case .settingsSavedToast: return "Settings saved"
+        case .settingsValidationInvalidSession: return "Session name must be 2–32 lowercase alphanumeric/hyphen characters."
+        case .settingsValidationInvalidDrivePath: return "Drive path must start with `/` and contain no newlines."
+        case .settingsValidationInvalidPort: return "Local port must be between 1024 and 65535."
+        case .settingsValidationInvalidIdle: return "Idle timeout must be 0 (off) or between 5 and 240 minutes."
 
         case .webViewReload: return "Reload"
         case .webViewBack: return "Back"
@@ -410,7 +574,15 @@ public enum AppStrings {
         case .logConsoleTitle: return "Live System Logs"
         case .logConsoleClear: return "Clear Logs"
         case .logConsoleCopy: return "Copy"
+        case .logConsoleCopied: return "Copied"
         case .logConsoleEmpty: return "No log entries yet."
+        case .logConsoleSearchPlaceholder: return "Filter logs..."
+        case .logConsoleAutoScroll: return "Auto-scroll"
+        case .logConsoleShow: return "Show Logs"
+        case .logConsoleHide: return "Hide Logs"
+        case .logConsoleLevelAll: return "All"
+        case .logConsoleLevelStages: return "Stages"
+        case .logConsoleLevelErrors: return "Errors"
 
         case .errorCliMissing: return "The `colab` CLI tool was not found. Use automatic setup before launching."
         case .errorSshKeyGenerationFailed: return "Failed to generate or read the Ed25519 SSH key"

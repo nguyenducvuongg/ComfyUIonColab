@@ -39,8 +39,23 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var enableOutputToInputSync: Bool
     public var openMode: OpenMode
     public var language: AppLanguage
+    public var extraArgs: String
 
     public static let `default` = AppSettings()
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionName
+        case driveDataPath
+        case preferredLocalPort
+        case idleStopMinutes
+        case updateNodes
+        case installVideoNodes
+        case useDriveBackup
+        case enableOutputToInputSync
+        case openMode
+        case language
+        case extraArgs
+    }
 
     public init(
         sessionName: String = AppSettings.defaultSessionName,
@@ -52,7 +67,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         useDriveBackup: Bool = true,
         enableOutputToInputSync: Bool = true,
         openMode: OpenMode = .externalBrowser,
-        language: AppLanguage = .vi
+        language: AppLanguage = .vi,
+        extraArgs: String = ""
     ) {
         self.sessionName = sessionName
         self.driveDataPath = driveDataPath
@@ -64,6 +80,23 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.enableOutputToInputSync = enableOutputToInputSync
         self.openMode = openMode
         self.language = language
+        self.extraArgs = extraArgs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = AppSettings.default
+        self.sessionName = try container.decodeIfPresent(String.self, forKey: .sessionName) ?? defaults.sessionName
+        self.driveDataPath = try container.decodeIfPresent(String.self, forKey: .driveDataPath) ?? defaults.driveDataPath
+        self.preferredLocalPort = try container.decodeIfPresent(Int.self, forKey: .preferredLocalPort) ?? defaults.preferredLocalPort
+        self.idleStopMinutes = try container.decodeIfPresent(Int.self, forKey: .idleStopMinutes) ?? defaults.idleStopMinutes
+        self.updateNodes = try container.decodeIfPresent(Bool.self, forKey: .updateNodes) ?? defaults.updateNodes
+        self.installVideoNodes = try container.decodeIfPresent(Bool.self, forKey: .installVideoNodes) ?? defaults.installVideoNodes
+        self.useDriveBackup = try container.decodeIfPresent(Bool.self, forKey: .useDriveBackup) ?? defaults.useDriveBackup
+        self.enableOutputToInputSync = try container.decodeIfPresent(Bool.self, forKey: .enableOutputToInputSync) ?? defaults.enableOutputToInputSync
+        self.openMode = try container.decodeIfPresent(OpenMode.self, forKey: .openMode) ?? defaults.openMode
+        self.language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? defaults.language
+        self.extraArgs = try container.decodeIfPresent(String.self, forKey: .extraArgs) ?? defaults.extraArgs
     }
 
     /// Range of 12 local TCP ports probed when binding the SSH tunnel (`preferredLocalPort...(preferredLocalPort + 11)`).

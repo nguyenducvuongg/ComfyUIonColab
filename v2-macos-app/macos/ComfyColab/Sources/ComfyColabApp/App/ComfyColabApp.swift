@@ -1,0 +1,409 @@
+import AppKit
+import Combine
+import ComfyColabCore
+import SwiftUI
+
+enum DashboardSection: String, CaseIterable, Hashable, Identifiable {
+    case overview
+    case workspace
+    case logs
+
+    var id: String { rawValue }
+
+    var symbolName: String {
+        switch self {
+        case .overview:
+            return "gauge.with.dots.needle.33percent"
+        case .workspace:
+            return "macwindow"
+        case .logs:
+            return "terminal"
+        }
+    }
+
+    func title(language: AppLanguage) -> String {
+        switch self {
+        case .overview:
+            return AppStrings.text(.navOverview, language: language)
+        case .workspace:
+            return AppStrings.text(.navWorkspace, language: language)
+        case .logs:
+            return AppStrings.text(.navLogs, language: language)
+        }
+    }
+}
+
+/// Bridges `IdleWatchdog` into `ColabOrchestrator` while dispatching macOS `UNUserNotificationCenter` alerts.
+@MainActor
+private final class NotifyingIdleWatchdogAdapter: IdleWatchdogMonitoring {
+    let watchdog: IdleWatchdog
+    var languageProvider: () -> AppLanguage
+    var onStateUpdated: (@MainActor () -> Void)?
+
+    init(watchdog: IdleWatchdog, languageProvider: @escaping () -> AppLanguage) {
+        self.watchdog = watchdog
+        self.languageProvider = languageProvider
+    }
+
+    func configure(
+        idleStopMinutes: Int,
+        onWarning: @escaping @MainActor (TimeInterval) -> Void,
+        onTimeout: @escaping @MainActor () -> Void
+    ) {
+        watchdog.configure(
+            idleStopMinutes: idleStopMinutes,
+            onWarning: { [weak self] remaining in
+                if let self {
+                    let lang = self.languageProvider()
+                    AppNotificationDispatcher.postNotification(
+                        identifier: "com.comfycolab.idle-warning",
+                        title: AppStrings.text(.idleWarningNotificationTitle, language: lang),
+                        body: AppStrings.text(.idleWarningNotificationBody, language: lang)
+                    )
+                }
+                onWarning(remaining)
+            },
+            onTimeout: { [weak self] in
+                if let self {
+                    let lang = self.languageProvider()
+                    AppNotificationDispatcher.postNotification(
+                        identifier: "com.comfycolab.idle-autostop",
+                        title: AppStrings.text(.idleAutoStopNotificationTitle, language: lang),
+                        body: AppStrings.text(.idleAutoStopNotificationBody, language: lang)
+                    )
+                }
+                onTimeout()
+            }
+        )
+        onStateUpdated?()
+    }
+
+    func recordSnapshot(_ snapshot: TelemetrySnapshot, isReconnecting: Bool) {
+        watchdog.recordSnapshot(snapshot, isReconnecting: isReconnecting)
+        onStateUpdated?()
+    }
+
+    func reset() {
+        watchdog.reset()
+        onStateUpdated?()
+    }
+}
+
+/// Application-wide container owning `ComfyColabCore` services and derived live UI state.
+@MainActor
+final class AppController: ObservableObject {
+    let preFlightService: PreFlightService
+    let telemetryService: TelemetryService
+    let idleWatchdog: IdleWatchdog
+    private let watchdogAdapter: NotifyingIdleWatchdogAdapter
+    let orchestrator: ColabOrchestrator
+
+    @Published var selectedSection: DashboardSection = .overview
+    @Published private(set) var readySince: Date?
+    @Published private(set) var idleSecondsObserved: TimeInterval = 0
+    @Published private(set) var isIdlePaused: Bool = false
+    @Published var isRepairingPreFlight: Bool = false
+    @Published var preFlightActionError: String?
+
+    private var cancellables: Set<AnyCancellable> = []
+    private var didBootstrapInitialScan = false
+    private var openDashboardHandler: (@MainActor () -> Void)?
+
+    init() {
+        let preFlight = PreFlightService()
+        let telemetry = TelemetryService()
+        let watchdog = IdleWatchdog()
+        let initialSettings = AppSettings.load()
+
+        let adapter = NotifyingIdleWatchdogAdapter(watchdog: watchdog) {
+            initialSettings.language
+        }
+
+        let orchestrator = ColabOrchestrator(
+            settings: initialSettings,
+            preFlightService: preFlight,
+            telemetryMonitor: telemetry,
+            idleWatchdog: adapter
+        )
+
+        self.preFlightService = preFlight
+        self.telemetryService = telemetry
+        self.idleWatchdog = watchdog
+        self.watchdogAdapter = adapter
+        self.orchestrator = orchestrator
+
+        adapter.languageProvider = { [weak orchestrator] in
+            orchestrator?.settings.language ?? .vi
+        }
+        adapter.onStateUpdated = { [weak self] in
+            self?.syncWatchdogMetrics()
+        }
+
+        orchestrator.refreshPreFlight()
+        bindOrchestratorState()
+    }
+
+    func registerOpenDashboardHandler(_ handler: @escaping @MainActor () -> Void) {
+        openDashboardHandler = handler
+    }
+
+    func performInitialDiscoveryIfNeeded() async {
+        guard !didBootstrapInitialScan else { return }
+        didBootstrapInitialScan = true
+        await orchestrator.checkExistingSessions()
+    }
+
+    func openComfyUI() {
+        if orchestrator.settings.openMode == .embeddedWebView {
+            selectedSection = .workspace
+            if let openDashboardHandler {
+                openDashboardHandler()
+            } else {
+                activateMainDashboardWindow()
+            }
+        } else {
+            orchestrator.openComfyUIInBrowser()
+        }
+    }
+
+    func activateMainDashboardWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = existingDashboardWindow() {
+            if window.isMiniaturized {
+                window.deminiaturize(nil)
+            }
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func existingDashboardWindow() -> NSWindow? {
+        NSApp.windows.first { window in
+            guard !(window is NSPanel), window.canBecomeMain else { return false }
+            guard window.isVisible || window.isMiniaturized else { return false }
+            let rawID = window.identifier?.rawValue ?? ""
+            return !rawID.localizedCaseInsensitiveContains("settings")
+        }
+    }
+
+    func persistSettings(_ newSettings: AppSettings) {
+        let idleChanged = orchestrator.settings.idleStopMinutes != newSettings.idleStopMinutes
+        orchestrator.settings = newSettings
+        newSettings.save()
+        if idleChanged {
+            orchestrator.refreshIdleWatchdogConfiguration()
+            idleSecondsObserved = idleWatchdog.idleSeconds
+        }
+    }
+
+    func repairAllPreFlightPrerequisites() async {
+        guard !isRepairingPreFlight else { return }
+        isRepairingPreFlight = true
+        preFlightActionError = nil
+        defer { isRepairingPreFlight = false }
+
+        orchestrator.refreshPreFlight()
+        guard let report = orchestrator.preFlightReport else { return }
+
+        var capturedError: Error?
+
+        if !report.hasSSHKey {
+            do {
+                _ = try preFlightService.ensureEd25519Key()
+            } catch {
+                capturedError = error
+            }
+        }
+        if !report.updateCheckDisabled {
+            do {
+                try preFlightService.ensureSettingsDisableUpdateCheck()
+            } catch {
+                capturedError = capturedError ?? error
+            }
+        }
+        if report.colabBinaryURL == nil {
+            do {
+                _ = try await preFlightService.installColabCLI()
+            } catch {
+                capturedError = capturedError ?? error
+            }
+        }
+
+        orchestrator.refreshPreFlight()
+
+        if let appError = capturedError as? AppError {
+            preFlightActionError = appError.localizedMessage(language: orchestrator.settings.language)
+        } else if let capturedError {
+            preFlightActionError = capturedError.localizedDescription
+        }
+    }
+
+    func installColabCLIOnly() async {
+        guard !isRepairingPreFlight else { return }
+        isRepairingPreFlight = true
+        preFlightActionError = nil
+        defer { isRepairingPreFlight = false }
+
+        do {
+            _ = try await preFlightService.installColabCLI()
+            orchestrator.refreshPreFlight()
+        } catch let appError as AppError {
+            preFlightActionError = appError.localizedMessage(language: orchestrator.settings.language)
+        } catch {
+            preFlightActionError = error.localizedDescription
+        }
+    }
+
+    func generateSSHKeyOnly() {
+        preFlightActionError = nil
+        do {
+            _ = try preFlightService.ensureEd25519Key()
+            orchestrator.refreshPreFlight()
+        } catch let appError as AppError {
+            preFlightActionError = appError.localizedMessage(language: orchestrator.settings.language)
+        } catch {
+            preFlightActionError = error.localizedDescription
+        }
+    }
+
+    func applyCLISettingsOnly() {
+        preFlightActionError = nil
+        do {
+            try preFlightService.ensureSettingsDisableUpdateCheck()
+            orchestrator.refreshPreFlight()
+        } catch let appError as AppError {
+            preFlightActionError = appError.localizedMessage(language: orchestrator.settings.language)
+        } catch {
+            preFlightActionError = error.localizedDescription
+        }
+    }
+
+    private func syncWatchdogMetrics() {
+        idleSecondsObserved = idleWatchdog.idleSeconds
+        if case .reconnecting = orchestrator.state {
+            isIdlePaused = true
+        } else {
+            isIdlePaused = idleWatchdog.isPaused
+        }
+    }
+
+    private func bindOrchestratorState() {
+        orchestrator.$state
+            .sink { [weak self] newState in
+                guard let self else { return }
+                switch newState {
+                case .ready:
+                    if self.readySince == nil {
+                        self.readySince = Date()
+                    }
+                    self.isIdlePaused = self.idleWatchdog.isPaused
+                case .waitingForColabAuth, .waitingForDriveAuth:
+                    self.isIdlePaused = self.idleWatchdog.isPaused
+                    self.openDashboardHandler?()
+                case .reconnecting:
+                    self.isIdlePaused = true
+                case .idle, .stopping, .error:
+                    self.readySince = nil
+                    self.idleSecondsObserved = 0
+                    self.isIdlePaused = false
+                default:
+                    self.isIdlePaused = self.idleWatchdog.isPaused
+                }
+            }
+            .store(in: &cancellables)
+    }
+}
+
+@main
+struct ComfyColabApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @StateObject private var controller = AppController()
+    @Environment(\.openWindow) private var openWindow
+
+    private func showOrOpenDashboard() {
+        if controller.existingDashboardWindow() == nil {
+            openWindow(id: "dashboard")
+        }
+        controller.activateMainDashboardWindow()
+    }
+
+    var body: some Scene {
+        WindowGroup(id: "dashboard") {
+            DashboardView(controller: controller, orchestrator: controller.orchestrator)
+                .preferredColorScheme(.dark)
+                .frame(minWidth: 960, minHeight: 680)
+                .task {
+                    let openAction: @MainActor () -> Void = {
+                        showOrOpenDashboard()
+                    }
+                    controller.registerOpenDashboardHandler(openAction)
+                    appDelegate.bind(orchestrator: controller.orchestrator, openDashboard: openAction)
+                    await controller.performInitialDiscoveryIfNeeded()
+                }
+        }
+        .defaultSize(width: 1140, height: 760)
+
+        Settings {
+            SettingsView(controller: controller, orchestrator: controller.orchestrator)
+                .preferredColorScheme(.dark)
+        }
+
+        MenuBarExtra {
+            MenuBarView(
+                controller: controller,
+                orchestrator: controller.orchestrator,
+                openDashboard: showOrOpenDashboard
+            )
+            .preferredColorScheme(.dark)
+        } label: {
+            MenuBarStatusLabel(orchestrator: controller.orchestrator)
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+private struct MenuBarStatusLabel: View {
+    @ObservedObject var orchestrator: ColabOrchestrator
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: iconName)
+            if let badge = compactLabel {
+                Text(badge)
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+            }
+        }
+    }
+
+    private var iconName: String {
+        switch orchestrator.state {
+        case .ready:
+            return "bolt.horizontal.circle.fill"
+        case .reconnecting:
+            return "wifi.exclamationmark"
+        case .error:
+            return "exclamationmark.triangle.fill"
+        case .provisioning, .bootstrapping, .waitingForColabAuth, .waitingForDriveAuth, .preFlight:
+            return "cpu"
+        case .stopping:
+            return "stop.circle"
+        case .idle:
+            return "sparkles"
+        }
+    }
+
+    private var compactLabel: String? {
+        switch orchestrator.state {
+        case .ready:
+            if let telemetry = orchestrator.telemetry, telemetry.vramTotalBytes > 0 {
+                return LiquidGlassFormatters.formatPercent(telemetry.vramUsageRatio)
+            }
+            return "GPU"
+        case .reconnecting(let attempt, let maxAttempts):
+            return "\(attempt)/\(maxAttempts)"
+        case .bootstrapping(_, let progress):
+            return "\(Int((progress * 100).rounded()))%"
+        default:
+            return nil
+        }
+    }
+}

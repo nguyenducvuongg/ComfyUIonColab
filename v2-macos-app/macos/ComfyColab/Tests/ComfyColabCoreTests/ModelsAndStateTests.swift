@@ -14,6 +14,11 @@ final class ModelsAndStateTests: XCTestCase {
         XCTAssertTrue(settings.enableOutputToInputSync)
         XCTAssertEqual(settings.openMode, .externalBrowser)
         XCTAssertEqual(settings.language, .vi)
+        XCTAssertEqual(settings.extraArgs, "")
+
+        let legacyJSON = Data(#"{"sessionName":"comfy-app","driveDataPath":"/content/drive/MyDrive/ComfyUI_Data","preferredLocalPort":8188,"idleStopMinutes":20,"updateNodes":true,"installVideoNodes":true,"useDriveBackup":true,"enableOutputToInputSync":true,"openMode":"externalBrowser","language":"vi"}"#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
+        XCTAssertEqual(decodedLegacy.extraArgs, "")
 
         XCTAssertTrue(AppSettings.isValidSessionName("comfy-app"))
         XCTAssertTrue(AppSettings.isValidSessionName("a1"))

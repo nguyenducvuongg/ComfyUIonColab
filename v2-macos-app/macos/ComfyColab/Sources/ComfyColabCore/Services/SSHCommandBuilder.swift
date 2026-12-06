@@ -197,8 +197,10 @@ public enum SSHCommandBuilder {
             "--sync-output-input", settings.enableOutputToInputSync ? "1" : "0"
         ]
 
-        if let extraArgs = extraArgs?.trimmingCharacters(in: .whitespacesAndNewlines), !extraArgs.isEmpty {
-            flags.append(contentsOf: ["--extra-args", shellSingleQuote(extraArgs)])
+        let resolvedExtraArgs = (extraArgs ?? settings.extraArgs)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !resolvedExtraArgs.isEmpty {
+            flags.append(contentsOf: ["--extra-args", shellSingleQuote(resolvedExtraArgs)])
         }
 
         let innerCommand =

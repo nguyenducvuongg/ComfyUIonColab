@@ -694,6 +694,58 @@ public final class ColabOrchestrator: ObservableObject {
         await beginCoalescedStop()
     }
 
+    /// Stops a discovered existing session (used by the Re-attach banner) without disrupting unrelated active state.
+    public func stopExistingSession(_ record: ColabSessionRecord) async {
+        if record.id == activeSessionName && canForceStopRemoteRuntime {
+            await stopSession()
+            return
+        }
+
+        if resolvedColabBinaryURL == nil {
+            refreshPreFlight()
+        }
+        guard let colabURL = resolvedColabBinaryURL else {
+            state = .error(.cliMissing)
+            return
+        }
+
+        appendLog("[ColabOrchestrator] Stopping discovered Colab session '\(record.id)'...")
+        do {
+            let result = try await CommandTimeoutExecutor.run(
+                commandRunner: commandRunner,
+                executableURL: colabURL,
+                arguments: ["stop", "-s", record.id],
+                environment: nil,
+                timeoutSeconds: stopTimeoutSeconds
+            )
+            let combined = PTYOutputParser.stripANSI(result.stdout + "\n" + result.stderr)
+            let lower = combined.lowercased()
+            let alreadyGone = lower.contains("not found") || lower.contains("no active session")
+
+            guard result.exitCode == 0 || alreadyGone else {
+                let detail = combined.trimmingCharacters(in: .whitespacesAndNewlines)
+                let message = detail.isEmpty ? "exit code \(result.exitCode)" : detail
+                state = .error(.unknown(detail: "colab stop failed: \(message)"))
+                return
+            }
+
+            existingSessions.removeAll { $0.id == record.id }
+            appendLog("[ColabOrchestrator] Stopped existing session '\(record.id)'.")
+        } catch {
+            state = .error(.unknown(detail: "colab stop failed: \(error.localizedDescription)"))
+        }
+    }
+
+    /// Re-applies `settings.idleStopMinutes` to `idleWatchdog` when a session is already `.ready` or `.reconnecting`.
+    public func refreshIdleWatchdogConfiguration() {
+        switch state {
+        case .ready, .reconnecting:
+            configureIdleWatchdog()
+        default:
+            break
+        }
+    }
+
     private func stopActiveRuntimeForRestart() async {
         if let existingStopTask = activeStopTask {
             await existingStopTask.value
@@ -1340,17 +1392,7 @@ public final class ColabOrchestrator: ObservableObject {
             }
         )
 
-        idleWatchdog?.configure(
-            idleStopMinutes: settings.idleStopMinutes,
-            onWarning: { [weak self] remaining in
-                self?.appendLog("[ColabOrchestrator] Idle warning: GPU will auto-stop in \(Int(remaining))s.")
-            },
-            onTimeout: { [weak self] in
-                Task { @MainActor [weak self] in
-                    await self?.stopSession()
-                }
-            }
-        )
+        configureIdleWatchdog()
 
         let monitorTask = Task { @MainActor [weak self] in
             let _ = await handle.waitUntilExit()
@@ -1370,6 +1412,20 @@ public final class ColabOrchestrator: ObservableObject {
             await self.handleUnexpectedTunnelDisconnect()
         }
         tunnelMonitorTaskID = taskBag.insert(monitorTask)
+    }
+
+    private func configureIdleWatchdog() {
+        idleWatchdog?.configure(
+            idleStopMinutes: settings.idleStopMinutes,
+            onWarning: { [weak self] remaining in
+                self?.appendLog("[ColabOrchestrator] Idle warning: GPU will auto-stop in \(Int(remaining))s.")
+            },
+            onTimeout: { [weak self] in
+                Task { @MainActor [weak self] in
+                    await self?.stopSession()
+                }
+            }
+        )
     }
 
     private func performReconnectSequence(expectedGeneration: UInt64) async {
