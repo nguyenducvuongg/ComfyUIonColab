@@ -1,115 +1,154 @@
-# 🚀 ComfyUI on Colab (ComfyColab Ultra)
+# ComfyColab v2 — Ứng Dụng Desktop macOS Native & Headless Engine
 
-<div align="center">
+> **Bối cảnh kho mã nguồn kép (Dual-Version Repository):** Thư mục `v2-macos-app/` là phiên bản v2 gồm ứng dụng desktop macOS native (**SwiftUI Dark-Mode-Only + Apple Liquid Glass**) và engine Python `comfycolab` chạy chế độ headless. Phiên bản gốc `../v1-colab-notebook/` (Google Colab Notebook + Tailscale/SSH/Cloudflare) được giữ nguyên vẹn và hoạt động song song trên cùng kho dữ liệu Google Drive `MyDrive/ComfyUI_Data/`.
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/nguyenducvuongg/ComfyUIonColab/blob/main/ComfyUI_Colab_Ultra.ipynb)
-[![Model Downloader](https://img.shields.io/badge/Colab-Model_Downloader-orange?logo=google-colab)](https://colab.research.google.com/github/nguyenducvuongg/ComfyUIonColab/blob/main/ComfyUI_Model_Downloader.ipynb)
-[![GitHub License](https://img.shields.io/github/license/nguyenducvuongg/ComfyUIonColab)](LICENSE)
-[![GitHub Stars](https://img.shields.io/github/stars/nguyenducvuongg/ComfyUIonColab?style=social)](https://github.com/nguyenducvuongg/ComfyUIonColab)
-
-**Giải pháp chạy ComfyUI tối ưu, ổn định và nhanh nhất trên Google Colab với tích hợp Google Drive toàn diện và cổng SSH-Tailscale chạy thẳng về máy cá nhân.**
-
-[Tính Năng Nổi Bật](#-tính-năng-nổi-bật) • [Khởi Chạy Nhanh](#-hướng-dẫn-khởi-chạy) • [Kết Nối SSH-Tailscale](#-kết-nối-ssh-tailscale-chạy-thẳng-về-máy-cá-nhân) • [Cấu Trúc Thư Mục](#-cấu-trúc-thư-mục-lưu-trữ-trên-google-drive) • [English Guide](#-english-guide)
-
-</div>
+[Tổng Quan & Kiến Trúc](#-tổng-quan--kiến-trúc-v2) • [Chính Sách Google Colab](#-chính-sách-google-colab-bắt-buộc-gói-trả-phí) • [Điều Kiện Tiên Quyết](#-điều-kiện-tiên-quyết-trên-macos) • [Đăng Nhập Google Lần Đầu](#-hướng-dẫn-đăng-nhập-google-oauth-lần-đầu) • [Build & Mở Ứng Dụng](#-build-đóng-gói--chạy-comfycolabapp) • [Kiểm Thử](#-lệnh-kiểm-thử-verification) • [English Summary](#-english-summary)
 
 ---
 
-## 🌟 Tính Năng Nổi Bật
+## ✨ Tổng Quan & Kiến Trúc v2
 
-- ⚡ **Khởi Động Siêu Tốc với `uv`, `aria2` & `zstd`**: Tăng tốc cài đặt thư viện Python 10-50 lần, bỏ qua bước cài lại khi công cụ đã sẵn sàng, nén/giải nén backup bằng `.tar.zst` đa luồng.
-- 🧠 **Tối Ưu Hóa VRAM & RAM Kernel (Chống OOM & Tràn Bộ Nhớ)**: Cấu hình `PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True"`, kích hoạt **TCMalloc** (`google-perftools`), kiểm tra CUDA/Transformers qua subprocess để tiết kiệm ~1.5 GB RAM cho kernel Colab.
-- 🔐 **Đa Đường Truyền Bảo Mật: Colab-Proxy / SSH-Tailscale / Cloudflare**:
-  - **Colab-Proxy** *(Mặc định)*: Kết nối trực tiếp qua tài khoản Google.
-  - **SSH-Tailscale** *(Mới)*: Mở cổng SSH mã hóa qua mạng riêng Tailscale WireGuard, chuyển tiếp thẳng ComfyUI về `http://127.0.0.1:8188` trên máy cá nhân (hỗ trợ cả Terminal, SFTP/rsync, VS Code / Antigravity Remote-SSH), mọi Models/Input/Output/Workflow vẫn lưu trực tiếp trên Google Drive.
-  - **Cloudflare Quick Tunnel**: Tạo link công khai dự phòng qua `cloudflared` (tích hợp drain pipe chống treo).
-- 📜 **Live Log Streaming Thời Gian Thực**: Stream log theo chunk hỗ trợ thanh tiến trình `tqdm` (`it/s`), kết nối WebSocket và quá trình nạp mô hình.
-- 💾 **Smart Live Backup (.tar.zst + Manifest)**: Tự động khôi phục Custom Nodes từ Google Drive; phát hiện node mới cài từ ComfyUI-Manager, lưu kèm `custom_nodes_manifest.json` và tự động bỏ qua `.venv`/`node_modules`/file nặng >50 MB.
-- 📁 **Lưu Trữ Phẳng An Toàn Tuyệt Đối (Collision-Safe Storage)**: Gom tệp chuẩn phẳng cho `input/` và `output/`, giữ nguyên mọi tệp trên Google Drive `MyDrive/ComfyUI_Data/`.
-- 🔄 **Động Cơ Đồng Bộ 1 Chiều Output ➔ Input**: Tự động chuyển ảnh/video kết xuất từ `output/` sang `input/` thời gian thực.
-- 🎨 **Tự Động Cập Nhật Pixaroma Mới Nhất & Thư Viện Workflow Mẫu Chống Trùng Lặp (`Alt + W`)**: Đồng bộ 26+ workflow mẫu chính hãng vào `workflows/Pixaroma/` bằng SHA256 deduplication.
-- 📥 **ComfyUI Model Downloader Chuyên Dụng**: Tải mô hình đa luồng từ Civitai (hỗ trợ API Key & Colab Secrets, che token khỏi log) và HuggingFace (hỗ trợ Token & Resume).
-
----
-
-## 🚀 Hướng Dẫn Khởi Chạy
-
-### 1. Khởi Chạy ComfyUI Chính (1-Click)
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/nguyenducvuongg/ComfyUIonColab/blob/main/ComfyUI_Colab_Ultra.ipynb)
-
-1. Chọn môi trường GPU: **Runtime** ➔ **Change runtime type** ➔ **T4 GPU** (hoặc L4 / A100).
-2. Bấm **Run duy nhất 1 lần** ở cell `🚀 Cài Đặt & Khởi Chạy ComfyUI (1-Click)`.
-3. Chờ hoàn tất và click thẳng vào link **Tailscale** (mặc định), **Colab-Proxy**, hoặc **Cloudflare** xuất hiện bên dưới.
-
-### 2. Tải Mô Hình AI Tốc Độ Cao
-[![Open Model Downloader](https://img.shields.io/badge/Colab-Model_Downloader-orange?logo=google-colab)](https://colab.research.google.com/github/nguyenducvuongg/ComfyUIonColab/blob/main/ComfyUI_Model_Downloader.ipynb)
+- **Apple HIG Dark-Mode-Only & Liquid Glass (`macOS 14+` & `macOS 26+`):**
+  - Giao diện khóa Dark Mode (`NSAppearanceNameDarkAqua`, `.preferredColorScheme(.dark)`) trên nền Obsidian tối sâu với điểm nhấn màu theo trạng thái phiên.
+  - Tự động dùng API Liquid Glass gốc trên **macOS 26+** (`GlassEffectContainer`, `.glassEffect(...)`, `.buttonStyle(.glass)` / `.glassProminent`) và fallback mượt mà sang `.ultraThinMaterial` + viền mảnh tối trên **macOS 14–15**, đồng thời tôn trọng cài đặt *Reduce Transparency* và *Reduce Motion*.
+- **Ngôn Ngữ Mặc Định Tiếng Việt (`AppLanguage.vi`):**
+  - Toàn bộ UI, cảnh báo, nhật ký giai đoạn và hộp thoại mặc định hiển thị bằng **Tiếng Việt**, có nút chuyển đổi sang **English** trong cửa sổ **Cài đặt** (`Cmd+,`).
+- **Điều Phối Headless & Đường Hầm SSH Cục Bộ:**
+  - Giao tiếp với `google-colab-cli` qua PTY để cấp phát GPU (`T4`, `L4`, `G4`, `A100`, `H100`, tùy chọn `High-RAM`), gắn Google Drive (`colab drivemount`), mở đường hầm OpenSSH (`colab ssh --proxy-mode`) chuyển tiếp ComfyUI về `http://127.0.0.1:8188` (dò cổng trống trong dải `8188..8199` theo cấu hình), và tự khởi chạy `scripts/remote_bootstrap.sh` + `python3 -u -m comfycolab serve-headless`.
+  - Hỗ trợ phát hiện và nối lại phiên Colab đang chạy (`Re-attach`) để tránh tạo trùng máy ảo GPU và lỗi giới hạn `HTTP 429`.
+- **Workspace Tích Hợp, Menu Bar & Bảo Vệ Compute Units:**
+  - Mở ComfyUI qua **Trình duyệt mặc định** (`externalBrowser`) hoặc **Cửa sổ tích hợp `WKWebView`** (`embeddedWebView`) ngay trong app.
+  - **Menu Bar Extra** hiển thị nhanh % VRAM, hàng đợi Render, thời gian rảnh, thời gian chạy và nút dừng GPU tức thì.
+  - **Idle Watchdog** (mặc định `20` phút, tùy chỉnh `5–240` phút hoặc `0` để tắt) cảnh báo trước 2 phút và tự dừng GPU khi rảnh; hỏi xác nhận khi thoát app hoặc cảnh báo khi máy Mac sắp ngủ mà GPU còn chạy.
+  - **Model Downloader** tích hợp tải model đơn lẻ hoặc hàng loạt trực tiếp vào `MyDrive/ComfyUI_Data/models/` qua đường hầm SSH đang hoạt động (tự động che `CIVITAI_API_KEY` và `HF_TOKEN` khỏi log).
 
 ---
 
-## 🔐 Mở Thẳng ComfyUI Trên Máy Cá Nhân Qua Tailscale (0 Thao Tác Terminal)
+## ⚠️ Chính Sách Google Colab (Bắt Buộc Gói Trả Phí)
 
-Chế độ mặc định **`Tailscale`** dùng `tailscaled` + `tailscale serve` kết hợp Google Drive:
-- **0đ, không cần mở port router, không cần tên miền riêng, không cần chạy script trên máy cá nhân**.
-- **Toàn bộ Models, Input, Output, Workflows vẫn đọc/ghi trực tiếp trên Google Drive** (`MyDrive/ComfyUI_Data/`).
-- **Bảo mật mạng riêng WireGuard**: Chỉ các thiết bị trong Tailnet của bạn mới mở được ComfyUI.
+`ComfyColab v2` sử dụng tính năng kết nối SSH từ xa (`colab ssh`) của `google-colab-cli`. Do đó:
 
-### Thiết lập 1 lần duy nhất
-1. Cài app **Tailscale** trên máy cá nhân (macOS / Windows / Linux / điện thoại) và đăng nhập.
-2. Vào [Tailscale Admin Console ➔ Settings ➔ Keys](https://login.tailscale.com/admin/settings/keys) tạo 1 **Auth Key** (bật **Reusable** + **Ephemeral** + **Pre-approved**).
-3. *(Khuyên dùng để có URL `https://` sạch)* Vào **DNS** trên Tailscale Admin Console bật **MagicDNS** và **Enable HTTPS**.
-4. Dán Auth Key vào **Colab Secrets** (`🔑` bên trái Colab) với tên `TAILSCALE_AUTHKEY` và bật **Notebook access** ON.
+- **Được hỗ trợ:** **Google Colab Pro**, **Colab Pro+**, hoặc tài khoản có **Compute Units (Pay-as-you-go)**.
+- **Không hỗ trợ Free Tier:** Tài khoản Google Colab miễn phí không được Google cấp quyền mở SSH từ xa tới runtime GPU. Khi khởi tạo trên tài khoản Free, backend Colab sẽ từ chối với lỗi phân quyền (`HTTP 403`, `quota or entitlement`, hoặc `Backend rejected accelerator`). Nếu dùng tài khoản miễn phí, vui lòng sử dụng phiên bản Notebook ở [../v1-colab-notebook/](../v1-colab-notebook/README.md).
 
-### Sử dụng hằng ngày
-- Trên Colab: chỉ cần bấm **Run duy nhất 1 lần** ở [ComfyUI_Colab_Ultra.ipynb](ComfyUI_Colab_Ultra.ipynb).
-- Trên máy cá nhân (đang bật app Tailscale): click thẳng link **`https://colab-comfy.<tailnet>.ts.net`** (hoặc bookmark lại dùng mãi mãi). **Không cần gõ thêm bất kỳ lệnh nào trên máy cá nhân.**
+---
 
-*(Tùy chọn nâng cao)* Nếu bạn muốn dùng địa chỉ `http://127.0.0.1:8188`, VS Code / Antigravity Remote-SSH, hoặc kéo thêm bản sao từ `output/` về ổ cứng máy cá nhân:
+## 🛠 Điều Kiện Tiên Quyết Trên macOS
+
+1. **Hệ điều hành:** macOS `14.0` (Sonoma) trở lên (khuyến nghị macOS `26+` để có hiệu ứng Liquid Glass gốc).
+2. **Công cụ build Swift:** Xcode hoặc Command Line Tools (`swift` 5.9+).
+3. **`uv` (quản lý công cụ Python):**
+   ```bash
+   brew install uv
+   ```
+4. **`google-colab-cli` (khóa hợp đồng PTY với bản `0.8.1`):**
+   ```bash
+   uv tool install google-colab-cli
+   ```
+5. **Khóa SSH Ed25519:** `~/.ssh/id_ed25519` và `~/.ssh/id_ed25519.pub` (quyền thư mục `~/.ssh` là `0700`, khóa riêng `0600`).
+6. **Cấu hình `colab-cli`:** `~/.config/colab-cli/settings.json` cần đặt `"enable_update_check": false` để tránh thông báo cập nhật nền làm nhiễu luồng điều khiển PTY.
+
+> **Tự động sửa trong app:** Ngay tại màn hình **Tổng quan phiên**, thẻ **Kiểm tra môi trường máy Mac** (`PreFlightService`) sẽ kiểm tra đủ 3 thành phần (`colab`, `~/.ssh/id_ed25519`, `~/.config/colab-cli/settings.json`). Miễn máy Mac đã cài sẵn `uv`, bạn chỉ cần bấm **"Cài đặt & sửa tự động"** để app tự cài `google-colab-cli`, tạo khóa Ed25519 và ghi `settings.json`.
+
+---
+
+## 🔐 Hướng Dẫn Đăng Nhập Google OAuth Lần Đầu
+
+### Cách 1: Thực hiện trực tiếp trong `ComfyColab.app` (Khuyên dùng)
+
+1. Mở `ComfyColab.app`, kiểm tra thẻ **Kiểm tra môi trường máy Mac** đã báo **Môi trường đã sẵn sàng**.
+2. Chọn loại GPU (ví dụ `T4`, `L4`, `A100`...) và bấm **"Khởi chạy GPU & ComfyUI"**.
+3. **Bước 1 — Xác thực tài khoản Google Colab (`AuthPromptSheet`):**
+   - Nếu máy chưa có phiên đăng nhập `colab-cli`, app sẽ tự mở trang Google OAuth (`accounts.google.com/o/oauth2/...` với `token_usage=remote`) trên trình duyệt và hiện cửa sổ **"Xác thực tài khoản Google Colab"**.
+   - Đăng nhập bằng tài khoản Google có Colab trả phí, đồng ý cấp quyền, sau đó **sao chép mã xác thực (authorization code)** và bấm **"Dán từ Clipboard"** ➔ **"Xác nhận mã"** ngay trong app.
+4. **Bước 2 — Cấp quyền gắn Google Drive (`colab drivemount`):**
+   - Sau khi cấp phát xong GPU VM, hộp thoại **"Cấp quyền gắn kết Google Drive"** (có đồng hồ đếm ngược **120 giây** để tránh treo tiến trình) sẽ hiển thị và mở tab xác thực Google Drive trên trình duyệt.
+   - Hoàn tất cấp quyền Drive trên trình duyệt, sau đó quay lại app bấm **"Tiếp tục"** (hoặc dán mã xác thực Drive nếu trình duyệt trả về mã).
+5. Khi Drive `MyDrive/ComfyUI_Data/` gắn xong, app tự đồng bộ và khởi động ComfyUI headless qua SSH, rồi mở ComfyUI ở `http://127.0.0.1:8188`.
+
+### Cách 2: Đăng nhập trước bằng Terminal (Tùy chọn)
+
+Nếu muốn hoàn tất Google OAuth trước khi mở app:
+
 ```bash
-python3 scripts/local_connect.py
-# Hoặc kéo thêm output về máy (mặc định tắt):
-python3 scripts/local_connect.py --sync-output ~/ComfyUI_Outputs
+colab sessions
+```
+
+Làm theo liên kết Google OAuth hiện trên terminal để đăng nhập 1 lần (lệnh sẽ liệt kê phiên đang chạy hoặc báo `No active sessions found` sau khi xác thực xong).
+
+---
+
+## 📦 Build, Đóng Gói & Chạy `ComfyColab.app`
+
+```bash
+cd v2-macos-app/macos/ComfyColab
+bash scripts/build_app.sh
+open build/ComfyColab.app
+```
+
+Script `scripts/build_app.sh` sẽ tự động:
+1. Build bản release (`swift build -c release`) và tự nhận diện đường dẫn binary theo kiến trúc (`arm64` / `x86_64`).
+2. Tạo gói `build/ComfyColab.app/Contents/{MacOS,Resources}`, chép `Info.plist`, tạo `PkgInfo` (`APPL????`).
+3. Ký ad-hoc không bật App Sandbox với `Sources/ComfyColabApp/Resources/ComfyColab.entitlements` (`com.apple.security.app-sandbox = false`) và kiểm tra chữ ký bằng `codesign --verify --verbose=2`.
+
+### Lưu Ý Gatekeeper (Non-Sandbox & Ad-Hoc Signature)
+
+- `ComfyColab.app` **không bật App Sandbox** để có thể gọi `/usr/bin/ssh`, `colab` và bind cổng cục bộ, đồng thời được ký ad-hoc nội bộ (`codesign --sign -`).
+- Nếu bạn tải `.app` từ internet hoặc nhận cảnh báo macOS Gatekeeper ở lần mở đầu tiên:
+  - **Cách nhanh trên Finder:** Nhấp chuột phải (`Control + Click`) vào `build/ComfyColab.app` ➔ chọn **Open** ➔ bấm **Open** để xác nhận mở.
+  - **Hoặc gỡ thuộc tính quarantine qua Terminal:**
+    ```bash
+    xattr -cr build/ComfyColab.app
+    open build/ComfyColab.app
+    ```
+
+---
+
+## 🧪 Lệnh Kiểm Thử (Verification)
+
+### Kiểm thử Python Engine (`v2-macos-app`)
+```bash
+cd v2-macos-app
+python3 -m unittest discover -s tests -v
+bash -n scripts/remote_bootstrap.sh
+```
+
+### Kiểm thử Swift Core, Build & Ký Bundle (`ComfyColab.app`)
+```bash
+cd v2-macos-app/macos/ComfyColab
+swift test
+bash -n scripts/build_app.sh
+bash scripts/build_app.sh
+codesign -dv --entitlements :- build/ComfyColab.app
+```
+
+### Kiểm thử hồi quy v1 (không chỉnh sửa `v1-colab-notebook/`)
+```bash
+cd v1-colab-notebook
+python3 -m unittest discover -s tests -v
 ```
 
 ---
 
-## 📁 Cấu Trúc Thư Mục Lưu Trữ Trên Google Drive
+## 🌐 English Summary
 
-Dữ liệu của bạn được lưu trữ vĩnh viễn tại `MyDrive/ComfyUI_Data/`:
+`v2-macos-app/` contains the v2 **ComfyColab** ecosystem: the unified `comfycolab` headless Python engine (`serve-headless`, `download`, `doctor`, `connect`) plus the native SwiftUI macOS desktop orchestrator (`ComfyColab.app`). The original notebook version in `../v1-colab-notebook/` remains untouched, and both versions share persistent storage at `MyDrive/ComfyUI_Data/`.
 
-```text
-ComfyUI_Data/
-├── backup/
-│   ├── custom_nodes_backup.tar.zst # Bản sao lưu Zstandard đa luồng (tương thích ngược .zip)
-│   └── custom_nodes_manifest.json  # Lưu remote URL & commit hash của các node đã cài
-├── config/
-│   ├── tokens.json                 # Civitai Key, HF Token & Tailscale Auth Key
-│   ├── authorized_keys             # SSH Public Keys được phép kết nối
-│   ├── ssh_endpoint.json           # Thông tin Tailscale IP / Host / Port cho local_connect.py
-│   └── batch_links.txt             # Danh sách tải mô hình hàng loạt
-├── input/                          # Thư mục đầu vào (ảnh, video, audio)
-├── output/                         # Thư mục kết xuất hình ảnh & video (lưu trực tiếp lên Drive)
-├── user/
-│   └── default/
-│       ├── comfy.settings.json     # Cấu hình giao diện (Locale: en)
-│       └── workflows/              # Toàn bộ file workflow JSON lưu trữ tại đây
-└── models/                         # 37 danh mục thư mục model AI chuẩn hóa
-```
-
----
-
-## 🌐 English Guide
-
-### Quick Start
-1. Open `ComfyUI_Colab_Ultra.ipynb` in Google Colab and select a GPU runtime (`T4`, `L4`, or `A100`).
-2. Run **Step 1** to mount Google Drive, install dependencies with `uv`, and restore custom nodes (`.tar.zst` / `.zip`).
-3. Run **Step 2** and choose:
-   - **`Colab-Proxy`** for instant browser access inside your Google session.
-   - **`SSH-Tailscale`** to tunnel ComfyUI directly to `http://127.0.0.1:8188` on your personal machine (`python3 scripts/local_connect.py`), with persistent Google Drive storage for models, inputs, outputs, and workflows.
-   - **`Cloudflare`** for a temporary public tunnel URL.
+- **Design & Localization:** Dark-Mode-only Apple HIG Liquid Glass (`NSAppearanceNameDarkAqua`), using native Liquid Glass APIs on **macOS 26+** with `.ultraThinMaterial` smoked dark fallback on **macOS 14–15** and full Accessibility support (*Reduce Transparency* / *Reduce Motion*). **Vietnamese (`AppLanguage.vi`)** is the default UI language, switchable to **English** in Settings (`Cmd+,`).
+- **Paid Colab Tier Required:** `google-colab-cli` remote SSH (`colab ssh`) requires **Google Colab Pro**, **Colab Pro+**, or **Pay-as-you-go Compute Units**. Free-tier accounts are unsupported and rejected by the Colab backend (`HTTP 403` / quota/entitlement error).
+- **Prerequisites:** macOS 14+, Swift 5.9+, `uv` (`brew install uv`), `google-colab-cli==0.8.1` (`uv tool install google-colab-cli`), `~/.ssh/id_ed25519` (`0700`/`0600`), and `~/.config/colab-cli/settings.json` with `"enable_update_check": false` (auto-checkable and 1-click fixable in the app's Pre-Flight card once `uv` is installed).
+- **First-Time Google OAuth & Drive Auth:** Run `colab sessions` in Terminal beforehand or click **Start GPU & ComfyUI** in the app—the in-app `AuthPromptSheet` automatically opens Google OAuth (`token_usage=remote`) for pasting the authorization code, followed by the 120s-bounded Google Drive mount permission flow (`colab drivemount`).
+- **Build, Sign & Gatekeeper:**
+  ```bash
+  cd v2-macos-app/macos/ComfyColab
+  bash scripts/build_app.sh
+  open build/ComfyColab.app
+  ```
+  The bundle is ad-hoc signed without App Sandbox (`com.apple.security.app-sandbox = false`). If macOS Gatekeeper blocks launch after downloading, use **Right-click → Open** or run `xattr -cr build/ComfyColab.app`.
+- **Verification:** Run `python3 -m unittest discover -s tests -v` and `bash -n scripts/remote_bootstrap.sh` in `v2-macos-app/`, plus `swift test` and `codesign -dv --entitlements :- build/ComfyColab.app` in `v2-macos-app/macos/ComfyColab/`.
 
 ---
 
 ## 📄 License
 
-Dự án được phát hành dưới giấy phép [MIT License](LICENSE).
-Mọi đóng góp (Pull Request, Issue) đều được hoan nghênh tại [GitHub Repository](https://github.com/nguyenducvuongg/ComfyUIonColab.git).
+Phát hành theo giấy phép [MIT License](LICENSE).
