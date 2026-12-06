@@ -39,14 +39,38 @@ public final class IdleWatchdog: IdleWatchdogMonitoring {
         reset()
     }
 
+    /// Updates the idle stop threshold without clearing accumulated idle time.
+    public func updateLimitMinutes(_ minutes: Int) {
+        let clamped = max(0, minutes)
+        configuredLimitMinutes = clamped
+        guard clamped > 0 else {
+            clearIdleProgress()
+            return
+        }
+
+        guard !isPaused else {
+            let limitSeconds = TimeInterval(clamped) * 60.0
+            if idleSeconds < limitSeconds {
+                didTriggerStop = false
+                if (limitSeconds - idleSeconds) > warningLeadSeconds {
+                    didSendWarning = false
+                }
+            }
+            return
+        }
+
+        dispatchAction(evaluateCurrentThreshold(limitMinutes: clamped))
+    }
+
     /// Pauses idle accumulation (e.g. during tunnel disconnect/reconnect).
     public func pause() {
         isPaused = true
     }
 
-    /// Resumes idle accumulation after reconnect completes.
+    /// Resumes idle accumulation after reconnect completes without counting the offline gap.
     public func resume() {
         isPaused = false
+        lastSnapshotTimestamp = nil
     }
 
     /// Resets accumulated idle time and one-shot warning/stop latches.
@@ -76,14 +100,7 @@ public final class IdleWatchdog: IdleWatchdogMonitoring {
             limitMinutes: configuredLimitMinutes
         )
 
-        switch action {
-        case .none:
-            break
-        case .sendPreStopWarning(let remainingSeconds):
-            onWarning?(remainingSeconds)
-        case .triggerAutoStop:
-            onTimeout?()
-        }
+        dispatchAction(action)
     }
 
     /// Pure step transition advancing idle state for `deltaSeconds`.
@@ -109,6 +126,10 @@ public final class IdleWatchdog: IdleWatchdogMonitoring {
         }
 
         idleSeconds += max(0, deltaSeconds)
+        return evaluateCurrentThreshold(limitMinutes: limitMinutes)
+    }
+
+    private func evaluateCurrentThreshold(limitMinutes: Int) -> WatchdogAction {
         let limitSeconds = TimeInterval(limitMinutes) * 60.0
 
         if idleSeconds >= limitSeconds {
@@ -119,13 +140,29 @@ public final class IdleWatchdog: IdleWatchdogMonitoring {
             return .triggerAutoStop
         }
 
+        didTriggerStop = false
         let remaining = limitSeconds - idleSeconds
-        if remaining <= warningLeadSeconds, !didSendWarning {
+        if remaining <= warningLeadSeconds {
+            guard !didSendWarning else {
+                return .none
+            }
             didSendWarning = true
             return .sendPreStopWarning(remainingSeconds: remaining)
         }
 
+        didSendWarning = false
         return .none
+    }
+
+    private func dispatchAction(_ action: WatchdogAction) {
+        switch action {
+        case .none:
+            break
+        case .sendPreStopWarning(let remainingSeconds):
+            onWarning?(remainingSeconds)
+        case .triggerAutoStop:
+            onTimeout?()
+        }
     }
 
     private func clearIdleProgress() {

@@ -12,6 +12,8 @@ DEFAULT_LOCAL_DATA_DIR = "/content/ComfyUI_Data_Local"
 DEFAULT_REPO_URL = "https://github.com/nguyenducvuongg/ComfyUIonColab.git"
 DEFAULT_SSH_PORT = 2222
 DEFAULT_TAILSCALE_HOSTNAME = "colab-comfy"
+DEFAULT_SERVER_PID_FILE = "/tmp/comfycolab_server.pid"
+DEFAULT_SYNC_PID_FILE = "/tmp/comfycolab_sync.pid"
 
 # Thư mục gốc chứa package comfycolab
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))

@@ -210,6 +210,9 @@ public protocol IdleWatchdogMonitoring: AnyObject {
         onWarning: @escaping @MainActor (TimeInterval) -> Void,
         onTimeout: @escaping @MainActor () -> Void
     )
+    func updateLimitMinutes(_ minutes: Int)
+    func pause()
+    func resume()
     func recordSnapshot(_ snapshot: TelemetrySnapshot, isReconnecting: Bool)
     func reset()
 }
@@ -439,6 +442,7 @@ public final class ColabOrchestrator: ObservableObject {
     private var activeStopTaskToken: UUID?
     private var activeRaceCoordinator: TunnelRaceCoordinator?
     private var didTriggerDriveTimeout = false
+    private var isIdleWatchdogConfigured = false
 
     public init(
         settings: AppSettings = .load(),
@@ -796,7 +800,11 @@ public final class ColabOrchestrator: ObservableObject {
     public func refreshIdleWatchdogConfiguration() {
         switch state {
         case .ready, .reconnecting:
-            configureIdleWatchdog()
+            if isIdleWatchdogConfigured {
+                idleWatchdog?.updateLimitMinutes(settings.idleStopMinutes)
+            } else {
+                configureIdleWatchdog()
+            }
         default:
             break
         }
@@ -972,6 +980,7 @@ public final class ColabOrchestrator: ObservableObject {
         cancelAuxiliaryTasks()
         telemetryMonitor?.stopMonitoring()
         idleWatchdog?.reset()
+        isIdleWatchdogConfigured = false
 
         let stopToken = UUID()
         let task = Task { @MainActor [weak self] in
@@ -1442,6 +1451,7 @@ public final class ColabOrchestrator: ObservableObject {
 
             let localURL = URL(string: "http://127.0.0.1:\(localPort)")!
             let controlPath = SSHCommandBuilder.defaultControlPath(sessionName: sessionName)
+            SSHCommandBuilder.removeStaleControlSocket(at: controlPath)
             let remoteCommand = SSHCommandBuilder.buildRemoteBootstrapShellCommand(settings: settings)
             let sshArgs = SSHCommandBuilder.buildTunnelArguments(
                 colabBinaryPath: colabBinaryURL.path,
@@ -1600,7 +1610,8 @@ public final class ColabOrchestrator: ObservableObject {
         generation: UInt64,
         localURL: URL,
         streamContinuation: AsyncStream<String>.Continuation,
-        consumerTask: Task<Void, Never>
+        consumerTask: Task<Void, Never>,
+        isReconnect: Bool = false
     ) {
         taskBag.cancel(tunnelMonitorTaskID)
 
@@ -1616,7 +1627,12 @@ public final class ColabOrchestrator: ObservableObject {
             }
         )
 
-        configureIdleWatchdog()
+        if isReconnect && isIdleWatchdogConfigured {
+            idleWatchdog?.resume()
+            idleWatchdog?.updateLimitMinutes(settings.idleStopMinutes)
+        } else {
+            configureIdleWatchdog()
+        }
 
         let monitorTask = Task { @MainActor [weak self] in
             let _ = await handle.waitUntilExit()
@@ -1639,6 +1655,7 @@ public final class ColabOrchestrator: ObservableObject {
     }
 
     private func configureIdleWatchdog() {
+        isIdleWatchdogConfigured = true
         idleWatchdog?.configure(
             idleStopMinutes: settings.idleStopMinutes,
             onWarning: { [weak self] remaining in
@@ -1654,6 +1671,7 @@ public final class ColabOrchestrator: ObservableObject {
 
     private func performReconnectSequence(expectedGeneration: UInt64) async {
         telemetryMonitor?.stopMonitoring()
+        idleWatchdog?.pause()
 
         let sessionName = activeSessionName ?? validatedSessionName()
         if resolvedColabBinaryURL == nil {
@@ -1694,6 +1712,7 @@ public final class ColabOrchestrator: ObservableObject {
 
             let localURL = URL(string: "http://127.0.0.1:\(localPort)")!
             let controlPath = SSHCommandBuilder.defaultControlPath(sessionName: sessionName)
+            SSHCommandBuilder.removeStaleControlSocket(at: controlPath)
             let remoteCommand = SSHCommandBuilder.buildRemoteBootstrapShellCommand(settings: settings)
             let sshArgs = SSHCommandBuilder.buildTunnelArguments(
                 colabBinaryPath: colabURL.path,
@@ -1763,7 +1782,8 @@ public final class ColabOrchestrator: ObservableObject {
                     generation: generation,
                     localURL: localURL,
                     streamContinuation: streamPair.continuation,
-                    consumerTask: consumerTask
+                    consumerTask: consumerTask,
+                    isReconnect: true
                 )
                 return
 
@@ -1825,24 +1845,29 @@ public final class ColabOrchestrator: ObservableObject {
     }
 
     private func terminateTunnelHandleIfMatches(_ handle: any PTYHandleProtocol, generation: UInt64) async {
+        var pathToRemove: String?
         if activeTunnelGeneration == generation {
             activeTunnelGeneration &+= 1
             activeTunnelHandle = nil
+            pathToRemove = activeControlPath
             activeControlPath = nil
         }
         await handle.terminateGracefully(timeout: 3.0)
+        SSHCommandBuilder.removeStaleControlSocket(at: pathToRemove)
     }
 
     private func terminateActiveTunnelIfNeeded() async {
         taskBag.cancel(tunnelMonitorTaskID)
         tunnelMonitorTaskID = nil
         activeTunnelGeneration &+= 1
+        let previousControlPath = activeControlPath
         activeControlPath = nil
 
         if let handle = activeTunnelHandle {
             activeTunnelHandle = nil
             await handle.terminateGracefully(timeout: 3.0)
         }
+        SSHCommandBuilder.removeStaleControlSocket(at: previousControlPath)
     }
 
     private func cancelAuxiliaryTasks() {

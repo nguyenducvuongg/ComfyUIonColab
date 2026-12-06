@@ -98,6 +98,9 @@ def load_or_save_tokens(base_dir=DEFAULT_DRIVE_DATA_DIR, civitai_key="", hf_toke
         except Exception:
             pass
 
+    env_civitai = os.environ.get("CIVITAI_API_KEY", "").strip()
+    env_hf = os.environ.get("HF_TOKEN", "").strip()
+
     if civitai_key.strip():
         saved_tokens["civitai"] = civitai_key.strip()
     if hf_token.strip():
@@ -111,11 +114,13 @@ def load_or_save_tokens(base_dir=DEFAULT_DRIVE_DATA_DIR, civitai_key="", hf_toke
 
     active_civitai = (
         civitai_key.strip()
+        or env_civitai
         or saved_tokens.get("civitai", "")
         or get_colab_secret("CIVITAI_API_KEY", "")
     )
     active_hf = (
         hf_token.strip()
+        or env_hf
         or saved_tokens.get("hf", "")
         or get_colab_secret("HF_TOKEN", "")
     )
@@ -285,14 +290,19 @@ def process_batch_text(text_content, base_dir, civitai_key, hf_token, skip_exist
     if total > 0:
         print("\n--- BẮT ĐẦU TIẾN TRÌNH TẢI HÀNG LOẠT ---")
         print(f"📦 Tìm thấy {total} tệp hợp lệ trong danh sách.")
+        all_ok = True
         for i, (link, folder, name) in enumerate(tasks, 1):
             print(f"\n⏳ [{i}/{total}] -> Thư mục: [models/{folder}]")
-            download_model_file(
+            ok = download_model_file(
                 link, folder, name,
                 base_dir=base_dir,
                 civitai_key=civitai_key,
                 hf_token=hf_token,
                 skip_existing=skip_existing
             )
+            if not ok:
+                all_ok = False
+        return all_ok
     else:
         print("\n⚠️ Không tìm thấy liên kết tải hợp lệ trong danh sách!")
+        return False

@@ -87,6 +87,15 @@ public enum SSHCommandBuilder {
         return "/tmp/comfycolab-\(normalized).sock"
     }
 
+    /// Removes any leftover `ControlMaster` socket file before launching a new master SSH tunnel.
+    public static func removeStaleControlSocket(at controlPath: String?) {
+        guard let trimmed = controlPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return
+        }
+        try? FileManager.default.removeItem(atPath: trimmed)
+    }
+
     /// Escapes `value` with POSIX single quotes (`'` -> `'\''`) for safe remote shell execution.
     public static func shellSingleQuote(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"

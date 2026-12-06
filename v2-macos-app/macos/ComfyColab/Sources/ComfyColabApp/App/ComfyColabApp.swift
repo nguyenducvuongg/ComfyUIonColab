@@ -78,6 +78,21 @@ private final class NotifyingIdleWatchdogAdapter: IdleWatchdogMonitoring {
         onStateUpdated?()
     }
 
+    func updateLimitMinutes(_ minutes: Int) {
+        watchdog.updateLimitMinutes(minutes)
+        onStateUpdated?()
+    }
+
+    func pause() {
+        watchdog.pause()
+        onStateUpdated?()
+    }
+
+    func resume() {
+        watchdog.resume()
+        onStateUpdated?()
+    }
+
     func recordSnapshot(_ snapshot: TelemetrySnapshot, isReconnecting: Bool) {
         watchdog.recordSnapshot(snapshot, isReconnecting: isReconnecting)
         onStateUpdated?()

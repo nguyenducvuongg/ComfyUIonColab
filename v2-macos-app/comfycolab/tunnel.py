@@ -25,7 +25,14 @@ except ImportError:
     display = None
     HTML = None
 
-from .config import DEFAULT_COMFYUI_DIR, DEFAULT_DRIVE_DATA_DIR, DEFAULT_SSH_PORT, DEFAULT_TAILSCALE_HOSTNAME
+from .config import (
+    DEFAULT_COMFYUI_DIR,
+    DEFAULT_DRIVE_DATA_DIR,
+    DEFAULT_SERVER_PID_FILE,
+    DEFAULT_SSH_PORT,
+    DEFAULT_SYNC_PID_FILE,
+    DEFAULT_TAILSCALE_HOSTNAME,
+)
 from .custom_nodes import ensure_pixaroma_latest
 from .environment import find_tcmalloc_path, get_pytorch_cuda_index_url
 from .ssh_tunnel import start_tailscale_ssh_tunnel, stop_ssh_tunnel_processes
@@ -224,9 +231,50 @@ def _terminate_process_gracefully(proc, timeout=5.0):
             pass
 
 
-def kill_existing_processes(comfyui_dir=DEFAULT_COMFYUI_DIR):
-    """Tắt sạch và an toàn các tiến trình ComfyUI / tunnel cũ (SIGTERM trước, SIGKILL sau)."""
+def _stop_pid_file(pid_file, timeout=1.5):
+    """Dừng tiến trình theo file PID (SIGTERM trước, SIGKILL nếu cần) và dọn file PID."""
+    if not pid_file or not os.path.exists(pid_file):
+        return
+    try:
+        with open(pid_file, "r", encoding="utf-8") as f:
+            raw = f.read().strip()
+        pid = int(raw) if raw else None
+    except (OSError, ValueError):
+        pid = None
+
+    if pid and pid != os.getpid():
+        try:
+            os.kill(pid, 15)
+        except ProcessLookupError:
+            pid = None
+        except Exception:
+            pass
+        if pid:
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                except Exception:
+                    break
+                time.sleep(0.1)
+            else:
+                try:
+                    os.kill(pid, 9)
+                except Exception:
+                    pass
+
+    try:
+        os.remove(pid_file)
+    except OSError:
+        pass
+
+
+def kill_existing_processes(comfyui_dir=DEFAULT_COMFYUI_DIR, sync_pid_file=DEFAULT_SYNC_PID_FILE):
+    """Tắt sạch và an toàn các tiến trình ComfyUI / tunnel / sync-daemons cũ (SIGTERM trước, SIGKILL sau)."""
     stop_ssh_tunnel_processes()
+    _stop_pid_file(sync_pid_file)
 
     with _PROCESS_LOCK:
         procs = list(_MANAGED_PROCESSES)
@@ -382,7 +430,7 @@ def run_comfyui(
     data_dir=DEFAULT_DRIVE_DATA_DIR,
     comfyui_dir=DEFAULT_COMFYUI_DIR,
     detach=False,
-    pid_file="/tmp/comfycolab_server.pid",
+    pid_file=DEFAULT_SERVER_PID_FILE,
     log_file="/tmp/comfyui.log",
 ):
     """

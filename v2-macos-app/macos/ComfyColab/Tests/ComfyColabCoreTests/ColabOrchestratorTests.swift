@@ -353,6 +353,9 @@ private final class InlineTelemetryMonitor: TelemetryMonitoring {
 @MainActor
 private final class InlineIdleWatchdog: IdleWatchdogMonitoring {
     private(set) var configuredMinutes: [Int] = []
+    private(set) var updatedLimitMinutes: [Int] = []
+    private(set) var pauseCount = 0
+    private(set) var resumeCount = 0
     private(set) var recordedSnapshots: [(TelemetrySnapshot, Bool)] = []
     private(set) var resetCount = 0
 
@@ -362,6 +365,18 @@ private final class InlineIdleWatchdog: IdleWatchdogMonitoring {
         onTimeout: @escaping @MainActor () -> Void
     ) {
         configuredMinutes.append(idleStopMinutes)
+    }
+
+    func updateLimitMinutes(_ minutes: Int) {
+        updatedLimitMinutes.append(minutes)
+    }
+
+    func pause() {
+        pauseCount += 1
+    }
+
+    func resume() {
+        resumeCount += 1
     }
 
     func recordSnapshot(_ snapshot: TelemetrySnapshot, isReconnecting: Bool) {
@@ -1536,16 +1551,18 @@ final class ColabOrchestratorTests: XCTestCase {
         let idleConfigs = await MainActor.run { watchdog.configuredMinutes }
         XCTAssertEqual(idleConfigs, [])
 
-        // Applies updated timeout when .ready.
+        // Applies updated timeout when .ready via non-resetting updateLimitMinutes.
         await orchestrator.seedReadyStateForTesting(localPort: 8188)
         await MainActor.run {
             orchestrator.settings.idleStopMinutes = 10
             orchestrator.refreshIdleWatchdogConfiguration()
         }
         let readyConfigs = await MainActor.run { watchdog.configuredMinutes }
-        XCTAssertEqual(readyConfigs, [45, 10])
+        let readyUpdated = await MainActor.run { watchdog.updatedLimitMinutes }
+        XCTAssertEqual(readyConfigs, [45])
+        XCTAssertEqual(readyUpdated, [10])
 
-        // Also applies updated timeout while .reconnecting.
+        // Also applies updated timeout while .reconnecting without resetting idle state.
         let reconnectTask = Task { @MainActor in
             await orchestrator.handleUnexpectedTunnelDisconnect()
         }
@@ -1560,10 +1577,164 @@ final class ColabOrchestratorTests: XCTestCase {
             orchestrator.refreshIdleWatchdogConfiguration()
         }
         let reconnectConfigs = await MainActor.run { watchdog.configuredMinutes }
-        XCTAssertEqual(reconnectConfigs, [45, 10, 30])
+        let reconnectUpdated = await MainActor.run { watchdog.updatedLimitMinutes }
+        XCTAssertEqual(reconnectConfigs, [45])
+        XCTAssertEqual(reconnectUpdated, [10, 30])
 
         await orchestrator.stopSession()
         await reconnectTask.value
+    }
+
+    func testIdleWatchdogPreservesIdleSecondsAcrossReconnectAndSettingsRefreshWithoutCountingGap() async {
+        let recorder = LockedRecorder()
+        let ptyFactory = MockTunnelFactory(recorder: recorder)
+        let monitor = await MainActor.run { InlineTelemetryMonitor() }
+        let watchdog = await MainActor.run { IdleWatchdog() }
+
+        let orchestrator = await ColabOrchestrator(
+            ptyRunner: ptyFactory,
+            portProbe: MockPortProber(availablePorts: [8188]),
+            healthProbe: MockHealthProbe { _ in true },
+            browserOpener: MockBrowserOpener(),
+            telemetryMonitor: monitor,
+            idleWatchdog: watchdog,
+            reconnectCooldownSeconds: 0.02,
+            readinessPollIntervalSeconds: 0.01,
+            autoOpenBrowserOnReady: false
+        )
+
+        await orchestrator.seedReadyStateForTesting(localPort: 8188)
+        let t0 = Date(timeIntervalSince1970: 20_000)
+        let makeSnap: @Sendable (TimeInterval) -> TelemetrySnapshot = { offset in
+            TelemetrySnapshot(
+                gpuName: "Tesla T4",
+                vramUsedBytes: 1_000,
+                vramTotalBytes: 16_000,
+                ramUsedBytes: 1_000,
+                ramTotalBytes: 32_000,
+                queueRunningCount: 0,
+                queuePendingCount: 0,
+                idleSeconds: 0,
+                fetchedAt: t0.addingTimeInterval(offset)
+            )
+        }
+
+        await MainActor.run {
+            monitor.emitSnapshot(makeSnap(0))
+            monitor.emitSnapshot(makeSnap(400))
+        }
+        let idleBeforeReconnect = await MainActor.run { watchdog.idleSeconds }
+        XCTAssertEqual(idleBeforeReconnect, 400, accuracy: 0.1)
+
+        // Disconnect and reconnect while updating settings mid-reconnect.
+        let reconnectTask = Task { @MainActor in
+            await orchestrator.handleUnexpectedTunnelDisconnect()
+        }
+        let enteredReconnect = await waitUntil(timeoutSeconds: 2.0) {
+            if case .reconnecting = orchestrator.state { return true }
+            return false
+        }
+        XCTAssertTrue(enteredReconnect)
+
+        let pausedDuringReconnect = await MainActor.run { watchdog.isPaused }
+        XCTAssertTrue(pausedDuringReconnect)
+
+        await MainActor.run {
+            orchestrator.settings.idleStopMinutes = 30
+            orchestrator.refreshIdleWatchdogConfiguration()
+        }
+        let idleMidReconnect = await MainActor.run { watchdog.idleSeconds }
+        XCTAssertEqual(idleMidReconnect, 400, accuracy: 0.1)
+
+        await reconnectTask.value
+        let readyAgain = await orchestrator.state
+        let pausedAfterReconnect = await MainActor.run { watchdog.isPaused }
+        let idleAfterReconnect = await MainActor.run { watchdog.idleSeconds }
+        XCTAssertEqual(readyAgain, .ready(localURL: URL(string: "http://127.0.0.1:8188")!))
+        XCTAssertFalse(pausedAfterReconnect)
+        XCTAssertEqual(idleAfterReconnect, 400, accuracy: 0.1)
+
+        // First snapshot after reconnect has a large gap (1600s) which must not be added.
+        await MainActor.run {
+            monitor.emitSnapshot(makeSnap(2_000))
+        }
+        let idleAfterFirstPostReconnectSnap = await MainActor.run { watchdog.idleSeconds }
+        XCTAssertEqual(idleAfterFirstPostReconnectSnap, 400, accuracy: 0.1)
+
+        // Next connected snapshot adds only its 100s delta.
+        await MainActor.run {
+            monitor.emitSnapshot(makeSnap(2_100))
+        }
+        let idleAfterSecondSnap = await MainActor.run { watchdog.idleSeconds }
+        XCTAssertEqual(idleAfterSecondSnap, 500, accuracy: 0.1)
+
+        // Editing Settings while .ready also preserves accumulated idleSeconds.
+        await MainActor.run {
+            orchestrator.settings.idleStopMinutes = 25
+            orchestrator.refreshIdleWatchdogConfiguration()
+        }
+        let idleAfterReadySettingsEdit = await MainActor.run { watchdog.idleSeconds }
+        XCTAssertEqual(idleAfterReadySettingsEdit, 500, accuracy: 0.1)
+    }
+
+    func testStaleControlSocketRemovedBeforeMasterSSHSpawnOnStartAndReconnect() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let sessionName = "stale-\(UUID().uuidString.prefix(8).lowercased())"
+        let controlPath = SSHCommandBuilder.defaultControlPath(sessionName: sessionName)
+        defer { try? FileManager.default.removeItem(atPath: controlPath) }
+
+        // Pre-create stale socket file simulating an unclean crash from an earlier process.
+        XCTAssertTrue(FileManager.default.createFile(atPath: controlPath, contents: Data("stale-sock".utf8)))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: controlPath))
+
+        let recorder = LockedRecorder()
+        let ptyFactory = MockTunnelFactory(
+            recorder: recorder,
+            spawnHandler: { id, _, arguments, handle in
+                if arguments.contains("ControlMaster=auto") {
+                    let existsAtSpawn = FileManager.default.fileExists(atPath: controlPath)
+                    recorder.appendEvent("spawn-\(id)-exists:\(existsAtSpawn)")
+                }
+                if id == 1 {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(5)) {
+                        handle.emitOutput("[COMFYCOLAB_STAGE:READY]\n")
+                    }
+                }
+            }
+        )
+
+        var settings = AppSettings.default
+        settings.sessionName = sessionName
+        let orchestrator = await ColabOrchestrator(
+            settings: settings,
+            preFlightService: fixture.preFlightService,
+            ptyRunner: ptyFactory,
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            portProbe: MockPortProber(availablePorts: [8188]),
+            healthProbe: MockHealthProbe { _ in true },
+            browserOpener: MockBrowserOpener(),
+            reconnectCooldownSeconds: 0.02,
+            readinessPollIntervalSeconds: 0.01,
+            autoOpenBrowserOnReady: false
+        )
+
+        await orchestrator.reattachSession(ColabSessionRecord(id: sessionName, gpu: "T4", status: "running", source: .cli))
+        let stateAfterReattach = await orchestrator.state
+        XCTAssertEqual(stateAfterReattach, .ready(localURL: URL(string: "http://127.0.0.1:8188")!))
+        XCTAssertTrue(recorder.events.contains("spawn-1-exists:false"))
+
+        // Re-plant stale file before reconnect to verify terminateActiveTunnelIfNeeded + pre-spawn unlinks it.
+        XCTAssertTrue(FileManager.default.createFile(atPath: controlPath, contents: Data("stale-sock-2".utf8)))
+        await orchestrator.handleUnexpectedTunnelDisconnect()
+
+        let stateAfterReconnect = await orchestrator.state
+        XCTAssertEqual(stateAfterReconnect, .ready(localURL: URL(string: "http://127.0.0.1:8188")!))
+        XCTAssertTrue(recorder.events.contains("spawn-2-exists:false"))
+
+        await orchestrator.stopSession()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: controlPath))
     }
 
     func testRunModelDownloadUsesControlMasterSocketAndRedactsAllSecrets() async throws {

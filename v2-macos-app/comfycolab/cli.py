@@ -12,7 +12,12 @@ import os
 import shutil
 import sys
 
-from .config import DEFAULT_COMFYUI_DIR, DEFAULT_DRIVE_DATA_DIR
+from .config import (
+    DEFAULT_COMFYUI_DIR,
+    DEFAULT_DRIVE_DATA_DIR,
+    DEFAULT_SERVER_PID_FILE,
+    DEFAULT_SYNC_PID_FILE,
+)
 from .environment import find_tcmalloc_path, get_pytorch_cuda_index_url
 
 
@@ -57,25 +62,46 @@ def run_serve_headless(parsed):
     )
 
 
+def run_sync_daemons_cmd(parsed):
+    """Chạy Output -> Input sync và Smart Live Backup trong tiến trình tách rời."""
+    from .sync_daemon import run_sync_daemons
+
+    return int(
+        run_sync_daemons(
+            drive_path=parsed.drive_path,
+            comfyui_dir=parsed.comfyui_dir,
+            pid_file=parsed.pid_file,
+            sync_pid_file=parsed.sync_pid_file,
+            sync_output_input=parsed.sync_output_input,
+            use_backup=parsed.use_backup,
+            poll_interval=parsed.poll_interval,
+        )
+    )
+
+
 def run_download(parsed):
     """Tải mô hình đơn lẻ hoặc theo danh sách hàng loạt vào Drive."""
     from . import downloader
 
-    civitai_key, hf_token = downloader.load_or_save_tokens(parsed.drive_path)
+    civitai_key, hf_token = downloader.load_or_save_tokens(
+        parsed.drive_path,
+        civitai_key=os.environ.get("CIVITAI_API_KEY", ""),
+        hf_token=os.environ.get("HF_TOKEN", ""),
+    )
     if parsed.batch_file:
         if not os.path.isfile(parsed.batch_file):
             print(f"Batch file not found: {parsed.batch_file}", file=sys.stderr)
             return 1
         with open(parsed.batch_file, "r", encoding="utf-8") as f:
             text_content = f.read()
-        downloader.process_batch_text(
+        ok = downloader.process_batch_text(
             text_content,
             parsed.drive_path,
             civitai_key,
             hf_token,
             parsed.skip_existing,
         )
-        return 0
+        return 0 if ok else 1
 
     if parsed.url:
         ok = downloader.download_model_file(
@@ -128,6 +154,17 @@ def main(argv=None):
     dl_p.add_argument("--skip-existing", action="store_true", dest="skip_existing", default=True)
     dl_p.add_argument("--no-skip-existing", action="store_false", dest="skip_existing")
 
+    sync_p = sub.add_parser("sync-daemons", help="Chạy nền Output -> Input sync và Smart Live Backup")
+    sync_p.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    sync_p.add_argument("--comfyui-dir", default=DEFAULT_COMFYUI_DIR)
+    sync_p.add_argument("--pid-file", default=DEFAULT_SERVER_PID_FILE)
+    sync_p.add_argument("--sync-pid-file", default=DEFAULT_SYNC_PID_FILE)
+    sync_p.add_argument("--sync-output-input", action="store_true", dest="sync_output_input", default=True)
+    sync_p.add_argument("--no-sync-output-input", action="store_false", dest="sync_output_input")
+    sync_p.add_argument("--use-backup", action="store_true", dest="use_backup", default=True)
+    sync_p.add_argument("--no-use-backup", "--no-backup", action="store_false", dest="use_backup")
+    sync_p.add_argument("--poll-interval", type=float, default=2.0)
+
     if argv is None:
         argv = sys.argv[1:]
     normalized_argv = []
@@ -150,4 +187,6 @@ def main(argv=None):
         return run_serve_headless(parsed)
     if parsed.command == "download":
         return run_download(parsed)
+    if parsed.command == "sync-daemons":
+        return run_sync_daemons_cmd(parsed)
     return 0

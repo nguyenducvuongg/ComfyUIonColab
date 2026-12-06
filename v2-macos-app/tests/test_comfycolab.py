@@ -5,7 +5,9 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
@@ -372,6 +374,108 @@ class TestDownloaderAndCuda(unittest.TestCase):
         self.assertNotIn("secret_abc_123", safe)
         self.assertIn("token=%2A%2A%2A", safe)
         self.assertIn("type=Model", safe)
+
+    def test_cli_download_env_tokens_override_stale_tokens_json(self):
+        from comfycolab.downloader import load_or_save_tokens
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_tokens_")
+        try:
+            cfg_dir = os.path.join(tmp_dir, "config")
+            os.makedirs(cfg_dir, exist_ok=True)
+            with open(os.path.join(cfg_dir, "tokens.json"), "w", encoding="utf-8") as f:
+                json.dump({"civitai": "stale_civ", "hf": "stale_hf"}, f)
+
+            # Without env vars or explicit args, fallback uses tokens.json
+            with patch.dict(os.environ, {"CIVITAI_API_KEY": "", "HF_TOKEN": ""}, clear=False), \
+                 patch("comfycolab.downloader.get_colab_secret", return_value=""):
+                self.assertEqual(load_or_save_tokens(tmp_dir), ("stale_civ", "stale_hf"))
+
+            # CLI download with env vars must override stale tokens.json
+            with patch.dict(os.environ, {"CIVITAI_API_KEY": "fresh_civ", "HF_TOKEN": "fresh_hf"}, clear=False), \
+                 patch("comfycolab.downloader.download_model_file", return_value=True) as mock_dl:
+                rc = cli.main([
+                    "download",
+                    "--drive-path", tmp_dir,
+                    "--url", "https://example.com/model.safetensors",
+                    "--folder", "checkpoints",
+                ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(mock_dl.call_args.kwargs["civitai_key"], "fresh_civ")
+            self.assertEqual(mock_dl.call_args.kwargs["hf_token"], "fresh_hf")
+
+            # Explicit widget tokens still take priority over env vars and tokens.json
+            with patch.dict(os.environ, {"CIVITAI_API_KEY": "env_civ", "HF_TOKEN": "env_hf"}, clear=False):
+                civ, hf = load_or_save_tokens(tmp_dir, civitai_key="widget_civ", hf_token="widget_hf")
+            self.assertEqual((civ, hf), ("widget_civ", "widget_hf"))
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_cli_download_returns_nonzero_on_single_and_batch_failures(self):
+        from comfycolab.downloader import process_batch_text
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_dl_fail_")
+        try:
+            # Failed single download returns 1
+            with patch("comfycolab.downloader.load_or_save_tokens", return_value=("", "")), \
+                 patch("comfycolab.downloader.download_model_file", return_value=False):
+                rc_single = cli.main([
+                    "download",
+                    "--drive-path", tmp_dir,
+                    "--url", "https://example.com/bad.safetensors",
+                    "--folder", "checkpoints",
+                ])
+            self.assertEqual(rc_single, 1)
+
+            # Batch with one failure still runs remaining items and returns False / exit code 1
+            batch_path = os.path.join(tmp_dir, "batch_fail.txt")
+            with open(batch_path, "w", encoding="utf-8") as f:
+                f.write(
+                    "[checkpoints]\n"
+                    "https://example.com/a.safetensors | a.safetensors\n"
+                    "https://example.com/b.safetensors | b.safetensors\n"
+                )
+            with open(batch_path, "r", encoding="utf-8") as bf:
+                batch_text = bf.read()
+            with patch("comfycolab.downloader.download_model_file", side_effect=[False, True]) as mock_dl:
+                ok_partial = process_batch_text(
+                    batch_text,
+                    tmp_dir, "", "", True,
+                )
+            self.assertFalse(ok_partial)
+            self.assertEqual(mock_dl.call_count, 2)
+
+            with patch("comfycolab.downloader.load_or_save_tokens", return_value=("", "")), \
+                 patch("comfycolab.downloader.download_model_file", side_effect=[True, False]):
+                rc_batch_fail = cli.main([
+                    "download",
+                    "--drive-path", tmp_dir,
+                    "--batch-file", batch_path,
+                ])
+            self.assertEqual(rc_batch_fail, 1)
+
+            # Empty / comment-only batch file returns False / exit code 1
+            empty_batch = os.path.join(tmp_dir, "batch_empty.txt")
+            with open(empty_batch, "w", encoding="utf-8") as f:
+                f.write("[checkpoints]\n# comment only\n")
+            with patch("comfycolab.downloader.load_or_save_tokens", return_value=("", "")):
+                rc_empty = cli.main([
+                    "download",
+                    "--drive-path", tmp_dir,
+                    "--batch-file", empty_batch,
+                ])
+            self.assertEqual(rc_empty, 1)
+
+            # All items succeeding returns True / exit code 0
+            with patch("comfycolab.downloader.load_or_save_tokens", return_value=("", "")), \
+                 patch("comfycolab.downloader.download_model_file", side_effect=[True, True]):
+                rc_batch_ok = cli.main([
+                    "download",
+                    "--drive-path", tmp_dir,
+                    "--batch-file", batch_path,
+                ])
+            self.assertEqual(rc_batch_ok, 0)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 class TestSSHTailscaleAndLocalConnect(unittest.TestCase):
@@ -789,15 +893,216 @@ class TestHeadlessAndPreMountDrive(unittest.TestCase):
         buf = io.StringIO()
         with patch("comfycolab.launch_setup") as mock_setup, \
              patch("comfycolab.start_comfyui_and_tunnel", return_value=0) as mock_start, \
+             patch("comfycolab.start_detached_sync_daemons") as mock_detached_sync, \
              redirect_stdout(buf):
             rc = launch_headless(drive_path="/tmp/d", port=8188, detach=True, sync_output_input=False)
 
         self.assertEqual(rc, 0)
         mock_setup.assert_called_once()
         self.assertFalse(mock_setup.call_args.kwargs["sync_output_input"])
+        self.assertFalse(mock_setup.call_args.kwargs["start_sync_daemons_in_process"])
         self.assertEqual(mock_start.call_args.kwargs["method"], "None")
         self.assertTrue(mock_start.call_args.kwargs["detach"])
+        mock_detached_sync.assert_called_once()
         self.assertIn("[COMFYCOLAB_STAGE:LAUNCHING]", buf.getvalue())
+
+    def test_detached_launch_headless_spawns_sync_daemons_without_in_process_threads(self):
+        from comfycolab import launch_headless
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_detached_sync_")
+        try:
+            drive_dir = os.path.join(tmp_dir, "drive_data")
+            comfy_dir = os.path.join(tmp_dir, "ComfyUI")
+            os.makedirs(drive_dir, exist_ok=True)
+            os.makedirs(comfy_dir, exist_ok=True)
+            pid_file = os.path.join(tmp_dir, "server.pid")
+            sync_pid_file = os.path.join(tmp_dir, "sync.pid")
+            log_file = os.path.join(tmp_dir, "comfyui.log")
+
+            with patch("comfycolab.mount_google_drive", return_value=drive_dir), \
+                 patch("comfycolab.clone_or_update_comfyui"), \
+                 patch("comfycolab.install_system_dependencies"), \
+                 patch("comfycolab.install_comfyui_requirements"), \
+                 patch("comfycolab.setup_model_symlinks"), \
+                 patch("comfycolab.setup_io_directories", return_value=(os.path.join(drive_dir, "input"), os.path.join(drive_dir, "output"))), \
+                 patch("comfycolab.setup_user_and_workflows", return_value=os.path.join(drive_dir, "wf")), \
+                 patch("comfycolab.start_output_to_input_sync_daemon") as mock_sync_in_proc, \
+                 patch("comfycolab.apply_all_patches"), \
+                 patch("comfycolab.restore_custom_nodes_backup", return_value=(True, os.path.join(drive_dir, "backup", "custom_nodes_backup.zip"))), \
+                 patch("comfycolab.setup_all_custom_nodes", return_value=False), \
+                 patch("comfycolab.create_compact_nodes_backup"), \
+                 patch("comfycolab.start_custom_nodes_backup_daemon") as mock_bkp_in_proc, \
+                 patch("comfycolab.install_custom_nodes_requirements"), \
+                 patch("comfycolab.verify_pytorch_cuda"), \
+                 patch("comfycolab.ensure_transformers_compatibility"), \
+                 patch("comfycolab.start_comfyui_and_tunnel", return_value=0), \
+                 patch("comfycolab.sync_daemon.subprocess.Popen") as mock_popen:
+                rc = launch_headless(
+                    drive_path=drive_dir,
+                    comfyui_dir=comfy_dir,
+                    use_backup=True,
+                    sync_output_input=True,
+                    detach=True,
+                    pid_file=pid_file,
+                    log_file=log_file,
+                    sync_pid_file=sync_pid_file,
+                )
+
+                self.assertEqual(rc, 0)
+                mock_sync_in_proc.assert_not_called()
+                mock_bkp_in_proc.assert_not_called()
+                mock_popen.assert_called_once()
+                spawn_cmd = mock_popen.call_args.args[0]
+                self.assertIn("sync-daemons", spawn_cmd)
+                self.assertIn(drive_dir, spawn_cmd)
+                self.assertIn(comfy_dir, spawn_cmd)
+                self.assertIn(pid_file, spawn_cmd)
+                self.assertIn(sync_pid_file, spawn_cmd)
+                self.assertTrue(mock_popen.call_args.kwargs.get("start_new_session"))
+                self.assertTrue(mock_popen.call_args.kwargs.get("close_fds"))
+
+                # When both sync_output_input and use_backup are False, no sync-daemons process is spawned
+                mock_popen.reset_mock()
+                rc_none = launch_headless(
+                    drive_path=drive_dir,
+                    comfyui_dir=comfy_dir,
+                    use_backup=False,
+                    sync_output_input=False,
+                    detach=True,
+                    pid_file=pid_file,
+                    log_file=log_file,
+                    sync_pid_file=sync_pid_file,
+                )
+                self.assertEqual(rc_none, 0)
+                mock_popen.assert_not_called()
+
+                # Non-detached mode keeps in-process threads for notebook parity
+                rc_fg = launch_headless(
+                    drive_path=drive_dir,
+                    comfyui_dir=comfy_dir,
+                    use_backup=True,
+                    sync_output_input=True,
+                    detach=False,
+                    pid_file=pid_file,
+                    log_file=log_file,
+                    sync_pid_file=sync_pid_file,
+                )
+                self.assertEqual(rc_fg, 0)
+                mock_sync_in_proc.assert_called_once()
+                mock_bkp_in_proc.assert_called_once()
+                mock_popen.assert_not_called()
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_sync_daemons_cli_runs_and_stops_when_server_pid_exits(self):
+        from comfycolab.tunnel import kill_existing_processes
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_sync_cli_")
+        dummy_server = None
+        sync_proc = None
+        try:
+            drive_dir = os.path.join(tmp_dir, "drive_data")
+            comfy_dir = os.path.join(tmp_dir, "ComfyUI")
+            os.makedirs(os.path.join(comfy_dir, "custom_nodes"), exist_ok=True)
+            os.makedirs(drive_dir, exist_ok=True)
+            server_pid_file = os.path.join(tmp_dir, "server.pid")
+            sync_pid_file = os.path.join(tmp_dir, "sync.pid")
+
+            # Missing pid_file exits immediately with code 0
+            rc_missing = cli.main([
+                "sync-daemons",
+                "--drive-path", drive_dir,
+                "--comfyui-dir", comfy_dir,
+                "--pid-file", server_pid_file,
+                "--sync-pid-file", sync_pid_file,
+                "--poll-interval", "0.05",
+            ])
+            self.assertEqual(rc_missing, 0)
+            self.assertFalse(os.path.exists(sync_pid_file))
+
+            # Start dummy server process, spawn real detached sync-daemons CLI, verify it syncs and exits on server exit
+            dummy_server = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            with open(server_pid_file, "w", encoding="utf-8") as pf:
+                pf.write(f"{dummy_server.pid}\n")
+
+            env = os.environ.copy()
+            env["PYTHONPATH"] = os.path.dirname(CONFIG_DIR)
+            sync_proc = subprocess.Popen(
+                [
+                    sys.executable, "-u", "-m", "comfycolab", "sync-daemons",
+                    "--drive-path", drive_dir,
+                    "--comfyui-dir", comfy_dir,
+                    "--pid-file", server_pid_file,
+                    "--sync-pid-file", sync_pid_file,
+                    "--no-use-backup",
+                    "--poll-interval", "0.05",
+                ],
+                cwd=os.path.dirname(CONFIG_DIR),
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and not os.path.exists(sync_pid_file):
+                time.sleep(0.05)
+            self.assertTrue(os.path.exists(sync_pid_file), "sync-daemons should write sync_pid_file")
+            with open(sync_pid_file, "r", encoding="utf-8") as sf:
+                self.assertEqual(int(sf.read().strip()), sync_proc.pid)
+
+            # Drop a file into output/ and verify live sync copies it to input/ in the detached process
+            out_file = os.path.join(drive_dir, "output", "render.png")
+            with open(out_file, "wb") as f:
+                f.write(b"png-bytes")
+            in_file = os.path.join(drive_dir, "input", "render.png")
+            sync_deadline = time.monotonic() + 5.0
+            while time.monotonic() < sync_deadline and not os.path.exists(in_file):
+                time.sleep(0.1)
+            self.assertTrue(os.path.exists(in_file), "detached sync-daemons should copy output -> input")
+
+            # Terminate dummy server; sync-daemons must exit cleanly and remove sync_pid_file
+            dummy_server.terminate()
+            dummy_server.wait(timeout=5)
+            dummy_server = None
+            sync_rc = sync_proc.wait(timeout=5)
+            sync_proc = None
+            self.assertEqual(sync_rc, 0)
+            self.assertFalse(os.path.exists(sync_pid_file))
+
+            # Verify kill_existing_processes stops sync daemon tracked via sync_pid_file
+            dummy_server = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            with open(server_pid_file, "w", encoding="utf-8") as pf:
+                pf.write(f"{dummy_server.pid}\n")
+            sync_proc = subprocess.Popen(
+                [
+                    sys.executable, "-u", "-m", "comfycolab", "sync-daemons",
+                    "--drive-path", drive_dir,
+                    "--comfyui-dir", comfy_dir,
+                    "--pid-file", server_pid_file,
+                    "--sync-pid-file", sync_pid_file,
+                    "--poll-interval", "0.05",
+                ],
+                cwd=os.path.dirname(CONFIG_DIR),
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            kill_deadline = time.monotonic() + 5.0
+            while time.monotonic() < kill_deadline and not os.path.exists(sync_pid_file):
+                time.sleep(0.05)
+            self.assertTrue(os.path.exists(sync_pid_file))
+
+            with patch("comfycolab.tunnel.stop_ssh_tunnel_processes"):
+                kill_existing_processes(comfyui_dir=comfy_dir, sync_pid_file=sync_pid_file)
+            self.assertIsNotNone(sync_proc.wait(timeout=5))
+            sync_proc = None
+            self.assertFalse(os.path.exists(sync_pid_file))
+        finally:
+            for proc in (sync_proc, dummy_server):
+                if proc is not None and proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=2)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def test_launch_setup_emits_stage_markers_and_respects_sync_flag(self):
         from comfycolab import launch_setup
@@ -906,7 +1211,7 @@ class TestHeadlessAndPreMountDrive(unittest.TestCase):
                 f.write("[loras]\nhttps://example.com/a.safetensors | a.safetensors\n")
 
             with patch("comfycolab.downloader.load_or_save_tokens", return_value=("civ", "hf")), \
-                 patch("comfycolab.downloader.process_batch_text") as mock_batch:
+                 patch("comfycolab.downloader.process_batch_text", return_value=True) as mock_batch:
                 rc_batch = cli.main([
                     "download",
                     "--drive-path", tmp_dir,

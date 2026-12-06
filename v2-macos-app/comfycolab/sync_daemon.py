@@ -5,25 +5,70 @@
 """
 
 import os
+import signal
+import subprocess
+import sys
 import time
 import shutil
 import threading
-from .custom_nodes import create_compact_nodes_backup
+from .config import (
+    DEFAULT_COMFYUI_DIR,
+    DEFAULT_DRIVE_DATA_DIR,
+    DEFAULT_SERVER_PID_FILE,
+    DEFAULT_SYNC_PID_FILE,
+)
+from .custom_nodes import _get_preferred_backup_path, create_compact_nodes_backup
 
 _SYNC_STOP_EVENT = None
+_SYNC_THREAD = None
 _BACKUP_STOP_EVENT = None
+_BACKUP_THREAD = None
 _BACKUP_WRITE_LOCK = threading.Lock()
 
 def _stop_existing_event(ev):
     if ev is not None:
         ev.set()
 
+def _is_pid_alive(pid):
+    if pid is None or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+def _read_pid_file(pid_file):
+    if not pid_file:
+        return None
+    try:
+        with open(pid_file, "r", encoding="utf-8") as f:
+            raw = f.read().strip()
+        return int(raw) if raw else None
+    except (OSError, ValueError):
+        return None
+
+def stop_sync_daemons(join_timeout=1.0):
+    """Dừng các luồng sync/backup daemon đang chạy trong process hiện tại."""
+    global _SYNC_THREAD, _BACKUP_THREAD
+    _stop_existing_event(_SYNC_STOP_EVENT)
+    _stop_existing_event(_BACKUP_STOP_EVENT)
+    for attr_name in ("_SYNC_THREAD", "_BACKUP_THREAD"):
+        t = globals().get(attr_name)
+        if t is not None and t.is_alive():
+            t.join(timeout=join_timeout)
+        globals()[attr_name] = None
+
 def start_output_to_input_sync_daemon(out_dir, in_dir):
     """
     Kích hoạt tiến trình đồng bộ 1 chiều hướng sự kiện từ Output sang Input thời gian thực.
     Tiết kiệm dung lượng và CPU bằng cách dùng os.scandir và kiểm tra kích thước ổn định trước khi copy.
     """
-    global _SYNC_STOP_EVENT
+    global _SYNC_STOP_EVENT, _SYNC_THREAD
     _stop_existing_event(_SYNC_STOP_EVENT)
     stop_event = threading.Event()
     _SYNC_STOP_EVENT = stop_event
@@ -70,6 +115,7 @@ def start_output_to_input_sync_daemon(out_dir, in_dir):
             stop_event.wait(1.0)
 
     t = threading.Thread(target=_sync_worker, daemon=True)
+    _SYNC_THREAD = t
     t.start()
     print("⚡️ Đã kích hoạt Động cơ Đồng bộ 1 Chiều Output -> Input Thời Gian Thực!")
 
@@ -104,7 +150,7 @@ def start_custom_nodes_backup_daemon(local_nodes_dir, backup_zip_path):
     Tiến trình chạy ngầm phát hiện Custom Node mới cài đặt từ UI (ComfyUI-Manager)
     và tự động nén sao lưu lên Google Drive vĩnh viễn.
     """
-    global _BACKUP_STOP_EVENT
+    global _BACKUP_STOP_EVENT, _BACKUP_THREAD
     _stop_existing_event(_BACKUP_STOP_EVENT)
     stop_event = threading.Event()
     _BACKUP_STOP_EVENT = stop_event
@@ -134,5 +180,149 @@ def start_custom_nodes_backup_daemon(local_nodes_dir, backup_zip_path):
             stop_event.wait(15.0)
 
     t = threading.Thread(target=_sync_worker, daemon=True)
+    _BACKUP_THREAD = t
     t.start()
     print("⚡️ Đã kích hoạt Smart Live Backup Daemon (Tự động sao lưu mọi node mới lên Drive)!")
+
+
+def start_detached_sync_daemons(
+    drive_path=DEFAULT_DRIVE_DATA_DIR,
+    comfyui_dir=DEFAULT_COMFYUI_DIR,
+    pid_file=DEFAULT_SERVER_PID_FILE,
+    sync_pid_file=DEFAULT_SYNC_PID_FILE,
+    log_file="/tmp/comfyui.log",
+    sync_output_input=True,
+    use_backup=True,
+):
+    """Khởi chạy các daemon sync/backup trong một tiến trình nền tách rời (sống độc lập sau khi CLI thoát)."""
+    if not sync_output_input and not use_backup:
+        return None
+
+    engine_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = os.environ.copy()
+    existing_pp = env.get("PYTHONPATH", "")
+    if engine_dir not in existing_pp.split(os.pathsep):
+        env["PYTHONPATH"] = f"{engine_dir}{os.pathsep}{existing_pp}" if existing_pp else engine_dir
+    env["PYTHONUNBUFFERED"] = "1"
+
+    cmd = [
+        sys.executable,
+        "-u",
+        "-m",
+        "comfycolab",
+        "sync-daemons",
+        "--drive-path",
+        drive_path,
+        "--comfyui-dir",
+        comfyui_dir,
+        "--pid-file",
+        pid_file,
+        "--sync-pid-file",
+        sync_pid_file,
+        "--sync-output-input" if sync_output_input else "--no-sync-output-input",
+        "--use-backup" if use_backup else "--no-use-backup",
+    ]
+
+    try:
+        if log_file:
+            log_parent = os.path.dirname(os.path.abspath(log_file))
+            if log_parent:
+                os.makedirs(log_parent, exist_ok=True)
+            with open(log_file, "ab") as log_f:
+                return subprocess.Popen(
+                    cmd,
+                    cwd=engine_dir,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_f,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                    close_fds=True,
+                )
+        return subprocess.Popen(
+            cmd,
+            cwd=engine_dir,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+    except Exception as e:
+        print(f"⚠️ Không thể khởi chạy sync-daemons nền: {e}", file=sys.stderr, flush=True)
+        return None
+
+
+def run_sync_daemons(
+    drive_path=DEFAULT_DRIVE_DATA_DIR,
+    comfyui_dir=DEFAULT_COMFYUI_DIR,
+    pid_file=DEFAULT_SERVER_PID_FILE,
+    sync_pid_file=DEFAULT_SYNC_PID_FILE,
+    sync_output_input=True,
+    use_backup=True,
+    poll_interval=2.0,
+):
+    """Chạy Output -> Input sync và Smart Live Backup đồng thời theo dõi vòng đời ComfyUI server PID."""
+    if not sync_output_input and not use_backup:
+        return 0
+
+    def _server_alive():
+        return _is_pid_alive(_read_pid_file(pid_file))
+
+    if not _server_alive():
+        return 0
+
+    my_pid = os.getpid()
+    if sync_pid_file:
+        sync_parent = os.path.dirname(os.path.abspath(sync_pid_file))
+        if sync_parent:
+            os.makedirs(sync_parent, exist_ok=True)
+        with open(sync_pid_file, "w", encoding="utf-8") as f:
+            f.write(f"{my_pid}\n")
+
+    loop_stop = threading.Event()
+    prev_handlers = {}
+    if threading.current_thread() is threading.main_thread():
+        def _handle_signal(_signum, _frame):
+            loop_stop.set()
+
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                prev_handlers[sig] = signal.getsignal(sig)
+                signal.signal(sig, _handle_signal)
+            except (ValueError, OSError):
+                pass
+
+    try:
+        if sync_output_input:
+            drive_in = os.path.join(drive_path, "input")
+            drive_out = os.path.join(drive_path, "output")
+            os.makedirs(drive_in, exist_ok=True)
+            os.makedirs(drive_out, exist_ok=True)
+            start_output_to_input_sync_daemon(drive_out, drive_in)
+
+        if use_backup:
+            custom_nodes_dir = os.path.join(comfyui_dir, "custom_nodes")
+            backup_archive = _get_preferred_backup_path(os.path.join(drive_path, "backup"))
+            start_custom_nodes_backup_daemon(custom_nodes_dir, backup_archive)
+
+        wait_step = max(0.05, float(poll_interval))
+        while not loop_stop.is_set():
+            if not _server_alive():
+                break
+            loop_stop.wait(wait_step)
+    finally:
+        stop_sync_daemons(join_timeout=1.0)
+        if sync_pid_file and _read_pid_file(sync_pid_file) == my_pid:
+            try:
+                os.remove(sync_pid_file)
+            except OSError:
+                pass
+        for sig, handler in prev_handlers.items():
+            try:
+                signal.signal(sig, handler)
+            except (ValueError, OSError):
+                pass
+
+    return 0

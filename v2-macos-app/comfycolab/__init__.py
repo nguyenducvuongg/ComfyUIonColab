@@ -9,7 +9,9 @@ from .config import (
     DEFAULT_COMFYUI_DIR,
     DEFAULT_DRIVE_DATA_DIR,
     DEFAULT_LOCAL_DATA_DIR,
+    DEFAULT_SERVER_PID_FILE,
     DEFAULT_SSH_PORT,
+    DEFAULT_SYNC_PID_FILE,
     DEFAULT_TAILSCALE_HOSTNAME,
 )
 from .environment import (
@@ -38,7 +40,8 @@ from .custom_nodes import (
 )
 from .sync_daemon import (
     start_output_to_input_sync_daemon,
-    start_custom_nodes_backup_daemon
+    start_custom_nodes_backup_daemon,
+    start_detached_sync_daemons,
 )
 from .tunnel import run_comfyui
 from .downloader import (
@@ -61,6 +64,7 @@ def launch_setup(
     force_reinstall=False,
     comfyui_dir=DEFAULT_COMFYUI_DIR,
     sync_output_input=True,
+    start_sync_daemons_in_process=True,
 ):
     """
     Hàm khởi chạy toàn bộ quy trình thiết lập môi trường, Google Drive,
@@ -94,7 +98,7 @@ def launch_setup(
     drive_wf = setup_user_and_workflows(ACTIVE_DATA_DIR, comfyui_dir)
 
     # Kích hoạt daemon đồng bộ 1 chiều Output -> Input
-    if sync_output_input:
+    if sync_output_input and start_sync_daemons_in_process:
         start_output_to_input_sync_daemon(drive_out, drive_in)
 
     # Áp dụng bản vá hệ thống lõi
@@ -123,7 +127,7 @@ def launch_setup(
         print("  ✅ Bản sao lưu Custom Nodes trên Google Drive đã ở trạng thái mới nhất.")
 
     # Kích hoạt daemon Smart Live Backup cho Custom Nodes
-    if use_backup:
+    if use_backup and start_sync_daemons_in_process:
         start_custom_nodes_backup_daemon(custom_nodes_dir, backup_archive)
 
     # 8. Cài đặt dependencies cho Custom Nodes & SeedVR2
@@ -148,7 +152,7 @@ def start_comfyui_and_tunnel(
     extra_args="--preview-method auto --enable-cors-header",
     comfyui_dir=DEFAULT_COMFYUI_DIR,
     detach=False,
-    pid_file="/tmp/comfycolab_server.pid",
+    pid_file=DEFAULT_SERVER_PID_FILE,
     log_file="/tmp/comfyui.log",
 ):
     """
@@ -233,8 +237,9 @@ def launch_headless(
     detach=True,
     extra_args="--preview-method auto --enable-cors-header",
     comfyui_dir=DEFAULT_COMFYUI_DIR,
-    pid_file="/tmp/comfycolab_server.pid",
+    pid_file=DEFAULT_SERVER_PID_FILE,
     log_file="/tmp/comfyui.log",
+    sync_pid_file=DEFAULT_SYNC_PID_FILE,
 ) -> int:
     """Cài đặt môi trường và khởi chạy ComfyUI ở chế độ headless (không tunnel ngoài) qua SSH."""
     launch_setup(
@@ -246,6 +251,7 @@ def launch_headless(
         force_reinstall=force_reinstall,
         comfyui_dir=comfyui_dir,
         sync_output_input=sync_output_input,
+        start_sync_daemons_in_process=not detach,
     )
     print("[COMFYCOLAB_STAGE:LAUNCHING]", flush=True)
     rc = start_comfyui_and_tunnel(
@@ -258,7 +264,23 @@ def launch_headless(
         pid_file=pid_file,
         log_file=log_file,
     )
-    return 0 if rc is None else int(rc)
+    code = 0 if rc is None else int(rc)
+    if code == 0 and detach and (sync_output_input or use_backup):
+        resolved_data_dir = (
+            drive_path
+            if os.path.exists(drive_path)
+            else (ACTIVE_DATA_DIR if (ACTIVE_DATA_DIR and os.path.exists(ACTIVE_DATA_DIR)) else drive_path)
+        )
+        start_detached_sync_daemons(
+            drive_path=resolved_data_dir,
+            comfyui_dir=comfyui_dir,
+            pid_file=pid_file,
+            sync_pid_file=sync_pid_file,
+            log_file=log_file,
+            sync_output_input=sync_output_input,
+            use_backup=use_backup,
+        )
+    return code
 
 def setup_downloader_env(drive_path=DEFAULT_DRIVE_DATA_DIR):
     """Thiết lập môi trường cho ComfyUI Model Downloader."""

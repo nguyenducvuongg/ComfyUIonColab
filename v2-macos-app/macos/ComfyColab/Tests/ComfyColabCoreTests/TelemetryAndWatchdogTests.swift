@@ -367,4 +367,77 @@ final class TelemetryAndWatchdogTests: XCTestCase {
         XCTAssertEqual(warningCount, 0)
         XCTAssertEqual(stopCount, 0)
     }
+
+    @MainActor
+    func testWatchdogPauseGapExcludedOnResumeAndUpdateLimitMinutesPreservesIdle() {
+        let watchdog = IdleWatchdog()
+        var warnings: [TimeInterval] = []
+        var timeoutCount = 0
+
+        watchdog.configure(
+            idleStopMinutes: 20,
+            onWarning: { remaining in warnings.append(remaining) },
+            onTimeout: { timeoutCount += 1 }
+        )
+
+        func snapshot(at offset: TimeInterval) -> TelemetrySnapshot {
+            TelemetrySnapshot(
+                gpuName: "Tesla T4",
+                vramUsedBytes: 100,
+                vramTotalBytes: 16000,
+                ramUsedBytes: 100,
+                ramTotalBytes: 16000,
+                queueRunningCount: 0,
+                queuePendingCount: 0,
+                idleSeconds: 0,
+                fetchedAt: Date(timeIntervalSince1970: 10_000).addingTimeInterval(offset)
+            )
+        }
+
+        watchdog.recordSnapshot(snapshot(at: 0), isReconnecting: false)
+        watchdog.recordSnapshot(snapshot(at: 420), isReconnecting: false)
+        XCTAssertEqual(watchdog.idleSeconds, 420, accuracy: 0.1)
+
+        // Simulate disconnect/Sleep gap where no snapshots arrive while paused.
+        watchdog.pause()
+        XCTAssertTrue(watchdog.isPaused)
+
+        watchdog.resume()
+        XCTAssertFalse(watchdog.isPaused)
+
+        // First post-resume snapshot re-anchors timestamp without adding the 3600s offline gap.
+        watchdog.recordSnapshot(snapshot(at: 4020), isReconnecting: false)
+        XCTAssertEqual(watchdog.idleSeconds, 420, accuracy: 0.1)
+
+        // Subsequent snapshot advances by connected delta (100s).
+        watchdog.recordSnapshot(snapshot(at: 4120), isReconnecting: false)
+        XCTAssertEqual(watchdog.idleSeconds, 520, accuracy: 0.1)
+
+        // Raising limit preserves idleSeconds and emits no false warning.
+        watchdog.updateLimitMinutes(30)
+        XCTAssertEqual(watchdog.idleSeconds, 520, accuracy: 0.1)
+        XCTAssertTrue(warnings.isEmpty)
+        XCTAssertEqual(timeoutCount, 0)
+
+        // Lowering limit into warning window preserves idleSeconds and fires warning once.
+        watchdog.updateLimitMinutes(10)
+        XCTAssertEqual(watchdog.idleSeconds, 520, accuracy: 0.1)
+        XCTAssertEqual(warnings.count, 1)
+        XCTAssertEqual(warnings[0], 80, accuracy: 0.1)
+        XCTAssertEqual(timeoutCount, 0)
+
+        // Raising limit back outside warning window re-arms warning latch while preserving idleSeconds.
+        watchdog.updateLimitMinutes(15)
+        XCTAssertEqual(watchdog.idleSeconds, 520, accuracy: 0.1)
+
+        watchdog.recordSnapshot(snapshot(at: 4420), isReconnecting: false)
+        XCTAssertEqual(watchdog.idleSeconds, 820, accuracy: 0.1)
+        XCTAssertEqual(warnings.count, 2)
+        XCTAssertEqual(warnings[1], 80, accuracy: 0.1)
+
+        // Lowering limit below accumulated idleSeconds triggers auto-stop once without resetting idleSeconds.
+        watchdog.updateLimitMinutes(10)
+        XCTAssertEqual(watchdog.idleSeconds, 820, accuracy: 0.1)
+        XCTAssertEqual(timeoutCount, 1)
+    }
 }
