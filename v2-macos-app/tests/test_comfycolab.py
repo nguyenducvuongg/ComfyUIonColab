@@ -844,6 +844,223 @@ class TestHeadlessAndPreMountDrive(unittest.TestCase):
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
+    def test_cli_serve_headless_and_download_subcommands(self):
+        with patch("comfycolab.launch_headless", return_value=0) as mock_headless:
+            rc = cli.main([
+                "serve-headless",
+                "--drive-path", "/tmp/drive_data",
+                "--port", "8190",
+                "--no-update-nodes",
+                "--detach",
+            ])
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_headless.call_args.kwargs["drive_path"], "/tmp/drive_data")
+        self.assertEqual(mock_headless.call_args.kwargs["port"], 8190)
+        self.assertFalse(mock_headless.call_args.kwargs["update_nodes"])
+        self.assertTrue(mock_headless.call_args.kwargs["detach"])
+        self.assertTrue(mock_headless.call_args.kwargs["install_video_nodes"])
+        self.assertTrue(mock_headless.call_args.kwargs["use_backup"])
+        self.assertTrue(mock_headless.call_args.kwargs["sync_output_input"])
+
+        with patch("comfycolab.downloader.load_or_save_tokens", return_value=("", "")), \
+             patch("comfycolab.downloader.download_model_file", return_value=True) as mock_dl:
+            rc_dl = cli.main([
+                "download",
+                "--drive-path", "/tmp/drive_data",
+                "--url", "https://example.com/model.safetensors",
+                "--folder", "loras",
+                "--filename", "custom.safetensors",
+            ])
+        self.assertEqual(rc_dl, 0)
+        self.assertEqual(mock_dl.call_args.args[0], "https://example.com/model.safetensors")
+        self.assertEqual(mock_dl.call_args.args[1], "loras")
+        self.assertEqual(mock_dl.call_args.kwargs["custom_name"], "custom.safetensors")
+        self.assertEqual(mock_dl.call_args.kwargs["base_dir"], "/tmp/drive_data")
+        self.assertTrue(mock_dl.call_args.kwargs["skip_existing"])
+
+    def test_cli_serve_headless_all_flags_and_download_batch(self):
+        with patch("comfycolab.launch_headless", return_value=0) as mock_headless:
+            rc = cli.main([
+                "serve-headless",
+                "--drive-path", "/tmp/d2",
+                "--comfyui-dir", "/tmp/cui2",
+                "--port", "8199",
+                "--no-install-video-nodes",
+                "--no-backup",
+                "--no-sync-output-input",
+                "--no-detach",
+                "--extra-args", "--cpu",
+            ])
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_headless.call_args.kwargs["comfyui_dir"], "/tmp/cui2")
+        self.assertFalse(mock_headless.call_args.kwargs["install_video_nodes"])
+        self.assertFalse(mock_headless.call_args.kwargs["use_backup"])
+        self.assertFalse(mock_headless.call_args.kwargs["sync_output_input"])
+        self.assertFalse(mock_headless.call_args.kwargs["detach"])
+        self.assertEqual(mock_headless.call_args.kwargs["extra_args"], "--cpu")
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_cli_batch_")
+        try:
+            batch_path = os.path.join(tmp_dir, "batch_links.txt")
+            with open(batch_path, "w", encoding="utf-8") as f:
+                f.write("[loras]\nhttps://example.com/a.safetensors | a.safetensors\n")
+
+            with patch("comfycolab.downloader.load_or_save_tokens", return_value=("civ", "hf")), \
+                 patch("comfycolab.downloader.process_batch_text") as mock_batch:
+                rc_batch = cli.main([
+                    "download",
+                    "--drive-path", tmp_dir,
+                    "--batch-file", batch_path,
+                    "--no-skip-existing",
+                ])
+            self.assertEqual(rc_batch, 0)
+            mock_batch.assert_called_once()
+            self.assertIn("https://example.com/a.safetensors", mock_batch.call_args.args[0])
+            self.assertEqual(mock_batch.call_args.args[1], tmp_dir)
+            self.assertEqual(mock_batch.call_args.args[2], "civ")
+            self.assertEqual(mock_batch.call_args.args[3], "hf")
+            self.assertFalse(mock_batch.call_args.args[4])
+
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                rc_err = cli.main(["download", "--drive-path", tmp_dir])
+            self.assertNotEqual(rc_err, 0)
+
+            out_buf = io.StringIO()
+            with redirect_stdout(out_buf):
+                rc_doc = cli.main(["doctor", "--data-dir", tmp_dir])
+            self.assertEqual(rc_doc, 0)
+            doc_json = json.loads(out_buf.getvalue())
+            self.assertTrue(doc_json["data_dir_exists"])
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_remote_bootstrap_script_layout_flags_and_reattach(self):
+        script_path = os.path.join(REPO_ROOT, "scripts", "remote_bootstrap.sh")
+        self.assertTrue(os.path.isfile(script_path), "remote_bootstrap.sh missing")
+        self.assertTrue(os.access(script_path, os.X_OK), "remote_bootstrap.sh must be executable")
+        syntax = subprocess.run(["bash", "-n", script_path], capture_output=True, text=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_bootstrap_")
+        try:
+            bin_dir = os.path.join(tmp_dir, "bin")
+            os.makedirs(bin_dir, exist_ok=True)
+            record_file = os.path.join(tmp_dir, "python_calls.txt")
+            tail_file = os.path.join(tmp_dir, "tail_calls.txt")
+
+            # Fake git (no-op)
+            with open(os.path.join(bin_dir, "git"), "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env bash\nexit 0\n")
+            os.chmod(os.path.join(bin_dir, "git"), 0o755)
+
+            # Fake python3 recording PYTHONPATH and argv
+            with open(os.path.join(bin_dir, "python3"), "w", encoding="utf-8") as f:
+                f.write(
+                    "#!/usr/bin/env bash\n"
+                    f"printf '%s|%s\\n' \"${{PYTHONPATH:-}}\" \"$*\" >> '{record_file}'\n"
+                    "exit 0\n"
+                )
+            os.chmod(os.path.join(bin_dir, "python3"), 0o755)
+
+            # Fake tail recording invocation and exiting immediately
+            with open(os.path.join(bin_dir, "tail"), "w", encoding="utf-8") as f:
+                f.write(
+                    "#!/usr/bin/env bash\n"
+                    f"printf '%s\\n' \"$*\" >> '{tail_file}'\n"
+                    "exit 0\n"
+                )
+            os.chmod(os.path.join(bin_dir, "tail"), 0o755)
+
+            # Fake curl failing (fresh launch)
+            with open(os.path.join(bin_dir, "curl"), "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env bash\nexit 1\n")
+            os.chmod(os.path.join(bin_dir, "curl"), 0o755)
+
+            # 1) Monorepo layout: repo_mono/v2-macos-app/comfycolab
+            repo_mono = os.path.join(tmp_dir, "repo_mono")
+            os.makedirs(os.path.join(repo_mono, ".git"), exist_ok=True)
+            os.makedirs(os.path.join(repo_mono, "v2-macos-app", "comfycolab"), exist_ok=True)
+            pid_file = os.path.join(tmp_dir, "server.pid")
+            log_file = os.path.join(tmp_dir, "comfyui.log")
+
+            env = os.environ.copy()
+            env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+            env["COMFYCOLAB_REPO_DIR"] = repo_mono
+            env["COMFYCOLAB_PID_FILE"] = pid_file
+            env["COMFYCOLAB_LOG_FILE"] = log_file
+
+            res1 = subprocess.run(
+                [
+                    "bash",
+                    script_path,
+                    "--drive-path", "/tmp/d_mono",
+                    "--port", "8191",
+                    "--update-nodes", "0",
+                    "--install-video-nodes", "0",
+                    "--use-backup", "0",
+                    "--sync-output-input", "0",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res1.returncode, 0, res1.stderr)
+            self.assertIn("[COMFYCOLAB_STAGE:REPO_SYNC]", res1.stdout)
+            with open(record_file, "r", encoding="utf-8") as f:
+                py_call = f.read().strip()
+            self.assertIn(os.path.join(repo_mono, "v2-macos-app") + "|", py_call)
+            self.assertIn("serve-headless", py_call)
+            self.assertIn("--port 8191", py_call)
+            self.assertIn("--no-update-nodes", py_call)
+            self.assertIn("--no-install-video-nodes", py_call)
+            self.assertIn("--no-backup", py_call)
+            self.assertIn("--no-sync-output-input", py_call)
+            self.assertIn("--detach", py_call)
+            with open(tail_file, "r", encoding="utf-8") as f:
+                self.assertIn(f"-n 100 -F {log_file}", f.read())
+
+            # 2) Standalone layout: repo_root/comfycolab
+            repo_root = os.path.join(tmp_dir, "repo_root")
+            os.makedirs(os.path.join(repo_root, ".git"), exist_ok=True)
+            os.makedirs(os.path.join(repo_root, "comfycolab"), exist_ok=True)
+            open(record_file, "w", encoding="utf-8").close()
+            env["COMFYCOLAB_REPO_DIR"] = repo_root
+
+            res2 = subprocess.run(
+                ["bash", script_path, "--port", "8188"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            with open(record_file, "r", encoding="utf-8") as f:
+                py_call2 = f.read().strip()
+            self.assertTrue(py_call2.startswith(repo_root + "|"), py_call2)
+            self.assertIn("--update-nodes", py_call2)
+
+            # 3) Re-attach scenario: live PID + healthy curl
+            open(record_file, "w", encoding="utf-8").close()
+            with open(os.path.join(bin_dir, "curl"), "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env bash\nexit 0\n")
+            os.chmod(os.path.join(bin_dir, "curl"), 0o755)
+            with open(pid_file, "w", encoding="utf-8") as f:
+                f.write(str(os.getpid()))
+
+            res3 = subprocess.run(
+                ["bash", script_path, "--port", "8188"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res3.returncode, 0, res3.stderr)
+            self.assertIn("[COMFYCOLAB_STAGE:REATTACHED]", res3.stdout)
+            self.assertIn("[COMFYCOLAB_STAGE:READY]", res3.stdout)
+            with open(record_file, "r", encoding="utf-8") as f:
+                self.assertEqual(f.read().strip(), "", "Re-attach must not re-run serve-headless")
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

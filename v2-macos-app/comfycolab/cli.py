@@ -2,6 +2,8 @@
 CLI tiện ích cho ComfyColab:
 - doctor: Kiểm tra nhanh môi trường hệ thống, GPU, công cụ nén/mạng, Drive.
 - connect: Khởi chạy client kết nối local PC (nếu chạy trên máy cá nhân).
+- serve-headless: Cài đặt và khởi chạy ComfyUI headless qua SSH.
+- download: Tải mô hình đơn lẻ hoặc hàng loạt vào Google Drive.
 """
 
 import argparse
@@ -10,7 +12,7 @@ import os
 import shutil
 import sys
 
-from .config import DEFAULT_DRIVE_DATA_DIR
+from .config import DEFAULT_COMFYUI_DIR, DEFAULT_DRIVE_DATA_DIR
 from .environment import find_tcmalloc_path, get_pytorch_cuda_index_url
 
 
@@ -35,6 +37,62 @@ def run_doctor(data_dir=DEFAULT_DRIVE_DATA_DIR):
     return 0
 
 
+def run_serve_headless(parsed):
+    """Chạy thiết lập và khởi động ComfyUI ở chế độ headless."""
+    import comfycolab
+
+    return int(
+        comfycolab.launch_headless(
+            connect_drive=True,
+            drive_path=parsed.drive_path,
+            use_backup=parsed.use_backup,
+            update_nodes=parsed.update_nodes,
+            install_video_nodes=parsed.install_video_nodes,
+            sync_output_input=parsed.sync_output_input,
+            port=parsed.port,
+            detach=parsed.detach,
+            extra_args=parsed.extra_args,
+            comfyui_dir=parsed.comfyui_dir,
+        )
+    )
+
+
+def run_download(parsed):
+    """Tải mô hình đơn lẻ hoặc theo danh sách hàng loạt vào Drive."""
+    from . import downloader
+
+    civitai_key, hf_token = downloader.load_or_save_tokens(parsed.drive_path)
+    if parsed.batch_file:
+        if not os.path.isfile(parsed.batch_file):
+            print(f"Batch file not found: {parsed.batch_file}", file=sys.stderr)
+            return 1
+        with open(parsed.batch_file, "r", encoding="utf-8") as f:
+            text_content = f.read()
+        downloader.process_batch_text(
+            text_content,
+            parsed.drive_path,
+            civitai_key,
+            hf_token,
+            parsed.skip_existing,
+        )
+        return 0
+
+    if parsed.url:
+        ok = downloader.download_model_file(
+            parsed.url,
+            parsed.folder,
+            custom_name=parsed.filename,
+            base_dir=parsed.drive_path,
+            civitai_key=civitai_key,
+            hf_token=hf_token,
+            skip_existing=parsed.skip_existing,
+        )
+        return 0 if ok else 1
+
+    print("Error: either --url or --batch-file is required.", file=sys.stderr)
+    return 2
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="comfycolab", description="ComfyColab Ultra CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -45,10 +103,51 @@ def main(argv=None):
     conn_p = sub.add_parser("connect", help="Kết nối từ máy cá nhân tới Colab qua SSH-Tailscale")
     conn_p.add_argument("args", nargs=argparse.REMAINDER)
 
-    parsed = parser.parse_args(argv)
+    serve_p = sub.add_parser("serve-headless", help="Cài đặt và chạy ComfyUI ở chế độ headless")
+    serve_p.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    serve_p.add_argument("--comfyui-dir", default=DEFAULT_COMFYUI_DIR)
+    serve_p.add_argument("--port", type=int, default=8188)
+    serve_p.add_argument("--update-nodes", action="store_true", dest="update_nodes", default=True)
+    serve_p.add_argument("--no-update-nodes", action="store_false", dest="update_nodes")
+    serve_p.add_argument("--install-video-nodes", action="store_true", dest="install_video_nodes", default=True)
+    serve_p.add_argument("--no-install-video-nodes", action="store_false", dest="install_video_nodes")
+    serve_p.add_argument("--use-backup", action="store_true", dest="use_backup", default=True)
+    serve_p.add_argument("--no-backup", action="store_false", dest="use_backup")
+    serve_p.add_argument("--sync-output-input", action="store_true", dest="sync_output_input", default=True)
+    serve_p.add_argument("--no-sync-output-input", action="store_false", dest="sync_output_input")
+    serve_p.add_argument("--detach", action="store_true", dest="detach", default=False)
+    serve_p.add_argument("--no-detach", action="store_false", dest="detach")
+    serve_p.add_argument("--extra-args", default="--preview-method auto --enable-cors-header")
+
+    dl_p = sub.add_parser("download", help="Tải mô hình đơn lẻ hoặc hàng loạt vào Google Drive")
+    dl_p.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    dl_p.add_argument("--url", default="")
+    dl_p.add_argument("--folder", default="checkpoints")
+    dl_p.add_argument("--filename", default="")
+    dl_p.add_argument("--batch-file", default="")
+    dl_p.add_argument("--skip-existing", action="store_true", dest="skip_existing", default=True)
+    dl_p.add_argument("--no-skip-existing", action="store_false", dest="skip_existing")
+
+    if argv is None:
+        argv = sys.argv[1:]
+    normalized_argv = []
+    idx = 0
+    while idx < len(argv):
+        if argv[idx] == "--extra-args" and idx + 1 < len(argv):
+            normalized_argv.append(f"--extra-args={argv[idx + 1]}")
+            idx += 2
+        else:
+            normalized_argv.append(argv[idx])
+            idx += 1
+
+    parsed = parser.parse_args(normalized_argv)
     if parsed.command == "doctor":
         return run_doctor(parsed.data_dir)
     if parsed.command == "connect":
         from scripts.local_connect import main as connect_main
         return connect_main(parsed.args)
+    if parsed.command == "serve-headless":
+        return run_serve_headless(parsed)
+    if parsed.command == "download":
+        return run_download(parsed)
     return 0
