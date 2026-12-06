@@ -1,0 +1,150 @@
+import XCTest
+@testable import ComfyColabCore
+
+final class ModelsAndStateTests: XCTestCase {
+    func testAppSettingsDefaultsAndValidation() throws {
+        let settings = AppSettings.default
+        XCTAssertEqual(settings.sessionName, "comfy-app")
+        XCTAssertEqual(settings.driveDataPath, "/content/drive/MyDrive/ComfyUI_Data")
+        XCTAssertEqual(settings.preferredLocalPort, 8188)
+        XCTAssertEqual(settings.idleStopMinutes, 20)
+        XCTAssertTrue(settings.updateNodes)
+        XCTAssertTrue(settings.installVideoNodes)
+        XCTAssertTrue(settings.useDriveBackup)
+        XCTAssertTrue(settings.enableOutputToInputSync)
+        XCTAssertEqual(settings.openMode, .externalBrowser)
+        XCTAssertEqual(settings.language, .vi)
+
+        XCTAssertTrue(AppSettings.isValidSessionName("comfy-app"))
+        XCTAssertTrue(AppSettings.isValidSessionName("a1"))
+        XCTAssertFalse(AppSettings.isValidSessionName("a"))
+        XCTAssertFalse(AppSettings.isValidSessionName("-bad"))
+        XCTAssertFalse(AppSettings.isValidSessionName("bad session!"))
+        XCTAssertFalse(AppSettings.isValidSessionName(String(repeating: "a", count: 33)))
+
+        XCTAssertTrue(AppSettings.isValidDriveDataPath("/content/drive/MyDrive/ComfyUI_Data"))
+        XCTAssertFalse(AppSettings.isValidDriveDataPath("relative/path"))
+        XCTAssertFalse(AppSettings.isValidDriveDataPath("/"))
+
+        XCTAssertTrue(AppSettings.isValidLocalPort(8188))
+        XCTAssertFalse(AppSettings.isValidLocalPort(80))
+        XCTAssertFalse(AppSettings.isValidLocalPort(70000))
+        XCTAssertEqual(settings.localPortProbeRange, 8188...8199)
+
+        XCTAssertTrue(AppSettings.isValidIdleStopMinutes(0))
+        XCTAssertTrue(AppSettings.isValidIdleStopMinutes(5))
+        XCTAssertTrue(AppSettings.isValidIdleStopMinutes(240))
+        XCTAssertFalse(AppSettings.isValidIdleStopMinutes(3))
+        XCTAssertFalse(AppSettings.isValidIdleStopMinutes(241))
+    }
+
+    func testGPUConfigColabArgumentsAndLocalizationParity() {
+        let defaultConfig = GPUConfig.default
+        XCTAssertEqual(defaultConfig.gpuType, .t4)
+        XCTAssertFalse(defaultConfig.highMem)
+        XCTAssertEqual(defaultConfig.newCommandArguments(sessionName: "comfy-app"), ["new", "-s", "comfy-app", "--gpu", "T4"])
+
+        let config = GPUConfig(gpuType: .a100, highMem: true)
+        XCTAssertEqual(config.newCommandArguments(sessionName: "comfy-app"), ["new", "-s", "comfy-app", "--gpu", "A100", "--high-mem"])
+        XCTAssertEqual(GPUType.allCases.map(\.rawValue), ["T4", "L4", "G4", "A100", "H100"])
+
+        XCTAssertEqual(BootstrapStage.REPO_SYNC.progress, 0.10, accuracy: 0.001)
+        XCTAssertEqual(BootstrapStage.DRIVE_CHECK.progress, 0.20, accuracy: 0.001)
+        XCTAssertEqual(BootstrapStage.COMFY_CORE.progress, 0.35, accuracy: 0.001)
+        XCTAssertEqual(BootstrapStage.SYMLINKS.progress, 0.50, accuracy: 0.001)
+        XCTAssertEqual(BootstrapStage.PATCHES.progress, 0.60, accuracy: 0.001)
+        XCTAssertEqual(BootstrapStage.CUSTOM_NODES.progress, 0.75, accuracy: 0.001)
+        XCTAssertEqual(BootstrapStage.LAUNCHING.progress, 0.90, accuracy: 0.001)
+        XCTAssertEqual(BootstrapStage.READY.progress, 1.00, accuracy: 0.001)
+
+        for key in AppStringKey.allCases {
+            XCTAssertFalse(AppStrings.text(key, language: .vi).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertFalse(AppStrings.text(key, language: .en).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    func testAppStateAndErrors() {
+        let state: AppState = .waitingForDriveAuth(
+            authURL: URL(string: "https://accounts.google.com/o/oauth2/auth"),
+            promptKind: .pressEnter,
+            deadline: Date(timeIntervalSince1970: 1000)
+        )
+        XCTAssertEqual(
+            state,
+            .waitingForDriveAuth(
+                authURL: URL(string: "https://accounts.google.com/o/oauth2/auth"),
+                promptKind: .pressEnter,
+                deadline: Date(timeIntervalSince1970: 1000)
+            )
+        )
+
+        let errors: [AppError] = [
+            .cliMissing,
+            .sshKeyGenerationFailed(detail: "permission denied"),
+            .colabAuthFailed(detail: "invalid code"),
+            .driveMountTimeout,
+            .gpuUnavailable(gpu: .h100, detail: "no capacity"),
+            .freeTierRestricted(detail: "paid tier required"),
+            .sshConcurrencyLimit429,
+            .localPortBusy(range: 8188...8199),
+            .bootstrapFailed(detail: "exit 1"),
+            .unknown(detail: "boom")
+        ]
+        for err in errors {
+            XCTAssertFalse(err.localizedMessage(language: .vi).isEmpty)
+            XCTAssertFalse(err.localizedMessage(language: .en).isEmpty)
+            XCTAssertNotNil(err.errorDescription)
+        }
+    }
+
+    func testTelemetryAndDownloadRequestValidation() {
+        let activeSnapshot = TelemetrySnapshot(
+            gpuName: "",
+            vramUsedBytes: -10,
+            vramTotalBytes: 16_000,
+            ramUsedBytes: 4_000,
+            ramTotalBytes: 32_000,
+            queueRunningCount: 1,
+            queuePendingCount: 2,
+            idleSeconds: 120,
+            fetchedAt: Date(timeIntervalSince1970: 2000)
+        )
+        XCTAssertEqual(activeSnapshot.gpuName, "Colab GPU")
+        XCTAssertEqual(activeSnapshot.vramUsedBytes, 0)
+        XCTAssertEqual(activeSnapshot.idleSeconds, 0)
+        XCTAssertTrue(activeSnapshot.hasActiveQueueWork)
+
+        let record = ColabSessionRecord(id: "comfy-app", gpu: "T4", status: "running", source: .cli)
+        XCTAssertEqual(record.name, "comfy-app")
+
+        let validSingle = ModelDownloadRequest(
+            mode: .single,
+            url: "https://huggingface.co/model/resolve/main/model.safetensors",
+            folder: "checkpoints",
+            customFilename: "my_model.safetensors",
+            skipExisting: true
+        )
+        XCTAssertTrue(validSingle.isValid)
+
+        let invalidFilename = ModelDownloadRequest(
+            mode: .single,
+            url: "https://example.com/model.safetensors",
+            folder: "checkpoints",
+            customFilename: "sub/dir.safetensors"
+        )
+        XCTAssertFalse(invalidFilename.isValid)
+
+        let invalidUrl = ModelDownloadRequest(
+            mode: .single,
+            url: "ftp://example.com/model.safetensors",
+            folder: "checkpoints"
+        )
+        XCTAssertFalse(invalidUrl.isValid)
+
+        let validBatch = ModelDownloadRequest(
+            mode: .batch,
+            batchText: "[loras]\nhttps://example.com/a.safetensors"
+        )
+        XCTAssertTrue(validBatch.isValid)
+    }
+}

@@ -51,11 +51,21 @@ custom_nodes_backup_temp.zip
 *.swo
 
 # ComfyUI runtime artifacts
-models/
-output/
-input/
-user/
-custom_nodes/
+/models/
+/v1-colab-notebook/models/
+/v2-macos-app/models/
+/output/
+/v1-colab-notebook/output/
+/v2-macos-app/output/
+/input/
+/v1-colab-notebook/input/
+/v2-macos-app/input/
+/user/
+/v1-colab-notebook/user/
+/v2-macos-app/user/
+/custom_nodes/
+/v1-colab-notebook/custom_nodes/
+/v2-macos-app/custom_nodes/
 cloudflared
 
 # Superpowers SDD scratch workspace & macOS build artifacts

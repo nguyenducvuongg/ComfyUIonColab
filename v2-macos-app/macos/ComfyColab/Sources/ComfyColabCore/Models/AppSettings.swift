@@ -1,0 +1,105 @@
+import Foundation
+
+/// How the ComfyUI interface is presented once the tunnel is ready.
+public enum OpenMode: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case externalBrowser
+    case embeddedWebView
+}
+
+/// Supported UI localizations (Vietnamese primary, English secondary).
+public enum AppLanguage: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case vi
+    case en
+
+    public var displayName: String {
+        switch self {
+        case .vi:
+            return "Tiếng Việt"
+        case .en:
+            return "English"
+        }
+    }
+}
+
+/// Persisted user preferences stored under `com.comfycolab.app`.
+public struct AppSettings: Codable, Equatable, Sendable {
+    public static let userDefaultsKey = "com.comfycolab.app.settings"
+    public static let defaultSessionName = "comfy-app"
+    public static let defaultDriveDataPath = "/content/drive/MyDrive/ComfyUI_Data"
+    public static let defaultLocalPort = 8188
+    public static let defaultIdleStopMinutes = 20
+
+    public var sessionName: String
+    public var driveDataPath: String
+    public var preferredLocalPort: Int
+    public var idleStopMinutes: Int
+    public var updateNodes: Bool
+    public var installVideoNodes: Bool
+    public var useDriveBackup: Bool
+    public var enableOutputToInputSync: Bool
+    public var openMode: OpenMode
+    public var language: AppLanguage
+
+    public static let `default` = AppSettings()
+
+    public init(
+        sessionName: String = AppSettings.defaultSessionName,
+        driveDataPath: String = AppSettings.defaultDriveDataPath,
+        preferredLocalPort: Int = AppSettings.defaultLocalPort,
+        idleStopMinutes: Int = AppSettings.defaultIdleStopMinutes,
+        updateNodes: Bool = true,
+        installVideoNodes: Bool = true,
+        useDriveBackup: Bool = true,
+        enableOutputToInputSync: Bool = true,
+        openMode: OpenMode = .externalBrowser,
+        language: AppLanguage = .vi
+    ) {
+        self.sessionName = sessionName
+        self.driveDataPath = driveDataPath
+        self.preferredLocalPort = preferredLocalPort
+        self.idleStopMinutes = idleStopMinutes
+        self.updateNodes = updateNodes
+        self.installVideoNodes = installVideoNodes
+        self.useDriveBackup = useDriveBackup
+        self.enableOutputToInputSync = enableOutputToInputSync
+        self.openMode = openMode
+        self.language = language
+    }
+
+    /// Range of 12 local TCP ports probed when binding the SSH tunnel (`preferredLocalPort...(preferredLocalPort + 11)`).
+    public var localPortProbeRange: ClosedRange<Int> {
+        let start = Self.isValidLocalPort(preferredLocalPort) ? preferredLocalPort : Self.defaultLocalPort
+        let upper = min(65535, start + 11)
+        return start...upper
+    }
+
+    public static func isValidSessionName(_ name: String) -> Bool {
+        name.range(of: "\\A[a-z0-9][a-z0-9-]{1,31}\\z", options: .regularExpression) != nil
+    }
+
+    public static func isValidDriveDataPath(_ path: String) -> Bool {
+        path.hasPrefix("/") && path.count > 1 && !path.contains("\n") && !path.contains("\r")
+    }
+
+    public static func isValidLocalPort(_ port: Int) -> Bool {
+        (1024...65535).contains(port)
+    }
+
+    public static func isValidIdleStopMinutes(_ minutes: Int) -> Bool {
+        minutes == 0 || (5...240).contains(minutes)
+    }
+
+    public static func load(from defaults: UserDefaults = .standard) -> AppSettings {
+        guard let data = defaults.data(forKey: userDefaultsKey),
+              let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) else {
+            return .default
+        }
+        return decoded
+    }
+
+    public func save(to defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(self) {
+            defaults.set(data, forKey: Self.userDefaultsKey)
+        }
+    }
+}
