@@ -234,6 +234,7 @@ struct ComfyWebView: View {
             ComfyWKWebViewRepresentable(
                 rootURL: url,
                 language: language,
+                isWorkspaceActive: isWorkspaceActive,
                 viewModel: viewModel
             )
             .clipShape(shape)
@@ -363,12 +364,13 @@ struct ComfyWebView: View {
 // MARK: - WKWebView AppKit Host & Delegates
 
 private final class ComfyHostingWKWebView: WKWebView {
-    override var acceptsFirstResponder: Bool { true }
+    override var acceptsFirstResponder: Bool { !isHidden }
 }
 
 private struct ComfyWKWebViewRepresentable: NSViewRepresentable {
     let rootURL: URL
     let language: AppLanguage
+    let isWorkspaceActive: Bool
     let viewModel: ComfyWebViewModel
 
     func makeCoordinator() -> Coordinator {
@@ -387,6 +389,7 @@ private struct ComfyWKWebViewRepresentable: NSViewRepresentable {
         webView.underPageBackgroundColor = NSColor(red: 0.035, green: 0.043, blue: 0.063, alpha: 1.0)
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
+        webView.isHidden = !isWorkspaceActive
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
 
@@ -397,6 +400,13 @@ private struct ComfyWKWebViewRepresentable: NSViewRepresentable {
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.language = language
+        webView.isHidden = !isWorkspaceActive
+        if !isWorkspaceActive,
+           let window = webView.window,
+           let responderView = window.firstResponder as? NSView,
+           responderView === webView || responderView.isDescendant(of: webView) {
+            window.makeFirstResponder(nil)
+        }
         context.coordinator.loadIfNeeded(rootURL, in: webView)
     }
 
@@ -633,11 +643,9 @@ private struct ComfyWKWebViewRepresentable: NSViewRepresentable {
                 }
             case .download:
                 webView.startDownload(using: navigationAction.request) { [weak self] download in
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        download.delegate = self
-                        self.viewModel.markDownloadStarted(filename: nil)
-                    }
+                    guard let self else { return }
+                    download.delegate = self
+                    self.viewModel.markDownloadStarted(filename: nil)
                 }
             case .allow:
                 webView.load(navigationAction.request)
