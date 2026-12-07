@@ -300,9 +300,9 @@
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Theme/LiquidGlassTheme.swift": {
-    "mtime": 1796649969.690498,
-    "seen": 1796650887.976356,
-    "ast_hash": "c58dbc386ddf3db6fc75dba5fbedfe91",
+    "mtime": 1796652113.9563606,
+    "seen": 1796652541.82764,
+    "ast_hash": "ca1f6e5232a1670187207da4525fbce0",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Views/AuthPromptSheet.swift": {
@@ -318,9 +318,9 @@
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Views/DashboardView.swift": {
-    "mtime": 1796650399.6699586,
-    "seen": 1796650887.976358,
-    "ast_hash": "58ecee2538df4641c8193ae4a64f5017",
+    "mtime": 1796652309.3229966,
+    "seen": 1796652541.8276422,
+    "ast_hash": "3fe3e7904ff4f5da1c79d2f0bedb474b",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Views/LogConsoleView.swift": {
@@ -330,9 +330,9 @@
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Views/MenuBarView.swift": {
-    "mtime": 1796646451.7254045,
-    "seen": 1796650887.976359,
-    "ast_hash": "b4821aff2489bfb4fc21eb12865c5385",
+    "mtime": 1796652167.2926617,
+    "seen": 1796652541.827643,
+    "ast_hash": "f1b7698f10175f44ceee6046a0b2c4a7",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Views/ModelDownloaderSheet.swift": {
@@ -360,9 +360,9 @@
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabCore/Models/AppStrings.swift": {
-    "mtime": 1796646278.1908417,
-    "seen": 1796650887.976361,
-    "ast_hash": "92ac5f40d05ad5ee177f37a9f0bad8c5",
+    "mtime": 1796651660.090749,
+    "seen": 1796652541.827646,
+    "ast_hash": "44a2d836d25bae4959f8ff296bcc7ab8",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabCore/Models/GPUConfig.swift": {
@@ -378,9 +378,9 @@
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabCore/Services/ColabOrchestrator.swift": {
-    "mtime": 1796646289.6875088,
-    "seen": 1796650887.976363,
-    "ast_hash": "aece5e3aac190310036fb0781fa41a59",
+    "mtime": 1796651704.5104768,
+    "seen": 1796652541.827648,
+    "ast_hash": "3da4e284e4484deb1becb330b4a2d759",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabCore/Services/IdleWatchdog.swift": {
@@ -426,9 +426,9 @@
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Tests/ComfyColabCoreTests/ColabOrchestratorTests.swift": {
-    "mtime": 1796646336.5608835,
-    "seen": 1796650887.9763682,
-    "ast_hash": "34f2402ee043d833ed00fff8fac1b58d",
+    "mtime": 1796651906.3934498,
+    "seen": 1796652541.827652,
+    "ast_hash": "6d2f03a65ff4400aaedb8c5acd140fa2",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Tests/ComfyColabCoreTests/ModelsAndStateTests.swift": {
@@ -624,9 +624,9 @@
     "semantic_hash": ""
   },
   "v2-macos-app/README.md": {
-    "mtime": 1796650590.5775323,
-    "seen": 1796650887.976387,
-    "ast_hash": "f6e8c501c769531aa8617a5df1e7d49a",
+    "mtime": 1796652393.2606225,
+    "seen": 1796652541.827672,
+    "ast_hash": "71acc3711c779c05bfeff2f98c3b09b7",
     "semantic_hash": ""
   },
   "v2-macos-app/config/batch_links_template.txt": {
@@ -648,21 +648,21 @@
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Views/AccountSetupView.swift": {
-    "mtime": 1796649900.8480616,
-    "seen": 1796650887.976356,
-    "ast_hash": "3d7d58693781b00869b25c9c774cc83b",
+    "mtime": 1796652167.2819479,
+    "seen": 1796652541.82764,
+    "ast_hash": "c8a98d172b01c4a394d83d1c18d52cf0",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabCore/Services/ColabAuthService.swift": {
-    "mtime": 1796646137.2127824,
-    "seen": 1796650887.976363,
-    "ast_hash": "98161abc897333439c3ca98f6c6e2332",
+    "mtime": 1796651660.0472913,
+    "seen": 1796652541.827648,
+    "ast_hash": "b36c1bd094751078bc5e2ee95ac3c552",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Tests/ComfyColabCoreTests/ColabAuthServiceTests.swift": {
-    "mtime": 1796646188.3832772,
-    "seen": 1796650887.976367,
-    "ast_hash": "3ce1cf40e06e90f598384c0a3e201fda",
+    "mtime": 1796651801.2776175,
+    "seen": 1796652541.827652,
+    "ast_hash": "8f571192dd6d3305c01d6a0c6a02b725",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/project.yml": {
@@ -678,63 +678,87 @@
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Resources/Assets.xcassets/AppIcon.appiconset/icon_128x128.png": {
-    "mtime": 1796650122.4412198,
-    "seen": 1796650887.976388,
-    "ast_hash": "fa62eb6a442b501c486b6f105d51b6fe",
+    "mtime": 1796651591.2787647,
+    "seen": 1796652541.8276749,
+    "ast_hash": "224753659b492111eeaee2a53d580850",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Resources/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png": {
-    "mtime": 1796650122.4440472,
-    "seen": 1796650887.9763892,
-    "ast_hash": "5605bc93626339a7f347a32cce8df3ca",
+    "mtime": 1796651591.283167,
+    "seen": 1796652541.8276749,
+    "ast_hash": "1f8fd9714e1ee97d5c1885cccb2ab86a",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Resources/Assets.xcassets/AppIcon.appiconset/icon_16x16.png": {
-    "mtime": 1796650122.4387498,
-    "seen": 1796650887.9763892,
-    "ast_hash": "b438a6d956773f0811dc191f07f27e0d",
+    "mtime": 1796651591.2749221,
+    "seen": 1796652541.8276758,
+    "ast_hash": "37cde81f603e4259fb515299398cafb2",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Resources/Assets.xcassets/AppIcon.appiconset/icon_16x16@2x.png": {
-    "mtime": 1796650122.439149,
-    "seen": 1796650887.97639,
-    "ast_hash": "a4bec655034079c3cbdc07bc703009fe",
+    "mtime": 1796651591.2753878,
+    "seen": 1796652541.827677,
+    "ast_hash": "a3b55f0b1e4a2b90dea94898e00f6c57",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Resources/Assets.xcassets/AppIcon.appiconset/icon_256x256.png": {
-    "mtime": 1796650122.4469554,
-    "seen": 1796650887.97639,
-    "ast_hash": "5605bc93626339a7f347a32cce8df3ca",
+    "mtime": 1796651591.2872238,
+    "seen": 1796652541.827678,
+    "ast_hash": "1f8fd9714e1ee97d5c1885cccb2ab86a",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Resources/Assets.xcassets/AppIcon.appiconset/icon_256x256@2x.png": {
-    "mtime": 1796650122.4561057,
-    "seen": 1796650887.97639,
-    "ast_hash": "1f84b7aadd1d1bd1093c42a338c3e233",
+    "mtime": 1796651591.2990508,
+    "seen": 1796652541.827678,
+    "ast_hash": "68b997fb1c4b6a759f5c059fa068a6a5",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Resources/Assets.xcassets/AppIcon.appiconset/icon_32x32.png": {
-    "mtime": 1796650122.439559,
-    "seen": 1796650887.9763908,
-    "ast_hash": "a4bec655034079c3cbdc07bc703009fe",
+    "mtime": 1796651591.275843,
+    "seen": 1796652541.827679,
+    "ast_hash": "a3b55f0b1e4a2b90dea94898e00f6c57",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Resources/Assets.xcassets/AppIcon.appiconset/icon_32x32@2x.png": {
-    "mtime": 1796650122.4401026,
-    "seen": 1796650887.9763908,
-    "ast_hash": "2dfed43aeb2969cef14fda88d616df5d",
+    "mtime": 1796651591.276873,
+    "seen": 1796652541.82768,
+    "ast_hash": "16d72a0d8052d681a9e57d1c4b0a4a3c",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Resources/Assets.xcassets/AppIcon.appiconset/icon_512x512.png": {
-    "mtime": 1796650122.4653282,
-    "seen": 1796650887.976392,
-    "ast_hash": "1f84b7aadd1d1bd1093c42a338c3e233",
+    "mtime": 1796651591.3106294,
+    "seen": 1796652541.82768,
+    "ast_hash": "68b997fb1c4b6a759f5c059fa068a6a5",
     "semantic_hash": ""
   },
   "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Resources/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png": {
-    "mtime": 1796650122.5006359,
-    "seen": 1796650887.976392,
-    "ast_hash": "49a6dbbf6ec70fcdb838e315c69036e3",
+    "mtime": 1796651591.3553183,
+    "seen": 1796652541.827681,
+    "ast_hash": "32abb7cfd4c9ce742d89601847abe061",
+    "semantic_hash": ""
+  },
+  "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Resources/Assets.xcassets/BrandAvatar.imageset/Contents.json": {
+    "mtime": 1796651586.610051,
+    "seen": 1796652541.827638,
+    "ast_hash": "e4a8a52fdc4823482309854932fe25dd",
+    "semantic_hash": ""
+  },
+  "v2-macos-app/macos/ComfyColab/Sources/ComfyColabCore/Services/ColabAccountVault.swift": {
+    "mtime": 1796651660.0720534,
+    "seen": 1796652541.827647,
+    "ast_hash": "9e02459bdfab505db005694fb7fa089c",
+    "semantic_hash": ""
+  },
+  "v2-macos-app/assets/comfycolab-avatar.png": {
+    "mtime": 1796651591.2693686,
+    "seen": 1796652541.8276742,
+    "ast_hash": "9ed8de12e85cb6ec63789d9b786fc99a",
+    "semantic_hash": ""
+  },
+  "v2-macos-app/macos/ComfyColab/Sources/ComfyColabApp/Resources/Assets.xcassets/BrandAvatar.imageset/brand_avatar.png": {
+    "mtime": 1796651591.274263,
+    "seen": 1796652541.827682,
+    "ast_hash": "1f8fd9714e1ee97d5c1885cccb2ab86a",
     "semantic_hash": ""
   }
 }
