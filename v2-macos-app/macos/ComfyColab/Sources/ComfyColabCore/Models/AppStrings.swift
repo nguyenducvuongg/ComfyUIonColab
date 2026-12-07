@@ -232,6 +232,36 @@ public enum AppStringKey: CaseIterable, Sendable {
     case errorLocalPortBusy
     case errorBootstrapFailed
     case errorUnknown
+
+    case navAccount
+
+    case accountSectionTitle
+    case accountSectionSubtitle
+    case accountSignedInBadge
+    case accountSignedOutBadge
+    case accountCheckingBadge
+    case accountSignInButton
+    case accountSignOutButton
+    case accountRefreshButton
+    case accountEmailLabel
+    case accountProviderLabel
+    case accountExpiryLabel
+    case accountUsageLabel
+    case accountNotSignedInHint
+    case accountCancelSignInButton
+    case accountSignInCardNote
+    case accountSessionsCardTitle
+    case accountSessionsEmptyHint
+
+    case quitStopFailedTitle
+    case quitStopFailedMessage
+    case quitForceExitNowButton
+    case quitReturnToAppButton
+
+    case authStep1
+    case authStep2
+    case authStep3
+    case authSubmittingButton
 }
 
 /// Provides Vietnamese (primary) and English (secondary) copy for every UI string.
@@ -463,6 +493,36 @@ public enum AppStrings {
         case .errorLocalPortBusy: return "Không tìm thấy cổng TCP cục bộ trống trong dải cấu hình"
         case .errorBootstrapFailed: return "Quá trình chuẩn bị ComfyUI trên máy chủ Colab gặp lỗi"
         case .errorUnknown: return "Đã xảy ra lỗi không xác định"
+
+        case .navAccount: return "Tài khoản & Môi trường"
+
+        case .accountSectionTitle: return "Tài khoản Google Colab"
+        case .accountSectionSubtitle: return "Xác thực trước với colab-cli để khởi chạy và dừng GPU mượt mà."
+        case .accountSignedInBadge: return "Đã kết nối"
+        case .accountSignedOutBadge: return "Chưa đăng nhập"
+        case .accountCheckingBadge: return "Đang kiểm tra..."
+        case .accountSignInButton: return "Đăng nhập Google Colab"
+        case .accountSignOutButton: return "Đăng xuất"
+        case .accountRefreshButton: return "Kiểm tra lại"
+        case .accountEmailLabel: return "Email tài khoản"
+        case .accountProviderLabel: return "Phương thức"
+        case .accountExpiryLabel: return "Thời hạn phiên token"
+        case .accountUsageLabel: return "Hạn mức Compute"
+        case .accountNotSignedInHint: return "Chưa phát hiện token Google Colab trong Keychain macOS. Hãy đăng nhập trước khi khởi chạy GPU."
+        case .accountCancelSignInButton: return "Hủy đăng nhập"
+        case .accountSignInCardNote: return "Đăng nhập sẽ mở trang xác thực Google và lưu token an toàn vào macOS Keychain."
+        case .accountSessionsCardTitle: return "Phiên Colab đang hoạt động"
+        case .accountSessionsEmptyHint: return "Không phát hiện phiên GPU từ xa nào đang chạy."
+
+        case .quitStopFailedTitle: return "Không thể dừng phiên GPU từ xa"
+        case .quitStopFailedMessage: return "Yêu cầu tắt GPU Colab không thành công (thường do chưa đăng nhập Google Colab hoặc mất kết nối). Bạn muốn thoát ứng dụng ngay bây giờ không?"
+        case .quitForceExitNowButton: return "Thoát ngay (Bỏ qua)"
+        case .quitReturnToAppButton: return "Quay lại ứng dụng"
+
+        case .authStep1: return "Mở đường dẫn Google bên dưới trên trình duyệt và chọn tài khoản Colab."
+        case .authStep2: return "Sao chép mã xác thực OAuth do Google cung cấp."
+        case .authStep3: return "Dán mã vào ô bên dưới rồi nhấn Xác nhận mã."
+        case .authSubmittingButton: return "Đang xác nhận..."
         }
     }
 
@@ -684,6 +744,36 @@ public enum AppStrings {
         case .errorLocalPortBusy: return "No free local TCP port found in the configured range"
         case .errorBootstrapFailed: return "Remote ComfyUI bootstrap failed on the Colab VM"
         case .errorUnknown: return "An unexpected error occurred"
+
+        case .navAccount: return "Account & Environment"
+
+        case .accountSectionTitle: return "Google Colab Account"
+        case .accountSectionSubtitle: return "Authenticate with colab-cli upfront so GPU launch and shutdown work reliably."
+        case .accountSignedInBadge: return "Connected"
+        case .accountSignedOutBadge: return "Signed Out"
+        case .accountCheckingBadge: return "Checking..."
+        case .accountSignInButton: return "Sign In to Google Colab"
+        case .accountSignOutButton: return "Sign Out"
+        case .accountRefreshButton: return "Re-check Status"
+        case .accountEmailLabel: return "Account Email"
+        case .accountProviderLabel: return "Auth Provider"
+        case .accountExpiryLabel: return "Token Expires In"
+        case .accountUsageLabel: return "Compute Usage"
+        case .accountNotSignedInHint: return "No Google Colab OAuth token found in macOS Keychain. Sign in before launching a GPU runtime."
+        case .accountCancelSignInButton: return "Cancel Sign-In"
+        case .accountSignInCardNote: return "Sign-in opens Google OAuth in your browser and stores the token securely in macOS Keychain."
+        case .accountSessionsCardTitle: return "Active Remote Sessions"
+        case .accountSessionsEmptyHint: return "No active remote Colab sessions detected."
+
+        case .quitStopFailedTitle: return "Could Not Stop Remote GPU Runtime"
+        case .quitStopFailedMessage: return "Stopping the remote Colab runtime failed (often because Google Colab is signed out or unreachable). Quit ComfyColab anyway?"
+        case .quitForceExitNowButton: return "Quit Anyway"
+        case .quitReturnToAppButton: return "Return to App"
+
+        case .authStep1: return "Open the Google authorization link below in your browser and choose your Colab account."
+        case .authStep2: return "Copy the OAuth verification code displayed by Google."
+        case .authStep3: return "Paste the code below and click Submit Code."
+        case .authSubmittingButton: return "Submitting..."
         }
     }
 }

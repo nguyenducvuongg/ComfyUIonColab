@@ -268,10 +268,7 @@ struct ComfyWebView: View {
                     .padding(14)
             }
         }
-        .background(LiquidGlassPalette.obsidianTop, in: shape)
-        .overlay(
-            shape.strokeBorder(LiquidGlassPalette.hairline, lineWidth: 1)
-        )
+        .background(LiquidGlassPalette.obsidianTop)
     }
 
     @ViewBuilder
@@ -329,10 +326,11 @@ struct ComfyWebView: View {
                         .foregroundStyle(LiquidGlassPalette.textSecondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(AppStrings.text(.downloaderCloseButton, language: language))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .liquidGlassCard(cornerRadius: 14, tint: LiquidGlassPalette.emeraldAccent)
+            .liquidGlassChrome(cornerRadius: 14, tint: LiquidGlassPalette.emeraldAccent)
 
         case .failed(let message):
             HStack(spacing: 8) {
@@ -353,10 +351,11 @@ struct ComfyWebView: View {
                         .foregroundStyle(LiquidGlassPalette.textSecondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(AppStrings.text(.downloaderCloseButton, language: language))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .liquidGlassCard(cornerRadius: 14, tint: LiquidGlassPalette.redAccent)
+            .liquidGlassChrome(cornerRadius: 14, tint: LiquidGlassPalette.redAccent)
         }
     }
 }
@@ -600,10 +599,22 @@ private struct ComfyWKWebViewRepresentable: NSViewRepresentable {
                 mimeType: response.mimeType,
                 contentDisposition: contentDisposition
             )
-            let destinationURL = WebViewNavigationHelper.uniqueDestinationURL(
+            let reservedNames = Set(activeDownloads.values.map { $0.lastPathComponent.lowercased() })
+            var destinationURL = WebViewNavigationHelper.uniqueDestinationURL(
                 in: downloadsDirectory,
                 suggestedFilename: preferredName
             )
+            if reservedNames.contains(destinationURL.lastPathComponent.lowercased()) {
+                let baseName = destinationURL.deletingPathExtension().lastPathComponent
+                let ext = destinationURL.pathExtension
+                var suffix = 2
+                while FileManager.default.fileExists(atPath: destinationURL.path) ||
+                    reservedNames.contains(destinationURL.lastPathComponent.lowercased()) {
+                    let nextName = ext.isEmpty ? "\(baseName) (\(suffix))" : "\(baseName) (\(suffix)).\(ext)"
+                    destinationURL = downloadsDirectory.appendingPathComponent(nextName, isDirectory: false)
+                    suffix += 1
+                }
+            }
 
             activeDownloads[ObjectIdentifier(download)] = destinationURL
             viewModel.markDownloadStarted(filename: destinationURL.lastPathComponent)
@@ -742,6 +753,8 @@ private struct ComfyWKWebViewRepresentable: NSViewRepresentable {
 
             let inputField = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
             inputField.stringValue = defaultText ?? ""
+            inputField.usesSingleLineMode = true
+            inputField.cell?.lineBreakMode = .byTruncatingTail
             inputField.appearance = NSAppearance(named: .darkAqua)
             alert.accessoryView = inputField
             alert.window.appearance = NSAppearance(named: .darkAqua)

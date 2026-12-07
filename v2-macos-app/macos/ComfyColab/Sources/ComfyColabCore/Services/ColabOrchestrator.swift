@@ -217,7 +217,7 @@ public protocol IdleWatchdogMonitoring: AnyObject {
     func reset()
 }
 
-private enum CommandTimeoutError: Error, Sendable {
+enum CommandTimeoutError: Error, Sendable {
     case timedOut(TimeInterval)
 }
 
@@ -300,7 +300,7 @@ private enum TunnelAttemptOutcome: Sendable {
     case exited(Int32)
 }
 
-private enum CommandTimeoutExecutor {
+enum CommandTimeoutExecutor {
     static func run(
         commandRunner: any PreFlightCommandRunning,
         executableURL: URL,
@@ -380,6 +380,8 @@ private final class TaskBag: @unchecked Sendable {
 @MainActor
 public final class ColabOrchestrator: ObservableObject {
     @Published public private(set) var state: AppState = .idle
+    @Published public private(set) var authStatus: ColabAuthStatus = .unknown
+    @Published public private(set) var isSigningIn: Bool = false
     @Published public private(set) var logs: [String] = []
     @Published public private(set) var telemetry: TelemetrySnapshot?
     @Published public private(set) var existingSessions: [ColabSessionRecord] = []
@@ -404,6 +406,7 @@ public final class ColabOrchestrator: ObservableObject {
     private let commandRunner: any PreFlightCommandRunning
     private let portProbe: any PortProbing
     private let sessionDiscovery: any SessionDiscovering
+    private let authService: any ColabAuthServicing
     private let healthProbe: any LocalHealthProbing
     private let browserOpener: any BrowserOpening
     private var telemetryMonitor: (any TelemetryMonitoring)?
@@ -451,6 +454,7 @@ public final class ColabOrchestrator: ObservableObject {
         commandRunner: any PreFlightCommandRunning = SystemPreFlightCommandRunner(),
         portProbe: any PortProbing = SocketPortProbe(),
         sessionDiscovery: (any SessionDiscovering)? = nil,
+        authService: (any ColabAuthServicing)? = nil,
         healthProbe: any LocalHealthProbing = URLSessionHealthProbe(),
         browserOpener: any BrowserOpening = WorkspaceBrowserOpener(),
         telemetryMonitor: (any TelemetryMonitoring)? = nil,
@@ -471,6 +475,7 @@ public final class ColabOrchestrator: ObservableObject {
         self.commandRunner = commandRunner
         self.portProbe = portProbe
         self.sessionDiscovery = sessionDiscovery ?? ColabSessionDiscovery(commandRunner: commandRunner)
+        self.authService = authService ?? ColabAuthService(commandRunner: commandRunner)
         self.healthProbe = healthProbe
         self.browserOpener = browserOpener
         self.telemetryMonitor = telemetryMonitor
@@ -503,12 +508,204 @@ public final class ColabOrchestrator: ObservableObject {
         _ = browserOpener.open(activeLocalURL)
     }
 
+    /// Refreshes Google Colab CLI authentication status via Keychain metadata and `colab whoami`.
+    public func refreshAuthStatus() async {
+        refreshPreFlight()
+        guard let colabURL = resolvedColabBinaryURL else {
+            authStatus = .signedOut
+            return
+        }
+        authStatus = .checking
+        let resolvedStatus = await authService.checkAuthStatus(colabBinaryURL: colabURL)
+        authStatus = resolvedStatus
+    }
+
+    /// Runs interactive `colab whoami` to let the user authenticate Google Colab without provisioning a GPU VM.
+    public func signInToColab() async {
+        guard !isSigningIn,
+              activeOperationToken == nil,
+              stoppingExistingSessionID == nil,
+              !state.isActiveSession,
+              state != .preFlight,
+              activeStopTask == nil else {
+            appendLog("[ColabOrchestrator] Ignoring signInToColab because another lifecycle operation is already active.")
+            return
+        }
+
+        refreshPreFlight()
+        guard let colabURL = resolvedColabBinaryURL else {
+            authStatus = .signedOut
+            state = .error(.cliMissing)
+            return
+        }
+
+        let opToken = UUID()
+        activeOperationToken = opToken
+        sessionGeneration &+= 1
+        let expectedGeneration = sessionGeneration
+        isSigningIn = true
+        authStatus = .checking
+        authReturnState = .idle
+
+        defer {
+            if activeOperationToken == opToken {
+                activeOperationToken = nil
+            }
+            isSigningIn = false
+            if authReturnState == .idle && sessionGeneration == expectedGeneration {
+                authReturnState = nil
+            }
+        }
+
+        let handleToken = UUID()
+        let streamPair = AsyncStream.makeStream(of: String.self)
+        let handle: any PTYHandleProtocol
+        do {
+            handle = try ptyRunner.spawn(
+                executableURL: colabURL,
+                arguments: ["whoami"],
+                environment: nil
+            ) { chunk in
+                streamPair.continuation.yield(chunk)
+            }
+        } catch {
+            authStatus = .error(error.localizedDescription)
+            state = .error(.colabAuthFailed(detail: error.localizedDescription))
+            return
+        }
+
+        activeInteractiveHandle = handle
+        activeInteractiveHandleToken = handleToken
+        appendLog("[ColabOrchestrator] Starting interactive Google Colab sign-in (`colab whoami`)...")
+
+        let consumerTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var parser = PTYOutputParser()
+            var openedURLs = Set<URL>()
+            for await chunk in streamPair.stream {
+                guard self.sessionGeneration == expectedGeneration else { break }
+                let cleaned = PTYOutputParser.stripANSI(chunk)
+                if !cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.appendLog(cleaned)
+                }
+                let events = parser.feed(chunk, phase: .provisioning)
+                for event in events {
+                    switch event {
+                    case .colabAuthRequired(let authURL):
+                        if openedURLs.insert(authURL).inserted,
+                           PTYOutputParser.shouldAutoOpenBrowser(for: .provisioning, output: chunk) {
+                            _ = self.browserOpener.open(authURL)
+                        }
+                        self.authReturnState = .idle
+                        self.state = .waitingForColabAuth(authURL: authURL)
+                    case .errorDetected(let appError):
+                        self.state = .error(appError)
+                    default:
+                        break
+                    }
+                }
+            }
+        }
+
+        let exitCode = await handle.waitUntilExit()
+        streamPair.continuation.finish()
+        await consumerTask.value
+
+        if activeInteractiveHandleToken == handleToken {
+            activeInteractiveHandle = nil
+            activeInteractiveHandleToken = nil
+        }
+
+        guard !Task.isCancelled, sessionGeneration == expectedGeneration else {
+            if case .waitingForColabAuth = state {
+                state = .idle
+            }
+            return
+        }
+
+        authReturnState = nil
+        if case .waitingForColabAuth = state {
+            state = .idle
+        }
+
+        if activeOperationToken == opToken {
+            activeOperationToken = nil
+        }
+
+        let updatedStatus = await authService.checkAuthStatus(colabBinaryURL: colabURL)
+        guard sessionGeneration == expectedGeneration else { return }
+        authStatus = updatedStatus
+
+        if updatedStatus.isSignedIn {
+            await checkExistingSessions()
+            appendLog("[ColabOrchestrator] Signed in to Google Colab as \(updatedStatus.email ?? "account").")
+        } else if exitCode != 0, case .idle = state {
+            state = .error(.colabAuthFailed(detail: "colab whoami exited with code \(exitCode)"))
+        }
+    }
+
+    /// Cancels an active interactive Google Colab sign-in without disturbing other state.
+    public func cancelColabSignIn() async {
+        guard isSigningIn else { return }
+        sessionGeneration &+= 1
+        activeOperationToken = nil
+        authReturnState = nil
+        let handle = activeInteractiveHandle
+        activeInteractiveHandle = nil
+        activeInteractiveHandleToken = nil
+        isSigningIn = false
+        if case .waitingForColabAuth = state {
+            state = .idle
+        }
+        if let handle {
+            await handle.terminateGracefully(timeout: 2.0)
+        }
+        await refreshAuthStatus()
+    }
+
+    /// Signs out of the local `colab-cli` session (`colab logout`).
+    public func signOutOfColab() async {
+        guard !isSigningIn,
+              activeOperationToken == nil,
+              stoppingExistingSessionID == nil,
+              !canForceStopRemoteRuntime,
+              !state.isActiveSession,
+              state != .preFlight,
+              activeStopTask == nil else {
+            appendLog("[ColabOrchestrator] Ignoring signOutOfColab while a session or sign-in is active.")
+            return
+        }
+
+        refreshPreFlight()
+        guard let colabURL = resolvedColabBinaryURL else {
+            authStatus = .signedOut
+            existingSessions = []
+            return
+        }
+
+        do {
+            try await authService.signOut(colabBinaryURL: colabURL)
+            authStatus = .signedOut
+            existingSessions = []
+            appendLog("[ColabOrchestrator] Signed out of Google Colab CLI.")
+        } catch {
+            authStatus = .error(error.localizedDescription)
+            appendLog("[ColabOrchestrator] Sign-out failed: \(error.localizedDescription)")
+        }
+    }
+
     /// Discovers existing remote Colab sessions for Re-attach without provisioning a duplicate VM.
     public func checkExistingSessions() async {
         guard stoppingExistingSessionID == nil else {
             return
         }
         refreshPreFlight()
+        let sessionsFileURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/colab-cli/sessions.json")
+        if authStatus == .signedOut && !FileManager.default.fileExists(atPath: sessionsFileURL.path) {
+            existingSessions = []
+            return
+        }
         do {
             let discovered = try await sessionDiscovery.discoverSessions(colabBinaryURL: resolvedColabBinaryURL)
             guard stoppingExistingSessionID == nil else { return }
@@ -1043,7 +1240,11 @@ public final class ColabOrchestrator: ObservableObject {
                 guard result.exitCode == 0 || alreadyGone else {
                     let detail = combined.trimmingCharacters(in: .whitespacesAndNewlines)
                     let message = detail.isEmpty ? "exit code \(result.exitCode)" : detail
-                    state = .error(.unknown(detail: "colab stop failed: \(message)"))
+                    if ColabAuthService.containsAuthPromptOrSignedOutMarker(lower) {
+                        state = .error(.colabAuthFailed(detail: message))
+                    } else {
+                        state = .error(.unknown(detail: "colab stop failed: \(message)"))
+                    }
                     return
                 }
             } catch {

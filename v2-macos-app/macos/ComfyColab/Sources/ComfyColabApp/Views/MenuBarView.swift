@@ -64,7 +64,7 @@ struct MenuBarView: View {
             }
         }
         .padding(12)
-        .liquidGlassCard(cornerRadius: 14, tint: orchestrator.state.accentColor)
+        .elevatedCard(cornerRadius: 14, tint: orchestrator.state.accentColor)
     }
 
     private var metricsCard: some View {
@@ -149,7 +149,7 @@ struct MenuBarView: View {
                 }
             }
             .padding(12)
-            .liquidGlassCard(cornerRadius: 14)
+            .elevatedCard(cornerRadius: 14)
         }
     }
 
@@ -228,3 +228,20 @@ struct MenuBarView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("MenuBar Popover") {
+    let controller = AppController(
+        orchestrator: ColabOrchestrator(
+            settings: .default,
+            autoOpenBrowserOnReady: false
+        )
+    )
+    return MenuBarView(
+        controller: controller,
+        orchestrator: controller.orchestrator,
+        openDashboard: {}
+    )
+    .preferredColorScheme(.dark)
+}
+#endif

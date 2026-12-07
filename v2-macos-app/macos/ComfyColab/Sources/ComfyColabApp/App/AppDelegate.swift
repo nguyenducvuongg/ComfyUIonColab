@@ -78,6 +78,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return .terminateNow
         }
 
+        for window in NSApp.windows {
+            for sheet in window.sheets {
+                window.endSheet(sheet, returnCode: .cancel)
+            }
+        }
+
         let language = orchestrator.settings.language
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
@@ -97,9 +103,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await orchestrator.stopSession()
                 if orchestrator.canForceStopRemoteRuntime {
                     self?.isFinalizingQuitAfterStop = false
-                    NSApp.reply(toApplicationShouldTerminate: false)
-                    self?.openDashboardHandler?()
-                    NSApp.activate(ignoringOtherApps: true)
+                    let fallbackAlert = NSAlert()
+                    fallbackAlert.alertStyle = .critical
+                    fallbackAlert.messageText = AppStrings.text(.quitStopFailedTitle, language: language)
+                    fallbackAlert.informativeText = AppStrings.text(.quitStopFailedMessage, language: language)
+                    fallbackAlert.addButton(withTitle: AppStrings.text(.quitForceExitNowButton, language: language))
+                    fallbackAlert.addButton(withTitle: AppStrings.text(.quitReturnToAppButton, language: language))
+                    fallbackAlert.window.appearance = NSAppearance(named: .darkAqua)
+
+                    if fallbackAlert.runModal() == .alertFirstButtonReturn {
+                        NSApp.reply(toApplicationShouldTerminate: true)
+                    } else {
+                        NSApp.reply(toApplicationShouldTerminate: false)
+                        self?.openDashboardHandler?()
+                        NSApp.activate(ignoringOtherApps: true)
+                    }
                 } else {
                     NSApp.reply(toApplicationShouldTerminate: true)
                     self?.isFinalizingQuitAfterStop = false

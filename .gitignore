@@ -71,8 +71,12 @@ cloudflared
 # Superpowers SDD scratch workspace & macOS build artifacts
 .superpowers/
 macos/ComfyColab/.build/
+macos/ComfyColab/.build-xcode/
 macos/ComfyColab/build/
 macos/ComfyColab/*.xcodeproj/
 */macos/ComfyColab/.build/
+*/macos/ComfyColab/.build-xcode/
 */macos/ComfyColab/build/
 */macos/ComfyColab/*.xcodeproj/
+*.dmg
+xcuserdata/

@@ -130,9 +130,9 @@ public enum AppState: Equatable, Sendable {
     /// True once a remote Colab VM may be allocated and incurring Compute Units.
     public var hasRemoteRuntime: Bool {
         switch self {
-        case .idle, .preFlight, .waitingForColabAuth, .error:
+        case .idle, .preFlight, .waitingForColabAuth, .provisioning, .stopping, .error:
             return false
-        case .provisioning, .waitingForDriveAuth, .bootstrapping, .ready, .reconnecting, .stopping:
+        case .waitingForDriveAuth, .bootstrapping, .ready, .reconnecting:
             return true
         }
     }

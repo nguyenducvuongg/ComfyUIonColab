@@ -159,7 +159,7 @@ struct SettingsView: View {
             }
         }
         .padding(16)
-        .liquidGlassCard(cornerRadius: 16)
+        .elevatedCard(cornerRadius: 16)
     }
 
     private var syncSectionCard: some View {
@@ -190,7 +190,7 @@ struct SettingsView: View {
         .foregroundStyle(LiquidGlassPalette.textPrimary)
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .liquidGlassCard(cornerRadius: 16)
+        .elevatedCard(cornerRadius: 16)
     }
 
     private var appAndSafetySectionCard: some View {
@@ -236,7 +236,7 @@ struct SettingsView: View {
                                 Text(
                                     preset == 0
                                         ? AppStrings.text(.idleWatchdogDisabled, language: language)
-                                        : "\(preset)m"
+                                        : "\(preset) \(AppStrings.text(.minutesUnit, language: language))"
                                 )
                                 .font(.system(size: 11, weight: .semibold).monospacedDigit())
                             }
@@ -265,7 +265,7 @@ struct SettingsView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .liquidGlassCard(cornerRadius: 16)
+        .elevatedCard(cornerRadius: 16)
     }
 
     private func labeledField<Content: View>(
@@ -370,3 +370,19 @@ struct SettingsView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Settings") {
+    let controller = AppController(
+        orchestrator: ColabOrchestrator(
+            settings: .default,
+            autoOpenBrowserOnReady: false
+        )
+    )
+    return SettingsView(
+        controller: controller,
+        orchestrator: controller.orchestrator
+    )
+        .preferredColorScheme(.dark)
+}
+#endif

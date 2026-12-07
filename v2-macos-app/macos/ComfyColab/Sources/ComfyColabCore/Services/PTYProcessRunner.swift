@@ -499,12 +499,10 @@ public final class PTYProcessRunner: PTYRunning, Sendable {
         var cArgv: [UnsafeMutablePointer<CChar>?] = ([executablePath] + arguments).map { strdup($0) }
         cArgv.append(nil)
 
-        var cEnvp: [UnsafeMutablePointer<CChar>?]?
-        if let environment {
-            var entries = environment.map { strdup("\($0.key)=\($0.value)") }
-            entries.append(nil)
-            cEnvp = entries
-        }
+        let resolvedEnvironment = ProcessEnvironmentBuilder.mergedGUIEnvironment(extra: environment)
+        var entries = resolvedEnvironment.map { strdup("\($0.key)=\($0.value)") }
+        entries.append(nil)
+        let cEnvp: [UnsafeMutablePointer<CChar>?]? = entries
 
         defer {
             free(cExec)

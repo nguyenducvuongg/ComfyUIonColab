@@ -294,7 +294,7 @@ struct ModelDownloaderSheet: View {
             }
         }
         .padding(16)
-        .liquidGlassCard(cornerRadius: 16)
+        .elevatedCard(cornerRadius: 16)
     }
 
     // MARK: - Batch Multi-Line Mode
@@ -364,7 +364,7 @@ struct ModelDownloaderSheet: View {
             }
         }
         .padding(16)
-        .liquidGlassCard(cornerRadius: 16)
+        .elevatedCard(cornerRadius: 16)
     }
 
     // MARK: - Credentials & Options
@@ -422,18 +422,31 @@ struct ModelDownloaderSheet: View {
             .disabled(orchestrator.isDownloadingModel)
         }
         .padding(16)
-        .liquidGlassCard(cornerRadius: 16)
+        .elevatedCard(cornerRadius: 16)
     }
 
     // MARK: - Live Redacted Status & Progress Logs
 
     private var statusAndLogsCard: some View {
+        let persistedTint: Color? = {
+            guard let status = orchestrator.modelDownloadStatus?.lowercased() else { return nil }
+            if status.contains("failed") || status.contains("thất bại") || status.contains("hủy") || status.contains("cancel") {
+                return LiquidGlassPalette.redAccent
+            }
+            if status.contains("completed") || status.contains("hoàn tất") {
+                return LiquidGlassPalette.emeraldAccent
+            }
+            return LiquidGlassPalette.cyanAccent
+        }()
         let cardTint: Color = {
             if errorMessage != nil { return LiquidGlassPalette.redAccent }
             if didCompleteSuccessfully && !orchestrator.isDownloadingModel {
                 return LiquidGlassPalette.emeraldAccent
             }
-            return LiquidGlassPalette.cyanAccent
+            if orchestrator.isDownloadingModel {
+                return LiquidGlassPalette.cyanAccent
+            }
+            return persistedTint ?? LiquidGlassPalette.cyanAccent
         }()
 
         return VStack(alignment: .leading, spacing: 10) {
@@ -466,7 +479,7 @@ struct ModelDownloaderSheet: View {
             } else if let persistedStatus = orchestrator.modelDownloadStatus {
                 Text(persistedStatus)
                     .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+                    .foregroundStyle(cardTint)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -504,7 +517,7 @@ struct ModelDownloaderSheet: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .liquidGlassCard(cornerRadius: 16, tint: cardTint)
+        .elevatedCard(cornerRadius: 16, tint: cardTint)
     }
 
     // MARK: - Footer Controls
@@ -616,3 +629,15 @@ struct ModelDownloaderSheet: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Model Downloader") {
+    ModelDownloaderSheet(
+        orchestrator: ColabOrchestrator(
+            settings: .default,
+            autoOpenBrowserOnReady: false
+        )
+    )
+    .preferredColorScheme(.dark)
+}
+#endif

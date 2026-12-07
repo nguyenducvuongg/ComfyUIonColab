@@ -100,6 +100,41 @@ final class ModelsAndStateTests: XCTestCase {
             XCTAssertFalse(err.localizedMessage(language: .en).isEmpty)
             XCTAssertNotNil(err.errorDescription)
         }
+
+        let noRemoteRuntimeStates: [AppState] = [
+            .idle,
+            .preFlight,
+            .waitingForColabAuth(authURL: nil),
+            .provisioning(gpu: .default),
+            .stopping,
+            .error(.cliMissing)
+        ]
+        for s in noRemoteRuntimeStates {
+            XCTAssertFalse(s.hasRemoteRuntime, "Expected hasRemoteRuntime == false for \(s)")
+        }
+
+        let activeRemoteRuntimeStates: [AppState] = [
+            .waitingForDriveAuth(authURL: nil, promptKind: .pressEnter, deadline: Date()),
+            .bootstrapping(stage: .REPO_SYNC, progress: 0.25),
+            .ready(localURL: URL(string: "http://127.0.0.1:8188")!),
+            .reconnecting(attempt: 1, maxAttempts: 5)
+        ]
+        for s in activeRemoteRuntimeStates {
+            XCTAssertTrue(s.hasRemoteRuntime, "Expected hasRemoteRuntime == true for \(s)")
+        }
+    }
+
+    func testAllLocalizedAppStringsNonEmpty() {
+        for key in AppStringKey.allCases {
+            XCTAssertFalse(
+                AppStrings.text(key, language: .vi).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                "Missing Vietnamese string for \(key)"
+            )
+            XCTAssertFalse(
+                AppStrings.text(key, language: .en).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                "Missing English string for \(key)"
+            )
+        }
     }
 
     func testTelemetryAndDownloadRequestValidation() {

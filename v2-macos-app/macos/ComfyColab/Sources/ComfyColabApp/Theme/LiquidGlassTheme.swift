@@ -400,3 +400,120 @@ extension View {
         modifier(LiquidGlassButtonModifier(prominent: prominent, tint: tint))
     }
 }
+
+// MARK: - v2.1 Dark Elevated Card & Chrome Separation
+
+extension LiquidGlassPalette {
+    static let cardSurface = Color(red: 0.086, green: 0.098, blue: 0.137).opacity(0.92)
+    static let cardSurfaceElevated = Color(red: 0.114, green: 0.129, blue: 0.178).opacity(0.95)
+    static let borderSubtle = Color.white.opacity(0.09)
+    static let borderFocus = Color.white.opacity(0.18)
+}
+
+private struct ElevatedCardModifier: ViewModifier {
+    let cornerRadius: CGFloat
+    let tint: Color?
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .background {
+                ZStack {
+                    shape.fill(LiquidGlassPalette.cardSurface)
+                    if let tint {
+                        LinearGradient(
+                            colors: [tint.opacity(0.11), tint.opacity(0.02), Color.clear],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .clipShape(shape)
+                    }
+                }
+            }
+            .overlay(
+                shape.strokeBorder(
+                    tint?.opacity(0.32) ?? LiquidGlassPalette.borderSubtle,
+                    lineWidth: 1
+                )
+            )
+            .shadow(color: Color.black.opacity(0.28), radius: 14, x: 0, y: 6)
+    }
+}
+
+private struct LiquidGlassChromeModifier: ViewModifier {
+    let cornerRadius: CGFloat
+    let tint: Color?
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            content
+                .glassEffect(
+                    .regular.tint((tint ?? LiquidGlassPalette.indigoAccent).opacity(0.16)),
+                    in: shape
+                )
+                .overlay(
+                    shape.strokeBorder(LiquidGlassPalette.borderFocus, lineWidth: 1)
+                )
+        } else {
+            fallbackChrome(content: content, shape: shape)
+        }
+        #else
+        fallbackChrome(content: content, shape: shape)
+        #endif
+    }
+
+    @ViewBuilder
+    private func fallbackChrome(content: Content, shape: RoundedRectangle) -> some View {
+        content
+            .background(.ultraThinMaterial, in: shape)
+            .background(
+                (tint ?? LiquidGlassPalette.indigoAccent).opacity(0.10),
+                in: shape
+            )
+            .overlay(
+                shape.strokeBorder(LiquidGlassPalette.borderFocus, lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.30), radius: 16, x: 0, y: 8)
+    }
+}
+
+extension View {
+    /// Applies a matte dark elevated content surface aligned with macOS Liquid Glass HIG.
+    func elevatedCard(cornerRadius: CGFloat = 16, tint: Color? = nil) -> some View {
+        modifier(ElevatedCardModifier(cornerRadius: cornerRadius, tint: tint))
+    }
+
+    /// Applies translucent Liquid Glass chrome reserved for floating HUD bars and navigation pills.
+    func liquidGlassChrome(cornerRadius: CGFloat = 16, tint: Color? = nil) -> some View {
+        modifier(LiquidGlassChromeModifier(cornerRadius: cornerRadius, tint: tint))
+    }
+}
+
+extension GPUType {
+    var vramSpecBadge: String {
+        switch self {
+        case .t4: return "16 GB VRAM"
+        case .l4: return "24 GB VRAM"
+        case .g4: return "GPU Cloud"
+        case .a100: return "40–80 GB"
+        case .h100: return "80 GB HBM3"
+        }
+    }
+
+    func tierSubtitle(language: AppLanguage) -> String {
+        switch (self, language) {
+        case (.t4, .vi): return "Tiết kiệm Compute, hợp SD1.5 / Flux nhẹ"
+        case (.t4, .en): return "Budget tier, great for SD1.5 & light workflows"
+        case (.l4, .vi): return "Cân bằng hiệu năng cho SDXL & Flux"
+        case (.l4, .en): return "Balanced speed & VRAM for SDXL & Flux"
+        case (.g4, .vi): return "Tùy chọn GPU Colab bổ sung (G4)"
+        case (.g4, .en): return "Additional Colab cloud GPU option (G4)"
+        case (.a100, .vi): return "Tốc độ cao cho Wan / Video & LoRA"
+        case (.a100, .en): return "High throughput for video & heavy LoRA"
+        case (.h100, .vi): return "Hiệu năng tối đa cho tác vụ lớn"
+        case (.h100, .en): return "Maximum speed for heavyweight pipelines"
+        }
+    }
+}

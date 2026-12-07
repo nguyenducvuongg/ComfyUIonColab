@@ -71,6 +71,66 @@ private final class AsyncPipeReader: @unchecked Sendable {
 }
 
 /// Default `Foundation.Process` runner for local setup commands.
+/// Builds subprocess environments suitable for launching CLI tools (`colab`, `uv`, `ssh`) from a GUI app bundle.
+public enum ProcessEnvironmentBuilder {
+    /// Returns a merged subprocess environment with standard CLI paths (`~/.local/bin`, Homebrew) and UTF-8 Python defaults.
+    public static func mergedGUIEnvironment(
+        base: [String: String] = ProcessInfo.processInfo.environment,
+        extra: [String: String]? = nil,
+        homeDirectoryPath: String = NSHomeDirectory()
+    ) -> [String: String] {
+        var env = base
+
+        let trimmedHome = homeDirectoryPath.hasSuffix("/") && homeDirectoryPath.count > 1
+            ? String(homeDirectoryPath.dropLast())
+            : homeDirectoryPath
+
+        let requiredPaths = [
+            "\(trimmedHome)/.local/bin",
+            "/opt/homebrew/bin",
+            "/opt/homebrew/sbin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin"
+        ]
+
+        let existingComponents = (env["PATH"] ?? "")
+            .split(separator: ":")
+            .map(String.init)
+            .filter { !$0.isEmpty }
+
+        var seen = Set<String>()
+        var mergedPaths: [String] = []
+        for entry in requiredPaths + existingComponents where seen.insert(entry).inserted {
+            mergedPaths.append(entry)
+        }
+        env["PATH"] = mergedPaths.joined(separator: ":")
+
+        let utf8Defaults: [(String, String)] = [
+            ("PYTHONUTF8", "1"),
+            ("PYTHONUNBUFFERED", "1"),
+            ("LANG", "en_US.UTF-8"),
+            ("LC_ALL", "en_US.UTF-8")
+        ]
+        for (key, defaultValue) in utf8Defaults {
+            let current = env[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if current.isEmpty {
+                env[key] = defaultValue
+            }
+        }
+
+        if let extra {
+            for (key, value) in extra {
+                env[key] = value
+            }
+        }
+
+        return env
+    }
+}
+
 public struct SystemPreFlightCommandRunner: PreFlightCommandRunning, Sendable {
     public init() {}
 
@@ -82,9 +142,7 @@ public struct SystemPreFlightCommandRunner: PreFlightCommandRunning, Sendable {
         let process = Process()
         process.executableURL = executableURL
         process.arguments = arguments
-        if let environment {
-            process.environment = environment
-        }
+        process.environment = ProcessEnvironmentBuilder.mergedGUIEnvironment(extra: environment)
 
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()

@@ -23,7 +23,7 @@ private enum LogFilterLevel: String, CaseIterable, Identifiable {
 
 struct LogConsoleView: View {
     @ObservedObject var orchestrator: ColabOrchestrator
-    let compact: Bool
+    var compact: Bool = false
 
     @State private var searchQuery: String = ""
     @State private var filterLevel: LogFilterLevel = .all
@@ -158,7 +158,7 @@ struct LogConsoleView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .liquidGlassCard(cornerRadius: 14)
+        .elevatedCard(cornerRadius: 14)
     }
 
     private var logBodyContainer: some View {
@@ -254,3 +254,18 @@ struct LogConsoleView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Log Console") {
+    LogConsoleView(
+        orchestrator: ColabOrchestrator(
+            settings: .default,
+            autoOpenBrowserOnReady: false
+        )
+    )
+    .frame(width: 820, height: 420)
+    .padding()
+    .background(LiquidGlassCanvasBackdrop(accentColor: LiquidGlassPalette.cyanAccent))
+    .preferredColorScheme(.dark)
+}
+#endif

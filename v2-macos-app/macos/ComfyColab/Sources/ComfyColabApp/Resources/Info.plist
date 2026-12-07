@@ -8,6 +8,8 @@
     <string>ComfyColab</string>
     <key>CFBundleExecutable</key>
     <string>ComfyColab</string>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.comfycolab.macos</string>
     <key>CFBundleInfoDictionaryVersion</key>

@@ -6,6 +6,7 @@ import SwiftUI
 enum DashboardSection: String, CaseIterable, Hashable, Identifiable {
     case overview
     case workspace
+    case account
     case logs
 
     var id: String { rawValue }
@@ -16,6 +17,8 @@ enum DashboardSection: String, CaseIterable, Hashable, Identifiable {
             return "gauge.with.dots.needle.33percent"
         case .workspace:
             return "macwindow"
+        case .account:
+            return "person.crop.circle.badge.checkmark"
         case .logs:
             return "terminal"
         }
@@ -27,6 +30,8 @@ enum DashboardSection: String, CaseIterable, Hashable, Identifiable {
             return AppStrings.text(.navOverview, language: language)
         case .workspace:
             return AppStrings.text(.navWorkspace, language: language)
+        case .account:
+            return AppStrings.text(.navAccount, language: language)
         case .logs:
             return AppStrings.text(.navLogs, language: language)
         }
@@ -124,17 +129,17 @@ final class AppController: ObservableObject {
     private var didBootstrapInitialScan = false
     private var openDashboardHandler: (@MainActor () -> Void)?
 
-    init() {
+    init(orchestrator customOrchestrator: ColabOrchestrator? = nil) {
         let preFlight = PreFlightService()
         let telemetry = TelemetryService()
         let watchdog = IdleWatchdog()
-        let initialSettings = AppSettings.load()
+        let initialSettings = customOrchestrator?.settings ?? AppSettings.load()
 
         let adapter = NotifyingIdleWatchdogAdapter(watchdog: watchdog) {
             initialSettings.language
         }
 
-        let orchestrator = ColabOrchestrator(
+        let orchestrator = customOrchestrator ?? ColabOrchestrator(
             settings: initialSettings,
             preFlightService: preFlight,
             telemetryMonitor: telemetry,
@@ -154,7 +159,9 @@ final class AppController: ObservableObject {
             self?.syncWatchdogMetrics()
         }
 
-        orchestrator.refreshPreFlight()
+        if customOrchestrator == nil {
+            orchestrator.refreshPreFlight()
+        }
         bindOrchestratorState()
     }
 
@@ -165,6 +172,8 @@ final class AppController: ObservableObject {
     func performInitialDiscoveryIfNeeded() async {
         guard !didBootstrapInitialScan else { return }
         didBootstrapInitialScan = true
+        orchestrator.refreshPreFlight()
+        await orchestrator.refreshAuthStatus()
         await orchestrator.checkExistingSessions()
     }
 
@@ -342,7 +351,10 @@ struct ComfyColabApp: App {
     }
 
     var body: some Scene {
-        WindowGroup(id: "dashboard") {
+        Window(
+            AppStrings.text(.appName, language: controller.orchestrator.settings.language),
+            id: "dashboard"
+        ) {
             DashboardView(controller: controller, orchestrator: controller.orchestrator)
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 960, minHeight: 680)
@@ -355,7 +367,8 @@ struct ComfyColabApp: App {
                     await controller.performInitialDiscoveryIfNeeded()
                 }
         }
-        .defaultSize(width: 1140, height: 760)
+        .windowToolbarStyle(.unified(showsTitle: false))
+        .defaultSize(width: 1180, height: 780)
 
         Settings {
             SettingsView(controller: controller, orchestrator: controller.orchestrator)
@@ -387,6 +400,10 @@ private struct MenuBarStatusLabel: View {
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
             }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            "\(AppStrings.text(.appName, language: orchestrator.settings.language)): \(orchestrator.state.localizedStatusTitle(language: orchestrator.settings.language))"
+        )
     }
 
     private var iconName: String {

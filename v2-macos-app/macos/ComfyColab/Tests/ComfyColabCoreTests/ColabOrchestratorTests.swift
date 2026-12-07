@@ -396,6 +396,91 @@ private struct MockPortProber: PortProbing {
     }
 }
 
+private final class CountingSessionDiscovery: SessionDiscovering, @unchecked Sendable {
+    private let lock = NSLock()
+    private let sessions: [ColabSessionRecord]
+    private var _discoverCallCount = 0
+
+    var discoverCallCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _discoverCallCount
+    }
+
+    init(sessions: [ColabSessionRecord]) {
+        self.sessions = sessions
+    }
+
+    func discoverSessions(colabBinaryURL: URL?) async throws -> [ColabSessionRecord] {
+        incrementCount()
+        return sessions
+    }
+
+    func verifySessionAlive(sessionName: String, colabBinaryURL: URL) async -> Bool {
+        true
+    }
+
+    private func incrementCount() {
+        lock.lock()
+        _discoverCallCount += 1
+        lock.unlock()
+    }
+}
+
+private final class MockAuthService: ColabAuthServicing, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _status: ColabAuthStatus
+    private var _checkCount = 0
+    private var _signOutCount = 0
+    private var signOutError: Error?
+
+    var signOutCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _signOutCount
+    }
+
+    init(initialStatus: ColabAuthStatus = .signedOut, signOutError: Error? = nil) {
+        self._status = initialStatus
+        self.signOutError = signOutError
+    }
+
+    func setStatus(_ status: ColabAuthStatus) {
+        lock.lock()
+        _status = status
+        lock.unlock()
+    }
+
+    func checkAuthStatus(colabBinaryURL: URL) async -> ColabAuthStatus {
+        nextCheckedStatus()
+    }
+
+    func signOut(colabBinaryURL: URL) async throws {
+        if let err = applySignOut() {
+            throw err
+        }
+    }
+
+    private func nextCheckedStatus() -> ColabAuthStatus {
+        lock.lock()
+        _checkCount += 1
+        let current = _status
+        lock.unlock()
+        return current
+    }
+
+    private func applySignOut() -> Error? {
+        lock.lock()
+        _signOutCount += 1
+        let err = signOutError
+        if err == nil {
+            _status = .signedOut
+        }
+        lock.unlock()
+        return err
+    }
+}
+
 final class ColabOrchestratorTests: XCTestCase {
     private func makePreFlightFixture() throws -> (tmpDir: URL, preFlightService: PreFlightService, colabURL: URL) {
         let tmpDir = FileManager.default.temporaryDirectory
@@ -1935,6 +2020,197 @@ final class ColabOrchestratorTests: XCTestCase {
         let downloadingAfterCancel = await orchestrator.isDownloadingModel
         XCTAssertEqual(stateAfterCancel, .ready(localURL: URL(string: "http://127.0.0.1:8188")!))
         XCTAssertFalse(downloadingAfterCancel)
+    }
+
+    func testSignInToColabAndSignOutLifecycle() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let authURLString = "https://accounts.google.com/o/oauth2/auth?client_id=764&token_usage=remote"
+        let mockAuth = MockAuthService(initialStatus: .signedOut)
+        let browserOpener = MockBrowserOpener()
+        let sessionRecord = ColabSessionRecord(id: "comfy-app", gpu: "L4", status: "running", source: .cli)
+        let discovery = MockSessionDiscovery(sessions: [sessionRecord])
+
+        let ptyFactory = MockTunnelFactory(
+            inputHandler: { _, input, handle in
+                XCTAssertEqual(input, "oauth-code-123\n")
+                mockAuth.setStatus(.signedIn(email: "user@example.com", provider: "oauth2", expiresIn: "58m", usageSummary: nil))
+                handle.emitOutput("Authenticated.\n")
+                handle.finish(exitCode: 0)
+            },
+            spawnHandler: { _, _, args, handle in
+                if args == ["whoami"] {
+                    handle.emitOutput("To authorize colab-cli, visit this URL in any browser:\n\n  \(authURLString)\n\nEnter the authorization code: ")
+                }
+            }
+        )
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: ptyFactory,
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            sessionDiscovery: discovery,
+            authService: mockAuth,
+            browserOpener: browserOpener,
+            autoOpenBrowserOnReady: false
+        )
+
+        let signInTask = Task { @MainActor in
+            await orchestrator.signInToColab()
+        }
+
+        let prompted = await waitUntil(timeoutSeconds: 2.0) {
+            if case .waitingForColabAuth = orchestrator.state {
+                return orchestrator.isSigningIn
+            }
+            return false
+        }
+        XCTAssertTrue(prompted)
+        XCTAssertEqual(browserOpener.openedURLs.first?.absoluteString, authURLString)
+
+        await MainActor.run {
+            orchestrator.submitAuthInput("oauth-code-123")
+        }
+        await signInTask.value
+
+        let finalState = await orchestrator.state
+        let authStatus = await orchestrator.authStatus
+        let existing = await orchestrator.existingSessions
+        let signingIn = await orchestrator.isSigningIn
+        XCTAssertEqual(finalState, .idle)
+        XCTAssertFalse(signingIn)
+        XCTAssertEqual(authStatus, .signedIn(email: "user@example.com", provider: "oauth2", expiresIn: "58m", usageSummary: nil))
+        XCTAssertEqual(existing, [sessionRecord])
+
+        await orchestrator.signOutOfColab()
+        let signedOutStatus = await orchestrator.authStatus
+        let existingAfterSignOut = await orchestrator.existingSessions
+        XCTAssertEqual(signedOutStatus, .signedOut)
+        XCTAssertTrue(existingAfterSignOut.isEmpty)
+        XCTAssertEqual(mockAuth.signOutCount, 1)
+    }
+
+    func testCancelColabSignInRestoresIdleAndSignedOutState() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let authURLString = "https://accounts.google.com/o/oauth2/auth?client_id=764&token_usage=remote"
+        let mockAuth = MockAuthService(initialStatus: .signedOut)
+        let ptyFactory = MockTunnelFactory(
+            spawnHandler: { _, _, args, handle in
+                if args == ["whoami"] {
+                    handle.emitOutput("To authorize colab-cli, visit this URL in any browser:\n\n  \(authURLString)\n\nEnter the authorization code: ")
+                }
+            }
+        )
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: ptyFactory,
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            authService: mockAuth,
+            browserOpener: MockBrowserOpener(),
+            autoOpenBrowserOnReady: false
+        )
+
+        let signInTask = Task { @MainActor in
+            await orchestrator.signInToColab()
+        }
+
+        let prompted = await waitUntil(timeoutSeconds: 2.0) {
+            if case .waitingForColabAuth = orchestrator.state {
+                return orchestrator.isSigningIn
+            }
+            return false
+        }
+        XCTAssertTrue(prompted)
+
+        await orchestrator.cancelColabSignIn()
+        await signInTask.value
+
+        let stateAfterCancel = await orchestrator.state
+        let signingInAfterCancel = await orchestrator.isSigningIn
+        let authAfterCancel = await orchestrator.authStatus
+        let canForceStop = await orchestrator.canForceStopRemoteRuntime
+        XCTAssertEqual(stateAfterCancel, .idle)
+        XCTAssertFalse(signingInAfterCancel)
+        XCTAssertEqual(authAfterCancel, .signedOut)
+        XCTAssertFalse(canForceStop)
+    }
+
+    func testStopSessionDuringProvisioningSkipsColabStopAndClearsQuitGuard() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let cmdRunner = MockCommandRunner { _, _, _ in
+            PreFlightCommandResult(exitCode: 0)
+        }
+        let ptyFactory = MockTunnelFactory(
+            spawnHandler: { _, _, args, handle in
+                if args.first == "connect" {
+                    handle.emitOutput("[colab] Creating new session...\n")
+                }
+            }
+        )
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: ptyFactory,
+            commandRunner: cmdRunner,
+            browserOpener: MockBrowserOpener(),
+            autoOpenBrowserOnReady: false
+        )
+
+        let startTask = Task { @MainActor in
+            await orchestrator.startSession(gpu: .default)
+        }
+
+        let enteredProvisioning = await waitUntil(timeoutSeconds: 2.0) {
+            if case .provisioning = orchestrator.state {
+                return true
+            }
+            return false
+        }
+        XCTAssertTrue(enteredProvisioning)
+        let forceStopDuringProvisioning = await orchestrator.canForceStopRemoteRuntime
+        XCTAssertFalse(forceStopDuringProvisioning)
+
+        await orchestrator.stopSession()
+        await startTask.value
+
+        let finalState = await orchestrator.state
+        let forceStopAfterStop = await orchestrator.canForceStopRemoteRuntime
+        XCTAssertEqual(finalState, .idle)
+        XCTAssertFalse(forceStopAfterStop)
+        XCTAssertFalse(cmdRunner.invocations.contains { $0.arguments.first == "stop" })
+    }
+
+    func testCheckExistingSessionsSkipsDiscoveryWhenSignedOutWithoutSessionsFile() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let discovery = CountingSessionDiscovery(sessions: [
+            ColabSessionRecord(id: "comfy-app", gpu: "L4", status: "running", source: .cli)
+        ])
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: MockTunnelFactory(),
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            sessionDiscovery: discovery,
+            authService: MockAuthService(initialStatus: .signedOut),
+            autoOpenBrowserOnReady: false
+        )
+
+        await orchestrator.refreshAuthStatus()
+        let sessionsPath = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/colab-cli/sessions.json").path
+        if !FileManager.default.fileExists(atPath: sessionsPath) {
+            await orchestrator.checkExistingSessions()
+            let existing = await orchestrator.existingSessions
+            XCTAssertTrue(existing.isEmpty)
+            XCTAssertEqual(discovery.discoverCallCount, 0)
+        }
     }
 
     private func waitUntil(timeoutSeconds: TimeInterval, predicate: @escaping @MainActor () async -> Bool) async -> Bool {

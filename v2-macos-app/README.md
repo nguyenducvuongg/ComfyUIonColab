@@ -48,48 +48,56 @@
 5. **Khóa SSH Ed25519:** `~/.ssh/id_ed25519` và `~/.ssh/id_ed25519.pub` (quyền thư mục `~/.ssh` là `0700`, khóa riêng `0600`).
 6. **Cấu hình `colab-cli`:** `~/.config/colab-cli/settings.json` cần đặt `"enable_update_check": false` để tránh thông báo cập nhật nền làm nhiễu luồng điều khiển PTY.
 
-> **Tự động sửa trong app:** Ngay tại màn hình **Tổng quan phiên**, thẻ **Kiểm tra môi trường máy Mac** (`PreFlightService`) sẽ kiểm tra đủ 3 thành phần (`colab`, `~/.ssh/id_ed25519`, `~/.config/colab-cli/settings.json`). Miễn máy Mac đã cài sẵn `uv`, bạn chỉ cần bấm **"Cài đặt & sửa tự động"** để app tự cài `google-colab-cli`, tạo khóa Ed25519 và ghi `settings.json`.
+> **Tự động sửa trong app:** Mở tab **Tài khoản & Môi trường** trong `ComfyColab.app`, thẻ **Kiểm tra môi trường máy Mac** (`PreFlightService`) sẽ kiểm tra đủ 3 thành phần (`colab`, `~/.ssh/id_ed25519`, `~/.config/colab-cli/settings.json`). Miễn máy Mac đã cài sẵn `uv`, bạn chỉ cần bấm **"Cài đặt & sửa tự động"** để app tự cài `google-colab-cli`, tạo khóa Ed25519 và ghi `settings.json`.
 
 ---
 
 ## 🔐 Hướng Dẫn Đăng Nhập Google OAuth Lần Đầu
 
-### Cách 1: Thực hiện trực tiếp trong `ComfyColab.app` (Khuyên dùng)
+### Cách 1: Đăng nhập trực tiếp trong `ComfyColab.app` (Khuyên dùng)
 
-1. Mở `ComfyColab.app`, kiểm tra thẻ **Kiểm tra môi trường máy Mac** đã báo **Môi trường đã sẵn sàng**.
-2. Chọn loại GPU (ví dụ `T4`, `L4`, `A100`...) và bấm **"Khởi chạy GPU & ComfyUI"**.
-3. **Bước 1 — Xác thực tài khoản Google Colab (`AuthPromptSheet`):**
-   - Nếu máy chưa có phiên đăng nhập `colab-cli`, app sẽ tự mở trang Google OAuth (`accounts.google.com/o/oauth2/...` với `token_usage=remote`) trên trình duyệt và hiện cửa sổ **"Xác thực tài khoản Google Colab"**.
-   - Đăng nhập bằng tài khoản Google có Colab trả phí, đồng ý cấp quyền, sau đó **sao chép mã xác thực (authorization code)** và bấm **"Dán từ Clipboard"** ➔ **"Xác nhận mã"** ngay trong app.
-4. **Bước 2 — Cấp quyền gắn Google Drive (`colab drivemount`):**
-   - Sau khi cấp phát xong GPU VM, hộp thoại **"Cấp quyền gắn kết Google Drive"** (có đồng hồ đếm ngược **120 giây** để tránh treo tiến trình) sẽ hiển thị và mở tab xác thực Google Drive trên trình duyệt.
-   - Hoàn tất cấp quyền Drive trên trình duyệt, sau đó quay lại app bấm **"Tiếp tục"** (hoặc dán mã xác thực Drive nếu trình duyệt trả về mã).
-5. Khi Drive `MyDrive/ComfyUI_Data/` gắn xong, app tự đồng bộ và khởi động ComfyUI headless qua SSH, rồi mở ComfyUI ở `http://127.0.0.1:8188`.
+1. Mở `ComfyColab.app` và chuyển sang tab **Tài khoản & Môi trường** ở thanh bên.
+2. Đảm bảo thẻ **Kiểm tra môi trường máy Mac** đã báo **Môi trường đã sẵn sàng**.
+3. Trong thẻ **Tài khoản Google Colab**, bấm **"Đăng nhập Google Colab"** (`colab whoami`):
+   - App sẽ tự mở trang Google OAuth (`accounts.google.com/o/oauth2/...` với `token_usage=remote`) trên trình duyệt và hiện hộp thoại hướng dẫn 3 bước.
+   - Đăng nhập tài khoản Google có Colab trả phí, **sao chép mã xác thực**, rồi bấm **"Dán từ Clipboard"** ➔ **"Xác nhận mã"**.
+   - Token OAuth được `google-colab-cli` lưu an toàn trong **macOS Keychain** (`google-colab-cli` / `oauth_token`), giúp phát hiện phiên đang chạy (`Re-attach`) và dừng GPU mượt mà.
+4. Quay lại **Tổng quan phiên**, chọn GPU (`T4`, `L4`, `A100`, `H100`...) và bấm **"Khởi chạy GPU & ComfyUI"**; khi máy chủ Colab yêu cầu gắn Google Drive (`colab drivemount`), làm theo hộp thoại đếm ngược **120 giây** rồi bấm **"Tiếp tục"**.
 
 ### Cách 2: Đăng nhập trước bằng Terminal (Tùy chọn)
 
-Nếu muốn hoàn tất Google OAuth trước khi mở app:
-
 ```bash
-colab sessions
+colab whoami
 ```
 
-Làm theo liên kết Google OAuth hiện trên terminal để đăng nhập 1 lần (lệnh sẽ liệt kê phiên đang chạy hoặc báo `No active sessions found` sau khi xác thực xong).
+Làm theo liên kết Google OAuth hiện trên terminal để đăng nhập 1 lần (sau khi xong lệnh sẽ in `Email:` và thời hạn token).
 
 ---
 
-## 📦 Build, Đóng Gói & Chạy `ComfyColab.app`
+## 📦 Build, XcodeGen, Đóng Gói `.dmg` & Chạy `ComfyColab.app`
+
+### Build `.app` hoặc đóng gói trình cài đặt `.dmg`
 
 ```bash
 cd v2-macos-app/macos/ComfyColab
-bash scripts/build_app.sh
+bash scripts/build_app.sh      # Tạo build/ComfyColab.app (Release qua XcodeGen + xcodebuild)
+bash scripts/build_dmg.sh      # Tạo và kiểm chứng build/ComfyColab-2.0.0-macOS.dmg
 open build/ComfyColab.app
 ```
 
-Script `scripts/build_app.sh` sẽ tự động:
-1. Build bản release (`swift build -c release`) và tự nhận diện đường dẫn binary theo kiến trúc (`arm64` / `x86_64`).
-2. Tạo gói `build/ComfyColab.app/Contents/{MacOS,Resources}`, chép `Info.plist`, tạo `PkgInfo` (`APPL????`).
-3. Ký ad-hoc không bật App Sandbox với `Sources/ComfyColabApp/Resources/ComfyColab.entitlements` (`com.apple.security.app-sandbox = false`) và kiểm tra chữ ký bằng `codesign --verify --verbose=2`.
+Script `scripts/build_app.sh` và `scripts/build_dmg.sh` sẽ tự động:
+1. Sinh dự án Xcode từ [project.yml](macos/ComfyColab/project.yml) bằng `xcodegen generate` (tích hợp `ComfyColabCore.framework`, `AppIcon.appiconset`, `Info.plist`, `ComfyColab.entitlements`).
+2. Build cấu hình **Release** bằng `xcodebuild` (`SWIFT_STRICT_CONCURRENCY = complete`) vào `build/ComfyColab.app` (hoặc fallback sang `swift build -c release` nếu máy không có `xcodebuild`).
+3. Ký ad-hoc không bật App Sandbox cho cả `ComfyColabCore.framework` và `ComfyColab.app` (`com.apple.security.app-sandbox = false`), kiểm tra `codesign --verify --deep --strict`.
+4. (`build_dmg.sh`) Đóng gói `build/ComfyColab-2.0.0-macOS.dmg` kèm liên kết `/Applications`, kiểm tra toàn vẹn bằng `hdiutil verify`, mount thử và xác thực chữ ký trong ảnh đĩa.
+
+### Mở & Phát Triển Trực Tiếp Trong Xcode
+
+```bash
+cd v2-macos-app/macos/ComfyColab
+xcodegen generate
+open ComfyColab.xcodeproj
+```
 
 ### Lưu Ý Gatekeeper (Non-Sandbox & Ad-Hoc Signature)
 
@@ -113,12 +121,14 @@ python3 -m unittest discover -s tests -v
 bash -n scripts/remote_bootstrap.sh
 ```
 
-### Kiểm thử Swift Core, Build & Ký Bundle (`ComfyColab.app`)
+### Kiểm thử Swift Core, Build Xcode & Đóng gói `.app` / `.dmg`
 ```bash
 cd v2-macos-app/macos/ComfyColab
-swift test
-bash -n scripts/build_app.sh
-bash scripts/build_app.sh
+swift test -Xswiftc -strict-concurrency=complete
+xcodegen generate
+bash -n scripts/install_colab_cli.sh scripts/build_app.sh scripts/build_dmg.sh
+bash scripts/build_dmg.sh
+codesign --verify --deep --strict --verbose=2 build/ComfyColab.app
 codesign -dv --entitlements :- build/ComfyColab.app
 ```
 
@@ -137,15 +147,16 @@ python3 -m unittest discover -s tests -v
 - **Design & Localization:** Dark-Mode-only Apple HIG Liquid Glass (`NSAppearanceNameDarkAqua`), using native Liquid Glass APIs on **macOS 26+** with `.ultraThinMaterial` smoked dark fallback on **macOS 14–15** and full Accessibility support (*Reduce Transparency* / *Reduce Motion*). **Vietnamese (`AppLanguage.vi`)** is the default UI language, switchable to **English** in Settings (`Cmd+,`).
 - **Paid Colab Tier Required:** `google-colab-cli` remote SSH (`colab ssh`) requires **Google Colab Pro**, **Colab Pro+**, or **Pay-as-you-go Compute Units**. Free-tier accounts are unsupported and rejected by the Colab backend (`HTTP 403` / quota/entitlement error).
 - **Prerequisites:** macOS 14+, Swift 5.9+, `uv` (`brew install uv`), `google-colab-cli==0.8.1` (`uv tool install google-colab-cli`), `~/.ssh/id_ed25519` (`0700`/`0600`), and `~/.config/colab-cli/settings.json` with `"enable_update_check": false` (auto-checkable and 1-click fixable in the app's Pre-Flight card once `uv` is installed).
-- **First-Time Google OAuth & Drive Auth:** Run `colab sessions` in Terminal beforehand or click **Start GPU & ComfyUI** in the app—the in-app `AuthPromptSheet` automatically opens Google OAuth (`token_usage=remote`) for pasting the authorization code, followed by the 120s-bounded Google Drive mount permission flow (`colab drivemount`).
-- **Build, Sign & Gatekeeper:**
+- **First-Time Google OAuth & Drive Auth:** Use the in-app **Account & Environment** sidebar tab (`Đăng nhập Google Colab` / `colab whoami`) or run `colab whoami` in Terminal beforehand. The in-app `AuthPromptSheet` automatically opens Google OAuth (`token_usage=remote`) for pasting the authorization code (stored in macOS Keychain by `google-colab-cli`), followed by the 120s-bounded Google Drive mount permission flow (`colab drivemount`) when starting a GPU session.
+- **XcodeGen, Build, `.dmg` Packaging & Gatekeeper:**
   ```bash
   cd v2-macos-app/macos/ComfyColab
-  bash scripts/build_app.sh
+  xcodegen generate          # Optional: opens ComfyColab.xcodeproj in Xcode
+  bash scripts/build_dmg.sh  # Builds Release .app + build/ComfyColab-2.0.0-macOS.dmg
   open build/ComfyColab.app
   ```
-  The bundle is ad-hoc signed without App Sandbox (`com.apple.security.app-sandbox = false`). If macOS Gatekeeper blocks launch after downloading, use **Right-click → Open** or run `xattr -cr build/ComfyColab.app`.
-- **Verification:** Run `python3 -m unittest discover -s tests -v` and `bash -n scripts/remote_bootstrap.sh` in `v2-macos-app/`, plus `swift test` and `codesign -dv --entitlements :- build/ComfyColab.app` in `v2-macos-app/macos/ComfyColab/`.
+  The app bundle embeds `ComfyColabCore.framework`, `AppIcon.appiconset`, and is ad-hoc signed without App Sandbox (`com.apple.security.app-sandbox = false`). If macOS Gatekeeper blocks launch after downloading, use **Right-click → Open** or run `xattr -cr build/ComfyColab.app`.
+- **Verification:** Run `python3 -m unittest discover -s tests -v` and `bash -n scripts/remote_bootstrap.sh` in `v2-macos-app/`, plus `swift test -Xswiftc -strict-concurrency=complete`, `bash scripts/build_dmg.sh`, `codesign --verify --deep --strict --verbose=2 build/ComfyColab.app`, and `codesign -dv --entitlements :- build/ComfyColab.app` in `v2-macos-app/macos/ComfyColab/`.
 
 ---
 

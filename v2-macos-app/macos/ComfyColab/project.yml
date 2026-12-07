@@ -1,0 +1,80 @@
+name: ComfyColab
+options:
+  bundleIdPrefix: com.comfycolab
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    ENABLE_HARDENED_RUNTIME: NO
+
+targets:
+  ComfyColabCore:
+    type: framework
+    platform: macOS
+    sources:
+      - path: Sources/ComfyColabCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.comfycolab.core
+        PRODUCT_NAME: ComfyColabCore
+        DEFINES_MODULE: YES
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+
+  ComfyColab:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/ComfyColabApp
+        excludes:
+          - Resources/Info.plist
+          - Resources/ComfyColab.entitlements
+    dependencies:
+      - target: ComfyColabCore
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.comfycolab.macos
+        PRODUCT_NAME: ComfyColab
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Sources/ComfyColabApp/Resources/Info.plist
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/../Frameworks"
+        CODE_SIGN_ENTITLEMENTS: Sources/ComfyColabApp/Resources/ComfyColab.entitlements
+
+  ComfyColabCoreTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/ComfyColabCoreTests
+    dependencies:
+      - target: ComfyColabCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.comfycolab.core.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  ComfyColab:
+    build:
+      targets:
+        ComfyColab: all
+        ComfyColabCore: all
+        ComfyColabCoreTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - name: ComfyColabCoreTests

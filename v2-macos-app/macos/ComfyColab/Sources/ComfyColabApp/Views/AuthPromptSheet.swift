@@ -31,7 +31,10 @@ struct AuthPromptSheet: View {
     let presentation: AuthPromptPresentation
     @ObservedObject var orchestrator: ColabOrchestrator
 
+    var onCancel: (() -> Void)? = nil
+
     @State private var authCodeInput: String = ""
+    @State private var isSubmitting: Bool = false
     @FocusState private var isCodeFieldFocused: Bool
 
     private var language: AppLanguage {
@@ -48,19 +51,21 @@ struct AuthPromptSheet: View {
                 footerActionsView
             }
             .padding(24)
-            .liquidGlassCard(cornerRadius: 22, tint: LiquidGlassPalette.amberAccent)
+            .elevatedCard(cornerRadius: 22, tint: LiquidGlassPalette.amberAccent)
             .padding(20)
         }
-        .frame(width: 520)
+        .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(true)
         .onAppear {
             authCodeInput = ""
+            isSubmitting = false
             isCodeFieldFocused = true
         }
         .onChange(of: presentation.id) { _, _ in
             authCodeInput = ""
+            isSubmitting = false
             isCodeFieldFocused = true
         }
     }
@@ -119,10 +124,24 @@ struct AuthPromptSheet: View {
     @ViewBuilder
     private var instructionAndInputView: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(instructionText)
-                .font(.system(size: 13))
-                .foregroundStyle(LiquidGlassPalette.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
+            if case .colabOAuth = presentation {
+                VStack(alignment: .leading, spacing: 6) {
+                    oauthStepRow(number: "1", text: AppStrings.text(.authStep1, language: language))
+                    oauthStepRow(number: "2", text: AppStrings.text(.authStep2, language: language))
+                    oauthStepRow(number: "3", text: AppStrings.text(.authStep3, language: language))
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    Color.white.opacity(0.04),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+            } else {
+                Text(instructionText)
+                    .font(.system(size: 13))
+                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if let authURL {
                 HStack(spacing: 10) {
@@ -172,6 +191,7 @@ struct AuthPromptSheet: View {
                                 .strokeBorder(LiquidGlassPalette.hairlineHighContrast, lineWidth: 1)
                         )
                         .focused($isCodeFieldFocused)
+                        .disabled(isSubmitting)
                         .onSubmit {
                             submitIfReady()
                         }
@@ -187,6 +207,7 @@ struct AuthPromptSheet: View {
                         )
                     }
                     .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.indigoAccent)
+                    .disabled(isSubmitting)
                 }
             }
 
@@ -203,8 +224,12 @@ struct AuthPromptSheet: View {
         LiquidGlassContainer(spacing: 10) {
             HStack {
                 Button {
-                    Task {
-                        await orchestrator.stopSession()
+                    if let onCancel {
+                        onCancel()
+                    } else if orchestrator.isSigningIn {
+                        Task { await orchestrator.cancelColabSignIn() }
+                    } else {
+                        Task { await orchestrator.stopSession() }
                     }
                 } label: {
                     Text(AppStrings.text(.cancelButton, language: language))
@@ -217,10 +242,20 @@ struct AuthPromptSheet: View {
                 Button {
                     submitIfReady()
                 } label: {
-                    Text(primarySubmitTitle)
+                    HStack(spacing: 6) {
+                        if isSubmitting {
+                            ProgressView()
+                                .controlSize(.mini)
+                        }
+                        Text(
+                            isSubmitting
+                                ? AppStrings.text(.authSubmittingButton, language: language)
+                                : primarySubmitTitle
+                        )
+                    }
                 }
                 .liquidGlassButton(prominent: true, tint: LiquidGlassPalette.emeraldAccent)
-                .disabled(isSubmitDisabled)
+                .disabled(isSubmitDisabled || isSubmitting)
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -300,8 +335,24 @@ struct AuthPromptSheet: View {
         requiresTextCodeInput && trimmedInput.isEmpty
     }
 
+    private func oauthStepRow(number: String, text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(number)
+                .font(.system(size: 10.5, weight: .bold).monospacedDigit())
+                .foregroundStyle(LiquidGlassPalette.amberAccent)
+                .frame(width: 18, height: 18)
+                .background(LiquidGlassPalette.amberAccent.opacity(0.16), in: Circle())
+
+            Text(text)
+                .font(.system(size: 12))
+                .foregroundStyle(LiquidGlassPalette.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private func submitIfReady() {
-        guard !isSubmitDisabled else { return }
+        guard !isSubmitDisabled, !isSubmitting else { return }
+        isSubmitting = true
         if requiresTextCodeInput {
             orchestrator.submitAuthInput(trimmedInput)
         } else {
@@ -309,3 +360,19 @@ struct AuthPromptSheet: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Colab OAuth Sheet") {
+    AuthPromptSheet(
+        presentation: .colabOAuth(
+            authURL: URL(string: "https://accounts.google.com/o/oauth2/auth?client_id=764&token_usage=remote")
+        ),
+        orchestrator: ColabOrchestrator(
+            settings: .default,
+            autoOpenBrowserOnReady: false
+        ),
+        onCancel: {}
+    )
+    .preferredColorScheme(.dark)
+}
+#endif
