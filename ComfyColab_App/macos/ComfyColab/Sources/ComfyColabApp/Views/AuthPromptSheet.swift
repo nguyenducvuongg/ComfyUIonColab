@@ -45,13 +45,12 @@ struct AuthPromptSheet: View {
         ZStack {
             LiquidGlassCanvasBackdrop(accentColor: LiquidGlassPalette.amberAccent)
 
-            VStack(alignment: .leading, spacing: 18) {
+            FLXCard {
                 headerView
                 instructionAndInputView
                 footerActionsView
             }
-            .padding(24)
-            .elevatedCard(cornerRadius: 22, tint: LiquidGlassPalette.amberAccent)
+            .flxCardStyle(FLXComfyCardStyle(tint: LiquidGlassPalette.amberAccent, padding: 24, spacing: 18))
             .padding(20)
         }
         .frame(width: 560)
@@ -102,21 +101,23 @@ struct AuthPromptSheet: View {
         TimelineView(.periodic(from: .now, by: 0.5)) { context in
             let remaining = max(0, deadline.timeIntervalSince(context.date))
             let ratio = max(0, min(1, remaining / 120.0))
-            let urgencyColor = remaining <= 30 ? LiquidGlassPalette.redAccent : LiquidGlassPalette.amberAccent
 
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Text(AppStrings.text(.driveAuthCountdownLabel, language: language))
                         .font(.system(size: 12))
                         .foregroundStyle(LiquidGlassPalette.textSecondary)
-                    Text(LiquidGlassFormatters.formatDuration(remaining))
-                        .font(.system(size: 12, weight: .bold).monospacedDigit())
-                        .foregroundStyle(urgencyColor)
+                    FLXBadge(
+                        LiquidGlassFormatters.formatDuration(remaining),
+                        variant: remaining <= 30 ? .destructive : .secondary
+                    )
+                    .monospacedDigit()
                 }
 
-                ProgressView(value: ratio)
-                    .tint(urgencyColor)
-                    .controlSize(.small)
+                FLXProgressView(
+                    value: ratio,
+                    variant: remaining <= 30 ? .destructive : .primary
+                )
             }
         }
     }
@@ -125,17 +126,11 @@ struct AuthPromptSheet: View {
     private var instructionAndInputView: some View {
         VStack(alignment: .leading, spacing: 12) {
             if case .colabOAuth = presentation {
-                VStack(alignment: .leading, spacing: 6) {
+                FLXItemGroup {
                     oauthStepRow(number: "1", text: AppStrings.text(.authStep1, language: language))
                     oauthStepRow(number: "2", text: AppStrings.text(.authStep2, language: language))
                     oauthStepRow(number: "3", text: AppStrings.text(.authStep3, language: language))
                 }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    Color.white.opacity(0.04),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                )
             } else {
                 Text(instructionText)
                     .font(.system(size: 13))
@@ -152,15 +147,14 @@ struct AuthPromptSheet: View {
                         .truncationMode(.middle)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Button {
+                    FLXButton(
+                        AppStrings.text(.colabAuthOpenBrowser, language: language),
+                        systemImage: "arrow.up.right.square",
+                        variant: .secondary
+                    ) {
                         NSWorkspace.shared.open(authURL)
-                    } label: {
-                        Label(
-                            AppStrings.text(.colabAuthOpenBrowser, language: language),
-                            systemImage: "arrow.up.right.square"
-                        )
                     }
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
+                    .controlSize(.small)
                 }
                 .padding(10)
                 .background(LiquidGlassPalette.consoleBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -175,39 +169,27 @@ struct AuthPromptSheet: View {
             }
 
             if requiresTextCodeInput {
-                HStack(spacing: 8) {
-                    TextField(codePlaceholder, text: $authCodeInput)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 13, design: .monospaced))
-                        .foregroundStyle(LiquidGlassPalette.textPrimary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(
-                            LiquidGlassPalette.consoleBackground,
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(LiquidGlassPalette.hairlineHighContrast, lineWidth: 1)
-                        )
-                        .focused($isCodeFieldFocused)
-                        .disabled(isSubmitting)
-                        .onSubmit {
-                            submitIfReady()
-                        }
-
-                    Button {
-                        if let pasted = NSPasteboard.general.string(forType: .string) {
-                            authCodeInput = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
-                        }
-                    } label: {
-                        Label(
+                FLXTextFieldGroup(codePlaceholder, text: $authCodeInput) {
+                    EmptyView()
+                } trailing: {
+                    FLXTextFieldGroupAddon {
+                        FLXButton(
                             AppStrings.text(.colabAuthPasteButton, language: language),
-                            systemImage: "doc.on.clipboard"
-                        )
+                            systemImage: "doc.on.clipboard",
+                            variant: .ghost
+                        ) {
+                            if let pasted = NSPasteboard.general.string(forType: .string) {
+                                authCodeInput = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+                            }
+                        }
+                        .controlSize(.small)
+                        .disabled(isSubmitting)
                     }
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.indigoAccent)
-                    .disabled(isSubmitting)
+                }
+                .focused($isCodeFieldFocused)
+                .disabled(isSubmitting)
+                .onSubmit {
+                    submitIfReady()
                 }
             }
 
@@ -223,7 +205,11 @@ struct AuthPromptSheet: View {
     private var footerActionsView: some View {
         LiquidGlassContainer(spacing: 10) {
             HStack {
-                Button {
+                FLXButton(
+                    AppStrings.text(.cancelButton, language: language),
+                    role: .destructive,
+                    variant: .outline
+                ) {
                     if let onCancel {
                         onCancel()
                     } else if orchestrator.isSigningIn {
@@ -231,20 +217,17 @@ struct AuthPromptSheet: View {
                     } else {
                         Task { await orchestrator.stopSession() }
                     }
-                } label: {
-                    Text(AppStrings.text(.cancelButton, language: language))
                 }
-                .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.redAccent)
                 .keyboardShortcut(.cancelAction)
 
                 Spacer()
 
-                Button {
+                FLXButton(variant: .primary) {
                     submitIfReady()
                 } label: {
                     HStack(spacing: 6) {
                         if isSubmitting {
-                            ProgressView()
+                            FLXProgressView()
                                 .controlSize(.mini)
                         }
                         Text(
@@ -254,7 +237,6 @@ struct AuthPromptSheet: View {
                         )
                     }
                 }
-                .liquidGlassButton(prominent: true, tint: LiquidGlassPalette.emeraldAccent)
                 .disabled(isSubmitDisabled || isSubmitting)
                 .keyboardShortcut(.defaultAction)
             }
@@ -336,17 +318,20 @@ struct AuthPromptSheet: View {
     }
 
     private func oauthStepRow(number: String, text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text(number)
-                .font(.system(size: 10.5, weight: .bold).monospacedDigit())
-                .foregroundStyle(LiquidGlassPalette.amberAccent)
-                .frame(width: 18, height: 18)
-                .background(LiquidGlassPalette.amberAccent.opacity(0.16), in: Circle())
-
-            Text(text)
-                .font(.system(size: 12))
-                .foregroundStyle(LiquidGlassPalette.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
+        FLXItem(variant: .muted, size: .extraSmall) {
+            FLXItemMedia {
+                Text(number)
+                    .font(.system(size: 10.5, weight: .bold).monospacedDigit())
+                    .foregroundStyle(LiquidGlassPalette.amberAccent)
+                    .frame(width: 20, height: 20)
+                    .background(LiquidGlassPalette.amberAccent.opacity(0.16), in: Circle())
+            }
+            FLXItemContent {
+                Text(text)
+                    .font(.system(size: 12))
+                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -373,6 +358,7 @@ struct AuthPromptSheet: View {
         ),
         onCancel: {}
     )
+    .flxTheme(.comfyColab)
     .preferredColorScheme(.dark)
 }
 #endif

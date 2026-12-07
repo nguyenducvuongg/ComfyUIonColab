@@ -39,102 +39,99 @@ struct AccountSetupView: View {
 
     private var googleAccountCard: some View {
         let tint = authTintColor
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Label(
-                        AppStrings.text(.accountSectionTitle, language: language),
-                        systemImage: "person.crop.circle.badge.checkmark"
-                    )
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(LiquidGlassPalette.textPrimary)
-
-                    Text(AppStrings.text(.accountSectionSubtitle, language: language))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(LiquidGlassPalette.textSecondary)
-                }
-
-                Spacer()
-
-                authStatusBadge
-            }
-
-            Divider()
-                .overlay(LiquidGlassPalette.borderSubtle)
-
-            authDetailBody
-
-            HStack(spacing: 10) {
-                if orchestrator.isSigningIn {
-                    Button {
-                        Task { await orchestrator.cancelColabSignIn() }
-                    } label: {
-                        Label(
-                            AppStrings.text(.accountCancelSignInButton, language: language),
-                            systemImage: "xmark.circle"
-                        )
+        return FLXCard {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 12) {
+                    if case .signedIn(let email, _, _, _) = orchestrator.authStatus {
+                        FLXAvatar(size: .medium) {
+                            FLXAvatarFallback(email.emailInitials)
+                        }
                     }
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.redAccent)
-                } else if orchestrator.authStatus.isSignedIn {
-                    Button {
-                        Task { await orchestrator.refreshAuthStatus() }
-                    } label: {
-                        Label(
-                            AppStrings.text(.accountRefreshButton, language: language),
-                            systemImage: "arrow.clockwise"
-                        )
-                    }
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
 
-                    Button {
-                        Task { await orchestrator.addAnotherAccount() }
-                    } label: {
+                    VStack(alignment: .leading, spacing: 3) {
                         Label(
-                            AppStrings.text(.accountAddAnotherButton, language: language),
-                            systemImage: "person.badge.plus"
+                            AppStrings.text(.accountSectionTitle, language: language),
+                            systemImage: "person.crop.circle.badge.checkmark"
                         )
+                        .flxFont(.headline, weight: .semibold)
+                        .foregroundStyle(LiquidGlassPalette.textPrimary)
+
+                        Text(AppStrings.text(.accountSectionSubtitle, language: language))
+                            .flxFont(.subheadline)
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
                     }
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.indigoAccent)
-                    .disabled(isBusyWithRuntime || orchestrator.isSwitchingAccount || report.colabBinaryURL == nil)
 
                     Spacer()
 
-                    Button {
-                        Task { await orchestrator.signOutOfColab() }
-                    } label: {
-                        Label(
-                            AppStrings.text(.accountSignOutButton, language: language),
-                            systemImage: "rectangle.portrait.and.arrow.right"
-                        )
-                    }
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.redAccent)
-                    .disabled(isBusyWithRuntime || orchestrator.isSwitchingAccount)
-                } else {
-                    Button {
-                        Task { await orchestrator.signInToColab() }
-                    } label: {
-                        Label(
-                            AppStrings.text(.accountSignInButton, language: language),
-                            systemImage: "person.badge.key.fill"
-                        )
-                    }
-                    .liquidGlassButton(prominent: true, tint: LiquidGlassPalette.indigoAccent)
-                    .disabled(report.colabBinaryURL == nil || isBusyWithRuntime)
+                    authStatusBadge
+                }
 
-                    Button {
-                        Task { await orchestrator.refreshAuthStatus() }
-                    } label: {
-                        Label(
+                Divider()
+                    .overlay(LiquidGlassPalette.borderSubtle)
+
+                authDetailBody
+
+                HStack(spacing: 10) {
+                    if orchestrator.isSigningIn {
+                        FLXButton(
+                            AppStrings.text(.accountCancelSignInButton, language: language),
+                            systemImage: "xmark.circle",
+                            role: .destructive,
+                            variant: .outline
+                        ) {
+                            Task { await orchestrator.cancelColabSignIn() }
+                        }
+                    } else if orchestrator.authStatus.isSignedIn {
+                        FLXButton(
                             AppStrings.text(.accountRefreshButton, language: language),
-                            systemImage: "arrow.clockwise"
-                        )
+                            systemImage: "arrow.clockwise",
+                            variant: .secondary
+                        ) {
+                            Task { await orchestrator.refreshAuthStatus() }
+                        }
+
+                        FLXButton(
+                            AppStrings.text(.accountAddAnotherButton, language: language),
+                            systemImage: "person.badge.plus",
+                            variant: .outline
+                        ) {
+                            Task { await orchestrator.addAnotherAccount() }
+                        }
+                        .disabled(isBusyWithRuntime || orchestrator.isSwitchingAccount || report.colabBinaryURL == nil)
+
+                        Spacer()
+
+                        FLXButton(
+                            AppStrings.text(.accountSignOutButton, language: language),
+                            systemImage: "rectangle.portrait.and.arrow.right",
+                            role: .destructive,
+                            variant: .outline
+                        ) {
+                            Task { await orchestrator.signOutOfColab() }
+                        }
+                        .disabled(isBusyWithRuntime || orchestrator.isSwitchingAccount)
+                    } else {
+                        FLXButton(
+                            AppStrings.text(.accountSignInButton, language: language),
+                            systemImage: "person.badge.key.fill",
+                            variant: .primary
+                        ) {
+                            Task { await orchestrator.signInToColab() }
+                        }
+                        .disabled(report.colabBinaryURL == nil || isBusyWithRuntime)
+
+                        FLXButton(
+                            AppStrings.text(.accountRefreshButton, language: language),
+                            systemImage: "arrow.clockwise",
+                            variant: .secondary
+                        ) {
+                            Task { await orchestrator.refreshAuthStatus() }
+                        }
                     }
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
                 }
             }
         }
-        .padding(18)
-        .elevatedCard(cornerRadius: 16, tint: tint)
+        .flxCardStyle(FLXComfyCardStyle(tint: tint, padding: 18))
     }
 
     private var authTintColor: Color {
@@ -150,39 +147,22 @@ struct AccountSetupView: View {
         }
     }
 
+    @ViewBuilder
     private var authStatusBadge: some View {
-        let title: String
-        let symbol: String
         switch orchestrator.authStatus {
         case .signedIn:
-            title = AppStrings.text(.accountSignedInBadge, language: language)
-            symbol = "checkmark.circle.fill"
+            FLXBadge(AppStrings.text(.accountSignedInBadge, language: language), variant: .primary)
         case .checking:
-            title = AppStrings.text(.accountCheckingBadge, language: language)
-            symbol = "hourglass"
-        case .signedOut, .unknown:
-            title = AppStrings.text(.accountSignedOutBadge, language: language)
-            symbol = "exclamationmark.circle.fill"
-        case .error:
-            title = AppStrings.text(.statusError, language: language)
-            symbol = "exclamationmark.triangle.fill"
-        }
-
-        return HStack(spacing: 6) {
-            if case .checking = orchestrator.authStatus {
-                ProgressView()
+            HStack(spacing: 6) {
+                FLXProgressView()
                     .controlSize(.mini)
-            } else {
-                Image(systemName: symbol)
-                    .font(.system(size: 11.5, weight: .semibold))
+                FLXBadge(AppStrings.text(.accountCheckingBadge, language: language), variant: .secondary)
             }
-            Text(title)
-                .font(.system(size: 11.5, weight: .semibold))
+        case .signedOut, .unknown:
+            FLXBadge(AppStrings.text(.accountSignedOutBadge, language: language), variant: .secondary)
+        case .error:
+            FLXBadge(AppStrings.text(.statusError, language: language), variant: .destructive)
         }
-        .foregroundStyle(authTintColor)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .liquidGlassPill(tint: authTintColor)
     }
 
     @ViewBuilder
@@ -220,12 +200,11 @@ struct AccountSetupView: View {
             }
 
         case .checking:
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text(AppStrings.text(.accountCheckingBadge, language: language))
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(LiquidGlassPalette.textSecondary)
+            VStack(alignment: .leading, spacing: 8) {
+                FLXSkeleton()
+                    .frame(width: 240, height: 14)
+                FLXSkeleton()
+                    .frame(width: 170, height: 14)
             }
 
         case .error(let detail):
@@ -270,258 +249,253 @@ struct AccountSetupView: View {
 
     private var savedAccountsCard: some View {
         let canModifyAccounts = !isBusyWithRuntime && !orchestrator.isSigningIn && !orchestrator.isSwitchingAccount
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Label(
-                        AppStrings.text(.accountSavedListTitle, language: language),
-                        systemImage: "person.2.circle.fill"
-                    )
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+        return FLXCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label(
+                            AppStrings.text(.accountSavedListTitle, language: language),
+                            systemImage: "person.2.circle.fill"
+                        )
+                        .flxFont(.headline, weight: .semibold)
+                        .foregroundStyle(LiquidGlassPalette.textPrimary)
 
-                    Text(AppStrings.text(.accountSavedListSubtitle, language: language))
-                        .font(.system(size: 12))
-                        .foregroundStyle(LiquidGlassPalette.textSecondary)
-                }
+                        Text(AppStrings.text(.accountSavedListSubtitle, language: language))
+                            .flxFont(.footnote)
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+                    }
 
-                Spacer()
+                    Spacer()
 
-                Button {
-                    Task { await orchestrator.addAnotherAccount() }
-                } label: {
-                    Label(
+                    FLXButton(
                         AppStrings.text(.accountAddAnotherButton, language: language),
-                        systemImage: "person.badge.plus"
+                        systemImage: "person.badge.plus",
+                        variant: .outline
+                    ) {
+                        Task { await orchestrator.addAnotherAccount() }
+                    }
+                    .controlSize(.small)
+                    .disabled(!canModifyAccounts || report.colabBinaryURL == nil)
+                }
+
+                if orchestrator.isSwitchingAccount {
+                    HStack(spacing: 8) {
+                        FLXProgressView()
+                            .controlSize(.small)
+                        Text(AppStrings.text(.accountSwitchingStatus, language: language))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(LiquidGlassPalette.cyanAccent)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        LiquidGlassPalette.cyanAccent.opacity(0.08),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                     )
                 }
-                .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.indigoAccent)
-                .disabled(!canModifyAccounts || report.colabBinaryURL == nil)
-            }
 
-            if orchestrator.isSwitchingAccount {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text(AppStrings.text(.accountSwitchingStatus, language: language))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(LiquidGlassPalette.cyanAccent)
+                if let errorMessage = orchestrator.accountActionError, !errorMessage.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(LiquidGlassPalette.redAccent)
+                        Text(errorMessage)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(LiquidGlassPalette.redAccent)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        LiquidGlassPalette.redAccent.opacity(0.10),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    LiquidGlassPalette.cyanAccent.opacity(0.08),
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                )
-            }
 
-            if let errorMessage = orchestrator.accountActionError, !errorMessage.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(LiquidGlassPalette.redAccent)
-                    Text(errorMessage)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(LiquidGlassPalette.redAccent)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    LiquidGlassPalette.redAccent.opacity(0.10),
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                )
-            }
-
-            if orchestrator.savedAccounts.isEmpty {
-                Text(AppStrings.text(.accountSavedEmptyHint, language: language))
-                    .font(.system(size: 12))
-                    .foregroundStyle(LiquidGlassPalette.textSecondary)
-                    .padding(.vertical, 4)
-            } else {
-                VStack(spacing: 8) {
-                    ForEach(orchestrator.savedAccounts) { account in
-                        let isActive = orchestrator.authStatus.email?
-                            .caseInsensitiveCompare(account.email) == .orderedSame
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 8) {
-                                    Text(account.email)
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(LiquidGlassPalette.textPrimary)
-
-                                    if isActive {
-                                        Text(AppStrings.text(.accountActiveBadge, language: language))
-                                            .font(.system(size: 10.5, weight: .semibold))
-                                            .foregroundStyle(LiquidGlassPalette.emeraldAccent)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 2)
-                                            .liquidGlassPill(tint: LiquidGlassPalette.emeraldAccent)
-                                    }
-                                }
-
-                                HStack(spacing: 8) {
-                                    if let balance = account.lastBalance {
-                                        Text(LiquidGlassFormatters.formatComputeUnits(balance))
-                                            .font(.system(size: 11, weight: .medium).monospacedDigit())
-                                            .foregroundStyle(LiquidGlassPalette.cyanAccent)
-                                    }
-                                    if let rate = account.lastUsageRatePerHour {
-                                        Text("· \(LiquidGlassFormatters.formatBurnRate(rate))")
-                                            .font(.system(size: 11).monospacedDigit())
-                                            .foregroundStyle(LiquidGlassPalette.textTertiary)
-                                    }
-                                    Text("· \(account.provider)")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(LiquidGlassPalette.textTertiary)
-                                }
+                if orchestrator.savedAccounts.isEmpty {
+                    FLXEmpty {
+                        FLXEmptyHeader {
+                            FLXEmptyMedia(variant: .icon) {
+                                Image(systemName: "person.2")
                             }
+                            FLXEmptyDescription(AppStrings.text(.accountSavedEmptyHint, language: language))
+                        }
+                    }
+                } else {
+                    FLXItemGroup {
+                        ForEach(orchestrator.savedAccounts) { account in
+                            let isActive = orchestrator.authStatus.email?
+                                .caseInsensitiveCompare(account.email) == .orderedSame
+                            FLXItem(variant: .muted, size: .small) {
+                                FLXItemMedia {
+                                    FLXAvatar(size: .small) {
+                                        FLXAvatarFallback(account.email.emailInitials)
+                                    }
+                                }
 
-                            Spacer()
+                                FLXItemContent {
+                                    HStack(spacing: 8) {
+                                        FLXItemTitle(account.email)
+                                        if isActive {
+                                            FLXBadge(AppStrings.text(.accountActiveBadge, language: language), variant: .primary)
+                                        }
+                                    }
 
-                            if !isActive {
-                                Button {
-                                    Task { await orchestrator.switchToAccount(account) }
-                                } label: {
-                                    Label(
-                                        AppStrings.text(.accountSwitchButton, language: language),
-                                        systemImage: "arrow.triangle.2.circlepath"
+                                    let subtitleParts: [String] = {
+                                        var parts: [String] = []
+                                        if let balance = account.lastBalance {
+                                            parts.append(LiquidGlassFormatters.formatComputeUnits(balance))
+                                        }
+                                        if let rate = account.lastUsageRatePerHour {
+                                            parts.append(LiquidGlassFormatters.formatBurnRate(rate))
+                                        }
+                                        parts.append(account.provider)
+                                        return parts
+                                    }()
+                                    FLXItemDescription(subtitleParts.joined(separator: " · "))
+                                }
+
+                                FLXItemActions {
+                                    if !isActive {
+                                        FLXButton(
+                                            AppStrings.text(.accountSwitchButton, language: language),
+                                            systemImage: "arrow.triangle.2.circlepath",
+                                            variant: .secondary
+                                        ) {
+                                            Task { await orchestrator.switchToAccount(account) }
+                                        }
+                                        .controlSize(.small)
+                                        .disabled(!canModifyAccounts)
+                                    }
+
+                                    FLXButton(
+                                        AppStrings.text(.accountRemoveButton, language: language),
+                                        systemImage: "trash",
+                                        role: .destructive,
+                                        variant: .outline
+                                    ) {
+                                        Task { await orchestrator.removeSavedAccount(account) }
+                                    }
+                                    .controlSize(.small)
+                                    .disabled(
+                                        orchestrator.isSwitchingAccount ||
+                                            (isActive && (isBusyWithRuntime || orchestrator.isSigningIn))
                                     )
                                 }
-                                .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
-                                .disabled(!canModifyAccounts)
                             }
-
-                            Button {
-                                Task { await orchestrator.removeSavedAccount(account) }
-                            } label: {
-                                Label(
-                                    AppStrings.text(.accountRemoveButton, language: language),
-                                    systemImage: "trash"
-                                )
-                            }
-                            .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.redAccent)
-                            .disabled(
-                                orchestrator.isSwitchingAccount ||
-                                    (isActive && (isBusyWithRuntime || orchestrator.isSigningIn))
-                            )
                         }
-                        .padding(10)
-                        .background(
-                            Color.white.opacity(isActive ? 0.06 : 0.04),
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        )
                     }
                 }
             }
         }
-        .padding(18)
-        .elevatedCard(cornerRadius: 16, tint: LiquidGlassPalette.indigoAccent)
+        .flxCardStyle(FLXComfyCardStyle(tint: LiquidGlassPalette.indigoAccent, padding: 18))
     }
 
     // MARK: - 2. Pre-Flight Environment Checks
 
     private var preFlightCard: some View {
         let cardTint = report.isReady ? LiquidGlassPalette.emeraldAccent : LiquidGlassPalette.amberAccent
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label(
-                    AppStrings.text(.preFlightTitle, language: language),
-                    systemImage: report.isReady ? "checkmark.shield.fill" : "wrench.and.screwdriver.fill"
-                )
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(LiquidGlassPalette.textPrimary)
+        return FLXCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label(
+                        AppStrings.text(.preFlightTitle, language: language),
+                        systemImage: report.isReady ? "checkmark.shield.fill" : "wrench.and.screwdriver.fill"
+                    )
+                    .flxFont(.headline, weight: .semibold)
+                    .foregroundStyle(LiquidGlassPalette.textPrimary)
 
-                Spacer()
+                    Spacer()
 
-                if !report.isReady {
-                    Button {
-                        runAutoFixEnvironment()
-                    } label: {
-                        HStack(spacing: 6) {
-                            if controller.isRepairingPreFlight {
-                                ProgressView().controlSize(.mini)
-                            }
-                            Text(
-                                AppStrings.text(
-                                    controller.isRepairingPreFlight ? .preFlightInstalling : .preFlightMissingAction,
-                                    language: language
+                    if !report.isReady {
+                        FLXButton(variant: .primary) {
+                            runAutoFixEnvironment()
+                        } label: {
+                            HStack(spacing: 6) {
+                                if controller.isRepairingPreFlight {
+                                    FLXProgressView().controlSize(.mini)
+                                }
+                                Text(
+                                    AppStrings.text(
+                                        controller.isRepairingPreFlight ? .preFlightInstalling : .preFlightMissingAction,
+                                        language: language
+                                    )
                                 )
-                            )
+                            }
+                        }
+                        .controlSize(.small)
+                        .disabled(controller.isRepairingPreFlight)
+                    } else {
+                        FLXBadge(AppStrings.text(.preFlightReady, language: language), variant: .secondary)
+                    }
+
+                    FLXButton(variant: .outline) {
+                        orchestrator.refreshPreFlight()
+                        Task { await orchestrator.refreshAuthStatus() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .controlSize(.small)
+                    .accessibilityLabel(AppStrings.text(.preFlightRefreshAction, language: language))
+                    .help(AppStrings.text(.preFlightRefreshAction, language: language))
+                }
+
+                Divider()
+                    .overlay(LiquidGlassPalette.borderSubtle)
+
+                FLXItemGroup {
+                    preFlightRow(
+                        isOK: report.colabBinaryURL != nil,
+                        title: AppStrings.text(.preFlightColabCLI, language: language),
+                        detail: report.colabBinaryURL?.path ?? report.uvBinaryURL.map { "uv: \($0.path)" },
+                        actionTitle: AppStrings.text(.preFlightInstallCLIShort, language: language),
+                        actionDisabled: controller.isRepairingPreFlight || report.uvBinaryURL == nil
+                    ) {
+                        Task {
+                            await controller.installColabCLIOnly()
+                            await orchestrator.refreshAuthStatus()
                         }
                     }
-                    .liquidGlassButton(prominent: true, tint: LiquidGlassPalette.amberAccent)
-                    .disabled(controller.isRepairingPreFlight)
-                } else {
-                    Text(AppStrings.text(.preFlightReady, language: language))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(LiquidGlassPalette.emeraldAccent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .liquidGlassPill(tint: LiquidGlassPalette.emeraldAccent)
+
+                    FLXItemSeparator()
+
+                    preFlightRow(
+                        isOK: report.hasSSHKey,
+                        title: AppStrings.text(.preFlightSSHKey, language: language),
+                        detail: "~/.ssh/id_ed25519",
+                        actionTitle: AppStrings.text(.preFlightGenerateSSHKey, language: language),
+                        actionDisabled: controller.isRepairingPreFlight
+                    ) {
+                        controller.generateSSHKeyOnly()
+                    }
+
+                    FLXItemSeparator()
+
+                    preFlightRow(
+                        isOK: report.updateCheckDisabled,
+                        title: AppStrings.text(.preFlightCLISettings, language: language),
+                        detail: "~/.config/colab-cli/settings.json",
+                        actionTitle: AppStrings.text(.preFlightApplyCLISettings, language: language),
+                        actionDisabled: controller.isRepairingPreFlight
+                    ) {
+                        controller.applyCLISettingsOnly()
+                    }
                 }
 
-                Button {
-                    orchestrator.refreshPreFlight()
-                    Task { await orchestrator.refreshAuthStatus() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
+                if let errorText = controller.preFlightActionError {
+                    Text(errorText)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(LiquidGlassPalette.redAccent)
                 }
-                .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.slateAccent)
-                .accessibilityLabel(AppStrings.text(.preFlightRefreshAction, language: language))
-                .help(AppStrings.text(.preFlightRefreshAction, language: language))
-            }
 
-            Divider()
-                .overlay(LiquidGlassPalette.borderSubtle)
-
-            preFlightRow(
-                isOK: report.colabBinaryURL != nil,
-                title: AppStrings.text(.preFlightColabCLI, language: language),
-                detail: report.colabBinaryURL?.path ?? report.uvBinaryURL.map { "uv: \($0.path)" },
-                actionTitle: AppStrings.text(.preFlightInstallCLIShort, language: language),
-                actionDisabled: controller.isRepairingPreFlight || report.uvBinaryURL == nil
-            ) {
-                Task {
-                    await controller.installColabCLIOnly()
-                    await orchestrator.refreshAuthStatus()
+                if report.colabBinaryURL == nil && report.uvBinaryURL == nil {
+                    Text(AppStrings.text(.preFlightUvMissingHint, language: language))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(LiquidGlassPalette.amberAccent)
                 }
-            }
-
-            preFlightRow(
-                isOK: report.hasSSHKey,
-                title: AppStrings.text(.preFlightSSHKey, language: language),
-                detail: "~/.ssh/id_ed25519",
-                actionTitle: AppStrings.text(.preFlightGenerateSSHKey, language: language),
-                actionDisabled: controller.isRepairingPreFlight
-            ) {
-                controller.generateSSHKeyOnly()
-            }
-
-            preFlightRow(
-                isOK: report.updateCheckDisabled,
-                title: AppStrings.text(.preFlightCLISettings, language: language),
-                detail: "~/.config/colab-cli/settings.json",
-                actionTitle: AppStrings.text(.preFlightApplyCLISettings, language: language),
-                actionDisabled: controller.isRepairingPreFlight
-            ) {
-                controller.applyCLISettingsOnly()
-            }
-
-            if let errorText = controller.preFlightActionError {
-                Text(errorText)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(LiquidGlassPalette.redAccent)
-            }
-
-            if report.colabBinaryURL == nil && report.uvBinaryURL == nil {
-                Text(AppStrings.text(.preFlightUvMissingHint, language: language))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(LiquidGlassPalette.amberAccent)
             }
         }
-        .padding(18)
-        .elevatedCard(cornerRadius: 16, tint: cardTint)
+        .flxCardStyle(FLXComfyCardStyle(tint: cardTint, padding: 18))
     }
 
     private func preFlightRow(
@@ -532,129 +506,116 @@ struct AccountSetupView: View {
         actionDisabled: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: isOK ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .font(.system(size: 14))
-                .foregroundStyle(isOK ? LiquidGlassPalette.emeraldAccent : LiquidGlassPalette.amberAccent)
+        FLXItem(size: .extraSmall) {
+            FLXItemMedia {
+                Image(systemName: isOK ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(isOK ? LiquidGlassPalette.emeraldAccent : LiquidGlassPalette.amberAccent)
+            }
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+            FLXItemContent {
+                FLXItemTitle(title)
                 if let detail {
-                    Text(detail)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(LiquidGlassPalette.textTertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    FLXItemDescription(detail)
                 }
             }
 
-            Spacer()
-
             if !isOK {
-                Button(actionTitle, action: action)
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.amberAccent)
-                    .disabled(actionDisabled)
+                FLXItemActions {
+                    FLXButton(actionTitle, variant: .outline, action: action)
+                        .controlSize(.small)
+                        .disabled(actionDisabled)
+                }
             }
         }
-        .padding(.vertical, 2)
     }
 
     // MARK: - 3. Active Remote Sessions
 
     private var activeSessionsCard: some View {
         let hasSessions = !orchestrator.existingSessions.isEmpty
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label(
-                    AppStrings.text(.accountSessionsCardTitle, language: language),
-                    systemImage: "server.rack"
-                )
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(LiquidGlassPalette.textPrimary)
+        return FLXCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label(
+                        AppStrings.text(.accountSessionsCardTitle, language: language),
+                        systemImage: "server.rack"
+                    )
+                    .flxFont(.headline, weight: .semibold)
+                    .foregroundStyle(LiquidGlassPalette.textPrimary)
 
-                Spacer()
+                    Spacer()
 
-                Button {
-                    Task {
-                        isCheckingSessions = true
-                        await orchestrator.checkExistingSessions()
-                        isCheckingSessions = false
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        if isCheckingSessions {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
+                    FLXButton(variant: .secondary) {
+                        Task {
+                            isCheckingSessions = true
+                            await orchestrator.checkExistingSessions()
+                            isCheckingSessions = false
                         }
-                        Text(AppStrings.text(.reattachCheckButton, language: language))
-                    }
-                }
-                .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
-                .disabled(isCheckingSessions || orchestrator.stoppingExistingSessionID != nil)
-            }
-
-            Divider()
-                .overlay(LiquidGlassPalette.borderSubtle)
-
-            if !hasSessions {
-                Text(AppStrings.text(.accountSessionsEmptyHint, language: language))
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(LiquidGlassPalette.textSecondary)
-            } else {
-                ForEach(orchestrator.existingSessions) { record in
-                    HStack(spacing: 12) {
-                        HStack(spacing: 8) {
-                            Text(record.id)
-                                .font(.system(size: 13, weight: .bold, design: .monospaced))
-                                .foregroundStyle(LiquidGlassPalette.textPrimary)
-
-                            Text(record.gpu ?? "CPU")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(LiquidGlassPalette.cyanAccent)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 2)
-                                .liquidGlassPill(tint: LiquidGlassPalette.cyanAccent)
-
-                            Text(record.status)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(LiquidGlassPalette.textSecondary)
-                        }
-
-                        Spacer()
-
-                        Button {
-                            Task { await orchestrator.reattachSession(record) }
-                        } label: {
-                            Text(AppStrings.text(.reattachButton, language: language))
-                        }
-                        .liquidGlassButton(prominent: true, tint: LiquidGlassPalette.cyanAccent)
-                        .disabled(isBusyWithRuntime || orchestrator.stoppingExistingSessionID != nil)
-
-                        Button {
-                            Task { await orchestrator.stopExistingSession(record) }
-                        } label: {
-                            if orchestrator.stoppingExistingSessionID == record.id {
-                                ProgressView().controlSize(.mini)
+                    } label: {
+                        HStack(spacing: 5) {
+                            if isCheckingSessions {
+                                FLXProgressView().controlSize(.mini)
                             } else {
-                                Text(AppStrings.text(.stopExistingSessionButton, language: language))
+                                Image(systemName: "arrow.clockwise")
+                            }
+                            Text(AppStrings.text(.reattachCheckButton, language: language))
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(isCheckingSessions || orchestrator.stoppingExistingSessionID != nil)
+                }
+
+                Divider()
+                    .overlay(LiquidGlassPalette.borderSubtle)
+
+                if !hasSessions {
+                    FLXEmpty {
+                        FLXEmptyHeader {
+                            FLXEmptyMedia(variant: .icon) {
+                                Image(systemName: "server.rack")
+                            }
+                            FLXEmptyDescription(AppStrings.text(.accountSessionsEmptyHint, language: language))
+                        }
+                    }
+                } else {
+                    FLXItemGroup {
+                        ForEach(orchestrator.existingSessions) { record in
+                            FLXItem(variant: .muted, size: .small) {
+                                FLXItemContent {
+                                    HStack(spacing: 8) {
+                                        FLXItemTitle(record.id)
+                                        FLXBadge(record.gpu ?? "CPU", variant: .secondary)
+                                    }
+                                    FLXItemDescription(record.status)
+                                }
+
+                                FLXItemActions {
+                                    FLXButton(AppStrings.text(.reattachButton, language: language), variant: .primary) {
+                                        Task { await orchestrator.reattachSession(record) }
+                                    }
+                                    .controlSize(.small)
+                                    .disabled(isBusyWithRuntime || orchestrator.stoppingExistingSessionID != nil)
+
+                                    FLXButton(role: .destructive, variant: .outline) {
+                                        Task { await orchestrator.stopExistingSession(record) }
+                                    } label: {
+                                        if orchestrator.stoppingExistingSessionID == record.id {
+                                            FLXProgressView().controlSize(.mini)
+                                        } else {
+                                            Text(AppStrings.text(.stopExistingSessionButton, language: language))
+                                        }
+                                    }
+                                    .controlSize(.small)
+                                    .disabled(orchestrator.stoppingExistingSessionID != nil)
+                                }
                             }
                         }
-                        .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.redAccent)
-                        .disabled(orchestrator.stoppingExistingSessionID != nil)
                     }
-                    .padding(10)
-                    .background(
-                        Color.white.opacity(0.04),
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    )
                 }
             }
         }
-        .padding(18)
-        .elevatedCard(cornerRadius: 16, tint: hasSessions ? LiquidGlassPalette.cyanAccent : nil)
+        .flxCardStyle(FLXComfyCardStyle(tint: hasSessions ? LiquidGlassPalette.cyanAccent : nil, padding: 18))
     }
 
     private func runAutoFixEnvironment() {
@@ -679,6 +640,7 @@ struct AccountSetupView: View {
     )
     .frame(width: 900, height: 680)
     .background(LiquidGlassCanvasBackdrop(accentColor: LiquidGlassPalette.amberAccent))
+    .flxTheme(.comfyColab)
     .preferredColorScheme(.dark)
 }
 #endif

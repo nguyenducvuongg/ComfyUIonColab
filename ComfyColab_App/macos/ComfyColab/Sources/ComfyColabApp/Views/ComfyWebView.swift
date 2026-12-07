@@ -144,17 +144,17 @@ struct ComfyWebView: View {
 
             Spacer(minLength: 8)
 
-            Button(action: onOpenExternalBrowser) {
-                Label(
-                    AppStrings.text(.openExternalBrowserButton, language: language),
-                    systemImage: "safari"
-                )
-            }
-            .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
+            FLXButton(
+                AppStrings.text(.openExternalBrowserButton, language: language),
+                systemImage: "safari",
+                variant: .outline,
+                action: onOpenExternalBrowser
+            )
+            .controlSize(.small)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .liquidGlassCard(cornerRadius: 16, tint: accentColor)
+        .liquidGlassChrome(cornerRadius: 16, tint: accentColor)
     }
 
     private func toolbarIconButton(
@@ -163,12 +163,12 @@ struct ComfyWebView: View {
         disabled: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        FLXButton(variant: .secondary, action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 12, weight: .semibold))
                 .frame(width: 16, height: 14)
         }
-        .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.slateAccent)
+        .controlSize(.small)
         .disabled(disabled)
         .help(help)
         .accessibilityLabel(help)
@@ -176,7 +176,7 @@ struct ComfyWebView: View {
 
     @ViewBuilder
     private var resetZoomButton: some View {
-        let baseButton = Button {
+        let baseButton = FLXButton(variant: abs(viewModel.pageZoom - 1.0) > 0.01 ? .primary : .secondary) {
             viewModel.resetZoom()
         } label: {
             HStack(spacing: 4) {
@@ -186,10 +186,7 @@ struct ComfyWebView: View {
                     .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
             }
         }
-        .liquidGlassButton(
-            prominent: abs(viewModel.pageZoom - 1.0) > 0.01,
-            tint: LiquidGlassPalette.indigoAccent
-        )
+        .controlSize(.small)
         .help(AppStrings.text(.webViewResetZoom, language: language))
         .accessibilityLabel(AppStrings.text(.webViewResetZoom, language: language))
 
@@ -240,10 +237,11 @@ struct ComfyWebView: View {
             .clipShape(shape)
 
             if viewModel.isLoading {
-                ProgressView(value: max(0.05, min(1.0, viewModel.estimatedProgress)))
-                    .tint(LiquidGlassPalette.emeraldAccent)
-                    .progressViewStyle(.linear)
-                    .padding(.horizontal, 2)
+                FLXProgressView(
+                    value: max(0.05, min(1.0, viewModel.estimatedProgress)),
+                    variant: .primary
+                )
+                .padding(.horizontal, 2)
             }
 
             if let reconnectAttempt {
@@ -307,16 +305,14 @@ struct ComfyWebView: View {
                         .lineLimit(1)
                 }
 
-                Button {
+                FLXButton(
+                    AppStrings.text(.webViewRevealInFinder, language: language),
+                    systemImage: "folder",
+                    variant: .secondary
+                ) {
                     viewModel.revealDownloadedFile(fileURL)
-                } label: {
-                    Label(
-                        AppStrings.text(.webViewRevealInFinder, language: language),
-                        systemImage: "folder"
-                    )
-                    .font(.system(size: 11, weight: .semibold))
                 }
-                .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.emeraldAccent)
+                .controlSize(.small)
 
                 Button {
                     viewModel.dismissDownloadBanner()

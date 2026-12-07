@@ -105,12 +105,34 @@ struct DashboardView: View {
     // MARK: - Native Translucent Sidebar
 
     private var sidebarContent: some View {
-        List(DashboardSection.allCases, selection: $controller.selectedSection) { section in
-            sidebarRow(for: section)
-                .tag(section)
+        ScrollView {
+            VStack(spacing: 4) {
+                ForEach(DashboardSection.allCases) { section in
+                    Button {
+                        controller.selectedSection = section
+                    } label: {
+                        sidebarRow(for: section)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(
+                                        controller.selectedSection == section
+                                            ? LiquidGlassPalette.indigoAccent
+                                            : Color.clear
+                                    )
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(controller.selectedSection == section ? [.isSelected] : [])
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
         }
-        .listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(min: 236, ideal: 252, max: 280)
+        .navigationSplitViewColumnWidth(min: 244, ideal: 256, max: 284)
         .safeAreaInset(edge: .top, spacing: 0) {
             sidebarBrandHeader
         }
@@ -133,7 +155,7 @@ struct DashboardView: View {
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(LiquidGlassPalette.textPrimary)
 
-                    Text(orchestrator.computeUsage?.formattedCompactSummary ?? "v2.1")
+                    Text(orchestrator.computeUsage?.formattedCompactSummary ?? "v2.2")
                         .font(.system(size: 11, weight: .medium).monospacedDigit())
                         .foregroundStyle(
                             orchestrator.computeUsage != nil
@@ -160,7 +182,7 @@ struct DashboardView: View {
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(
                     controller.selectedSection == section
-                        ? LiquidGlassPalette.cyanAccent
+                        ? Color.white
                         : LiquidGlassPalette.textSecondary
                 )
                 .frame(width: 18)
@@ -168,8 +190,10 @@ struct DashboardView: View {
             Text(section.title(language: language))
                 .font(.system(size: 13, weight: controller.selectedSection == section ? .semibold : .regular))
                 .foregroundStyle(LiquidGlassPalette.textPrimary)
+                .lineLimit(1)
+                .layoutPriority(1)
 
-            Spacer()
+            Spacer(minLength: 4)
 
             switch section {
             case .workspace:
@@ -198,12 +222,8 @@ struct DashboardView: View {
 
             case .logs:
                 if !orchestrator.logs.isEmpty {
-                    Text("\(orchestrator.logs.count)")
-                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(LiquidGlassPalette.textTertiary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.white.opacity(0.06), in: Capsule())
+                    FLXBadge("\(orchestrator.logs.count)", variant: .secondary)
+                        .monospacedDigit()
                 }
 
             case .overview:
@@ -223,15 +243,15 @@ struct DashboardView: View {
             } label: {
                 HStack(spacing: 8) {
                     if orchestrator.isSwitchingAccount {
-                        ProgressView()
+                        FLXProgressView()
                             .controlSize(.mini)
+                    } else if let email = orchestrator.authStatus.email {
+                        FLXAvatar(size: .small) {
+                            FLXAvatarFallback(email.emailInitials)
+                        }
                     } else {
                         Circle()
-                            .fill(
-                                orchestrator.authStatus.isSignedIn
-                                    ? LiquidGlassPalette.emeraldAccent
-                                    : LiquidGlassPalette.amberAccent
-                            )
+                            .fill(LiquidGlassPalette.amberAccent)
                             .frame(width: 7, height: 7)
                     }
 
@@ -265,7 +285,7 @@ struct DashboardView: View {
                     Image(systemName: "gearshape")
                         .font(.system(size: 12.5))
                     Text(AppStrings.text(.menuBarSettingsButton, language: language))
-                        .font(.system(size: 12))
+                        .flxFont(.subheadline)
                     Spacer()
                 }
                 .foregroundStyle(LiquidGlassPalette.textSecondary)
@@ -295,53 +315,34 @@ struct DashboardView: View {
             .padding(.vertical, 5)
             .liquidGlassPill(tint: orchestrator.state.accentColor)
 
-            Menu {
-                accountQuickSwitcherMenuContent
-            } label: {
-                HStack(spacing: 5) {
-                    if orchestrator.isSwitchingAccount {
-                        ProgressView()
-                            .controlSize(.mini)
-                    } else {
-                        Image(
-                            systemName: orchestrator.authStatus.isSignedIn
-                                ? "person.crop.circle.badge.checkmark"
-                                : "person.crop.circle.badge.exclamationmark"
-                        )
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(
-                            orchestrator.authStatus.isSignedIn
-                                ? LiquidGlassPalette.emeraldAccent
-                                : LiquidGlassPalette.amberAccent
-                        )
+            if let usage = orchestrator.computeUsage {
+                Button {
+                    controller.selectedSection = .account
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "bolt.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(
+                                usage.balance < 10.0
+                                    ? LiquidGlassPalette.amberAccent
+                                    : LiquidGlassPalette.cyanAccent
+                            )
+                        Text(usage.formattedCompactSummary)
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(LiquidGlassPalette.textPrimary)
                     }
-
-                    Text(
-                        orchestrator.isSwitchingAccount
-                            ? AppStrings.text(.accountSwitchingStatus, language: language)
-                            : (orchestrator.authStatus.email
-                                ?? AppStrings.text(.accountSignedOutBadge, language: language))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .liquidGlassPill(
+                        tint: usage.balance < 10.0
+                            ? LiquidGlassPalette.amberAccent
+                            : LiquidGlassPalette.cyanAccent
                     )
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(LiquidGlassPalette.textSecondary)
-                    .lineLimit(1)
-
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(LiquidGlassPalette.textTertiary)
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .liquidGlassPill(
-                    tint: orchestrator.authStatus.isSignedIn
-                        ? LiquidGlassPalette.emeraldAccent
-                        : LiquidGlassPalette.amberAccent
-                )
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help(AppStrings.text(.telemetryComputeUnitsLabel, language: language))
             }
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
-            .buttonStyle(.plain)
-            .fixedSize()
         }
     }
 
@@ -402,30 +403,29 @@ struct DashboardView: View {
     private var toolbarPrimaryActions: some View {
         HStack(spacing: 8) {
             if case .ready = orchestrator.state {
-                Button {
+                FLXButton(
+                    AppStrings.text(.downloaderButton, language: language),
+                    systemImage: "arrow.down.to.line.compact",
+                    variant: .secondary
+                ) {
                     isShowingModelDownloader = true
-                } label: {
-                    Label(
-                        AppStrings.text(.downloaderButton, language: language),
-                        systemImage: "arrow.down.to.line.compact"
-                    )
                 }
-                .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.indigoAccent)
+                .controlSize(.small)
             }
 
             if isSessionBusy || orchestrator.canForceStopRemoteRuntime {
-                Button {
+                FLXButton(
+                    AppStrings.text(
+                        orchestrator.canForceStopRemoteRuntime ? .forceStopButton : .stopGPUButton,
+                        language: language
+                    ),
+                    systemImage: "stop.circle.fill",
+                    role: .destructive,
+                    variant: .outline
+                ) {
                     Task { await orchestrator.stopSession() }
-                } label: {
-                    Label(
-                        AppStrings.text(
-                            orchestrator.canForceStopRemoteRuntime ? .forceStopButton : .stopGPUButton,
-                            language: language
-                        ),
-                        systemImage: "stop.circle.fill"
-                    )
                 }
-                .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.redAccent)
+                .controlSize(.small)
             }
 
             languageSwitchPill
@@ -493,30 +493,24 @@ struct DashboardView: View {
     }
 
     private var workspaceEmptyState: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "macwindow.badge.plus")
-                .font(.system(size: 38, weight: .light))
-                .foregroundStyle(LiquidGlassPalette.cyanAccent)
-
-            Text(AppStrings.text(.workspaceTitle, language: language))
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(LiquidGlassPalette.textPrimary)
-
-            Text(AppStrings.text(.workspaceWaitingSubtitle, language: language))
-                .font(.system(size: 13))
-                .foregroundStyle(LiquidGlassPalette.textSecondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-
-            Button {
-                controller.selectedSection = .overview
-            } label: {
-                Text(AppStrings.text(.navOverview, language: language))
+        FLXCard {
+            FLXEmpty {
+                FLXEmptyHeader {
+                    FLXEmptyMedia(variant: .icon) {
+                        Image(systemName: "macwindow.badge.plus")
+                    }
+                    FLXEmptyTitle(AppStrings.text(.workspaceTitle, language: language))
+                    FLXEmptyDescription(AppStrings.text(.workspaceWaitingSubtitle, language: language))
+                }
+                FLXEmptyContent {
+                    FLXButton(AppStrings.text(.navOverview, language: language), variant: .primary) {
+                        controller.selectedSection = .overview
+                    }
+                }
             }
-            .liquidGlassButton(prominent: true, tint: LiquidGlassPalette.indigoAccent)
         }
-        .padding(30)
-        .elevatedCard(cornerRadius: 20, tint: LiquidGlassPalette.cyanAccent)
+        .flxCardStyle(FLXComfyCardStyle(tint: LiquidGlassPalette.cyanAccent, padding: 24))
+        .frame(maxWidth: 460)
         .padding(32)
     }
 
@@ -554,109 +548,97 @@ struct DashboardView: View {
     // MARK: - Hero Banner
 
     private var heroBannerCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: orchestrator.state.symbolName)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(orchestrator.state.accentColor)
+        FLXCard {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Image(systemName: orchestrator.state.symbolName)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(orchestrator.state.accentColor)
 
-                        Text(orchestrator.state.localizedStatusTitle(language: language))
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(orchestrator.state.accentColor)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3)
-                            .liquidGlassPill(tint: orchestrator.state.accentColor)
-
-                        if let sessionName = orchestrator.activeSessionName {
-                            Text(sessionName)
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                .foregroundStyle(LiquidGlassPalette.textSecondary)
-                                .padding(.horizontal, 8)
+                            Text(orchestrator.state.localizedStatusTitle(language: language))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(orchestrator.state.accentColor)
+                                .padding(.horizontal, 9)
                                 .padding(.vertical, 3)
-                                .liquidGlassPill(tint: LiquidGlassPalette.slateAccent)
+                                .liquidGlassPill(tint: orchestrator.state.accentColor)
+
+                            if let sessionName = orchestrator.activeSessionName {
+                                FLXBadge(sessionName, variant: .secondary)
+                            }
+
+                            if let port = orchestrator.activeLocalPort {
+                                FLXBadge(":\(port)", variant: .secondary)
+                                    .monospacedDigit()
+                            }
                         }
 
-                        if let port = orchestrator.activeLocalPort {
-                            Text(":\(port)")
-                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(LiquidGlassPalette.emeraldAccent)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .liquidGlassPill(tint: LiquidGlassPalette.emeraldAccent)
-                        }
+                        Text(AppStrings.text(.appSubtitle, language: language))
+                            .flxFont(.title2, weight: .bold)
+                            .foregroundStyle(LiquidGlassPalette.textPrimary)
+
+                        heroSubtitleView
                     }
 
-                    Text(AppStrings.text(.appSubtitle, language: language))
-                        .font(.system(size: 19, weight: .bold))
-                        .foregroundStyle(LiquidGlassPalette.textPrimary)
+                    Spacer(minLength: 16)
 
-                    heroSubtitleView
+                    heroPrimaryActionColumn
                 }
 
-                Spacer(minLength: 16)
+                if !isPreFlightReady {
+                    HStack(spacing: 10) {
+                        Image(systemName: "wrench.and.screwdriver.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(LiquidGlassPalette.amberAccent)
 
-                heroPrimaryActionColumn
-            }
+                        Text(AppStrings.text(.preFlightMissingAction, language: language))
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(LiquidGlassPalette.textPrimary)
 
-            if !isPreFlightReady {
-                HStack(spacing: 10) {
-                    Image(systemName: "wrench.and.screwdriver.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(LiquidGlassPalette.amberAccent)
+                        Spacer()
 
-                    Text(AppStrings.text(.preFlightMissingAction, language: language))
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(LiquidGlassPalette.textPrimary)
-
-                    Spacer()
-
-                    Button {
-                        controller.selectedSection = .account
-                    } label: {
-                        Text(AppStrings.text(.navAccount, language: language))
-                    }
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.amberAccent)
-                }
-                .padding(11)
-                .background(
-                    LiquidGlassPalette.amberAccent.opacity(0.10),
-                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                )
-            } else if !orchestrator.authStatus.isSignedIn, case .idle = orchestrator.state {
-                HStack(spacing: 10) {
-                    Image(systemName: "person.badge.key.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(LiquidGlassPalette.amberAccent)
-
-                    Text(AppStrings.text(.accountNotSignedInHint, language: language))
-                        .font(.system(size: 12))
-                        .foregroundStyle(LiquidGlassPalette.textSecondary)
-
-                    Spacer()
-
-                    Button {
-                        if reportHasColabBinary {
-                            Task { await orchestrator.signInToColab() }
-                        } else {
+                        FLXButton(AppStrings.text(.navAccount, language: language), variant: .outline) {
                             controller.selectedSection = .account
                         }
-                    } label: {
-                        Text(AppStrings.text(.accountSignInButton, language: language))
+                        .controlSize(.small)
                     }
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.indigoAccent)
-                    .disabled(orchestrator.isSigningIn)
+                    .padding(11)
+                    .background(
+                        LiquidGlassPalette.amberAccent.opacity(0.10),
+                        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    )
+                } else if !orchestrator.authStatus.isSignedIn, case .idle = orchestrator.state {
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.badge.key.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(LiquidGlassPalette.amberAccent)
+
+                        Text(AppStrings.text(.accountNotSignedInHint, language: language))
+                            .font(.system(size: 12))
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+
+                        Spacer()
+
+                        FLXButton(AppStrings.text(.accountSignInButton, language: language), variant: .outline) {
+                            if reportHasColabBinary {
+                                Task { await orchestrator.signInToColab() }
+                            } else {
+                                controller.selectedSection = .account
+                            }
+                        }
+                        .controlSize(.small)
+                        .disabled(orchestrator.isSigningIn)
+                    }
+                    .padding(11)
+                    .background(
+                        LiquidGlassPalette.indigoAccent.opacity(0.10),
+                        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    )
                 }
-                .padding(11)
-                .background(
-                    LiquidGlassPalette.indigoAccent.opacity(0.10),
-                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                )
             }
         }
-        .padding(20)
-        .elevatedCard(cornerRadius: 18, tint: orchestrator.state.accentColor)
+        .flxCardStyle(FLXComfyCardStyle(tint: orchestrator.state.accentColor, padding: 20, spacing: 14))
     }
 
     private var reportHasColabBinary: Bool {
@@ -692,54 +674,48 @@ struct DashboardView: View {
             switch orchestrator.state {
             case .ready:
                 HStack(spacing: 8) {
-                    Button {
+                    FLXButton(
+                        AppStrings.text(.openComfyUIButton, language: language),
+                        systemImage: "arrow.up.forward.app.fill",
+                        variant: .primary
+                    ) {
                         controller.openComfyUI()
-                    } label: {
-                        Label(
-                            AppStrings.text(.openComfyUIButton, language: language),
-                            systemImage: "arrow.up.forward.app.fill"
-                        )
                     }
-                    .liquidGlassButton(prominent: true, tint: LiquidGlassPalette.emeraldAccent)
 
-                    Button {
+                    FLXButton(
+                        AppStrings.text(.downloaderButton, language: language),
+                        systemImage: "arrow.down.to.line.compact",
+                        variant: .secondary
+                    ) {
                         isShowingModelDownloader = true
-                    } label: {
-                        Label(
-                            AppStrings.text(.downloaderButton, language: language),
-                            systemImage: "arrow.down.to.line.compact"
-                        )
                     }
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.indigoAccent)
                 }
 
-                Button {
+                FLXButton(
+                    AppStrings.text(.stopGPUButton, language: language),
+                    systemImage: "stop.circle.fill",
+                    role: .destructive,
+                    variant: .outline
+                ) {
                     Task { await orchestrator.stopSession() }
-                } label: {
-                    Label(
-                        AppStrings.text(.stopGPUButton, language: language),
-                        systemImage: "stop.circle.fill"
-                    )
                 }
-                .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.redAccent)
 
             case .preFlight, .waitingForColabAuth, .provisioning, .waitingForDriveAuth, .bootstrapping, .reconnecting:
-                Button {
+                FLXButton(
+                    AppStrings.text(
+                        orchestrator.canForceStopRemoteRuntime ? .forceStopButton : .stopGPUButton,
+                        language: language
+                    ),
+                    systemImage: "stop.circle.fill",
+                    role: .destructive,
+                    variant: .outline
+                ) {
                     Task { await orchestrator.stopSession() }
-                } label: {
-                    Label(
-                        AppStrings.text(
-                            orchestrator.canForceStopRemoteRuntime ? .forceStopButton : .stopGPUButton,
-                            language: language
-                        ),
-                        systemImage: "stop.circle.fill"
-                    )
                 }
-                .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.redAccent)
 
             case .stopping:
                 HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
+                    FLXProgressView().controlSize(.small)
                     Text(AppStrings.text(.statusStopping, language: language))
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(LiquidGlassPalette.textSecondary)
@@ -754,27 +730,24 @@ struct DashboardView: View {
                     return .startGPUButton
                 }()
 
-                Button {
+                FLXButton(
+                    AppStrings.text(actionKey, language: language),
+                    systemImage: "play.fill",
+                    variant: .primary
+                ) {
                     Task { await orchestrator.startSession(gpu: selectedConfig) }
-                } label: {
-                    Label(
-                        AppStrings.text(actionKey, language: language),
-                        systemImage: "play.fill"
-                    )
                 }
-                .liquidGlassButton(prominent: true, tint: LiquidGlassPalette.indigoAccent)
                 .disabled(!isPreFlightReady || isSessionBusy || orchestrator.isSigningIn)
 
                 if orchestrator.canForceStopRemoteRuntime {
-                    Button {
+                    FLXButton(
+                        AppStrings.text(.forceStopButton, language: language),
+                        systemImage: "stop.circle.fill",
+                        role: .destructive,
+                        variant: .outline
+                    ) {
                         Task { await orchestrator.stopSession() }
-                    } label: {
-                        Label(
-                            AppStrings.text(.forceStopButton, language: language),
-                            systemImage: "stop.circle.fill"
-                        )
                     }
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.redAccent)
                 }
             }
         }
@@ -783,84 +756,74 @@ struct DashboardView: View {
     // MARK: - Re-attach Banner
 
     private var reattachBannerCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Label(
-                        AppStrings.text(.reattachBannerTitle, language: language),
-                        systemImage: "link.circle.fill"
-                    )
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+        FLXCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(
+                            AppStrings.text(.reattachBannerTitle, language: language),
+                            systemImage: "link.circle.fill"
+                        )
+                        .flxFont(.headline, weight: .semibold)
+                        .foregroundStyle(LiquidGlassPalette.textPrimary)
 
-                    Text(AppStrings.text(.reattachBannerSubtitle, language: language))
-                        .font(.system(size: 12))
-                        .foregroundStyle(LiquidGlassPalette.textSecondary)
-                }
-
-                Spacer()
-
-                Button {
-                    Task {
-                        isCheckingSessions = true
-                        await orchestrator.checkExistingSessions()
-                        isCheckingSessions = false
-                    }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
-                .disabled(isCheckingSessions || isStoppingExistingSession)
-                .accessibilityLabel(AppStrings.text(.reattachCheckButton, language: language))
-            }
-
-            ForEach(orchestrator.existingSessions) { record in
-                HStack(spacing: 12) {
-                    HStack(spacing: 8) {
-                        Text(record.id)
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
-                            .foregroundStyle(LiquidGlassPalette.textPrimary)
-
-                        Text(record.gpu ?? "CPU")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(LiquidGlassPalette.cyanAccent)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2)
-                            .liquidGlassPill(tint: LiquidGlassPalette.cyanAccent)
-
-                        Text(record.status)
-                            .font(.system(size: 11))
+                        Text(AppStrings.text(.reattachBannerSubtitle, language: language))
+                            .flxFont(.footnote)
                             .foregroundStyle(LiquidGlassPalette.textSecondary)
                     }
 
                     Spacer()
 
-                    Button {
-                        Task { await orchestrator.reattachSession(record) }
+                    FLXButton(variant: .outline) {
+                        Task {
+                            isCheckingSessions = true
+                            await orchestrator.checkExistingSessions()
+                            isCheckingSessions = false
+                        }
                     } label: {
-                        Text(AppStrings.text(.reattachButton, language: language))
+                        Image(systemName: "arrow.clockwise")
                     }
-                    .liquidGlassButton(prominent: true, tint: LiquidGlassPalette.cyanAccent)
-                    .disabled(isStoppingExistingSession || isCheckingSessions)
+                    .controlSize(.small)
+                    .disabled(isCheckingSessions || isStoppingExistingSession)
+                    .accessibilityLabel(AppStrings.text(.reattachCheckButton, language: language))
+                }
 
-                    Button {
-                        Task { await orchestrator.stopExistingSession(record) }
-                    } label: {
-                        if orchestrator.stoppingExistingSessionID == record.id {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Text(AppStrings.text(.stopExistingSessionButton, language: language))
+                FLXItemGroup {
+                    ForEach(orchestrator.existingSessions) { record in
+                        FLXItem(variant: .muted, size: .small) {
+                            FLXItemContent {
+                                HStack(spacing: 8) {
+                                    FLXItemTitle(record.id)
+                                    FLXBadge(record.gpu ?? "CPU", variant: .secondary)
+                                }
+                                FLXItemDescription(record.status)
+                            }
+
+                            FLXItemActions {
+                                FLXButton(AppStrings.text(.reattachButton, language: language), variant: .primary) {
+                                    Task { await orchestrator.reattachSession(record) }
+                                }
+                                .controlSize(.small)
+                                .disabled(isStoppingExistingSession || isCheckingSessions)
+
+                                FLXButton(role: .destructive, variant: .outline) {
+                                    Task { await orchestrator.stopExistingSession(record) }
+                                } label: {
+                                    if orchestrator.stoppingExistingSessionID == record.id {
+                                        FLXProgressView().controlSize(.mini)
+                                    } else {
+                                        Text(AppStrings.text(.stopExistingSessionButton, language: language))
+                                    }
+                                }
+                                .controlSize(.small)
+                                .disabled(isStoppingExistingSession)
+                            }
                         }
                     }
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.redAccent)
-                    .disabled(isStoppingExistingSession)
                 }
-                .padding(10)
-                .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
-        .padding(16)
-        .elevatedCard(cornerRadius: 16, tint: LiquidGlassPalette.cyanAccent)
+        .flxCardStyle(FLXComfyCardStyle(tint: LiquidGlassPalette.cyanAccent, padding: 16))
     }
 
     // MARK: - 4-Stage Progress Tracker
@@ -874,66 +837,65 @@ struct DashboardView: View {
             (4, AppStrings.text(.stepComfyBootstrap, language: language), "bolt.fill")
         ]
 
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(AppStrings.text(.progressStepsTitle, language: language))
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+        return FLXCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text(AppStrings.text(.progressStepsTitle, language: language))
+                        .flxFont(.headline, weight: .semibold)
+                        .foregroundStyle(LiquidGlassPalette.textPrimary)
 
-                Spacer()
+                    Spacer()
 
-                if case .bootstrapping(let stage, let progress) = orchestrator.state {
-                    Text("\(AppStrings.text(stage.stringKey, language: language)) · \(Int((progress * 100).rounded()))%")
-                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(LiquidGlassPalette.amberAccent)
-                }
-            }
-
-            HStack(spacing: 10) {
-                ForEach(steps, id: \.0) { index, title, icon in
-                    let isCompleted = activeStageIndex > index
-                    let isCurrent = activeStageIndex == index
-                    let color: Color = isCompleted
-                        ? LiquidGlassPalette.emeraldAccent
-                        : (isCurrent ? orchestrator.state.accentColor : LiquidGlassPalette.slateAccent)
-
-                    HStack(spacing: 8) {
-                        Image(systemName: isCompleted ? "checkmark.circle.fill" : icon)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(color)
-
-                        Text(title)
-                            .font(.system(size: 12, weight: isCurrent || isCompleted ? .semibold : .regular))
-                            .foregroundStyle(
-                                isCurrent || isCompleted
-                                    ? LiquidGlassPalette.textPrimary
-                                    : LiquidGlassPalette.textTertiary
-                            )
-                            .lineLimit(1)
-
-                        Spacer(minLength: 0)
+                    if case .bootstrapping(let stage, let progress) = orchestrator.state {
+                        Text("\(AppStrings.text(stage.stringKey, language: language)) · \(Int((progress * 100).rounded()))%")
+                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(LiquidGlassPalette.amberAccent)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(
-                        color.opacity(isCurrent ? 0.16 : (isCompleted ? 0.10 : 0.04)),
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(color.opacity(isCurrent ? 0.45 : 0.15), lineWidth: 1)
-                    )
                 }
-            }
 
-            if case .bootstrapping(_, let progress) = orchestrator.state {
-                ProgressView(value: progress)
-                    .tint(LiquidGlassPalette.amberAccent)
-                    .controlSize(.small)
+                HStack(spacing: 10) {
+                    ForEach(steps, id: \.0) { index, title, icon in
+                        let isCompleted = activeStageIndex > index
+                        let isCurrent = activeStageIndex == index
+                        let color: Color = isCompleted
+                            ? LiquidGlassPalette.emeraldAccent
+                            : (isCurrent ? orchestrator.state.accentColor : LiquidGlassPalette.slateAccent)
+
+                        HStack(spacing: 8) {
+                            Image(systemName: isCompleted ? "checkmark.circle.fill" : icon)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(color)
+
+                            Text(title)
+                                .font(.system(size: 12, weight: isCurrent || isCompleted ? .semibold : .regular))
+                                .foregroundStyle(
+                                    isCurrent || isCompleted
+                                        ? LiquidGlassPalette.textPrimary
+                                        : LiquidGlassPalette.textTertiary
+                                )
+                                .lineLimit(1)
+
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            color.opacity(isCurrent ? 0.16 : (isCompleted ? 0.10 : 0.04)),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(color.opacity(isCurrent ? 0.45 : 0.15), lineWidth: 1)
+                        )
+                    }
+                }
+
+                if case .bootstrapping(_, let progress) = orchestrator.state {
+                    FLXProgressView(value: progress, variant: .primary)
+                }
             }
         }
-        .padding(16)
-        .elevatedCard(cornerRadius: 16, tint: orchestrator.state.accentColor)
+        .flxCardStyle(FLXComfyCardStyle(tint: orchestrator.state.accentColor, padding: 16))
     }
 
     // MARK: - 2-Column Hardware & Preferences Grid
@@ -949,211 +911,186 @@ struct DashboardView: View {
 
     private var gpuConfigurationCard: some View {
         let gpuOptions: [GPUType] = [.t4, .l4, .a100, .h100]
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label(
-                    AppStrings.text(.gpuSectionTitle, language: language),
-                    systemImage: "cpu.fill"
-                )
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(LiquidGlassPalette.textPrimary)
+        return FLXCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label(
+                        AppStrings.text(.gpuSectionTitle, language: language),
+                        systemImage: "cpu.fill"
+                    )
+                    .flxFont(.headline, weight: .semibold)
+                    .foregroundStyle(LiquidGlassPalette.textPrimary)
 
-                Spacer()
+                    Spacer()
 
-                if orchestrator.existingSessions.isEmpty && !isSessionBusy {
-                    Button {
-                        Task {
-                            isCheckingSessions = true
-                            await orchestrator.checkExistingSessions()
-                            isCheckingSessions = false
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            if isCheckingSessions {
-                                ProgressView().controlSize(.mini)
-                            } else {
-                                Image(systemName: "magnifyingglass")
+                    if orchestrator.existingSessions.isEmpty && !isSessionBusy {
+                        FLXButton(variant: .outline) {
+                            Task {
+                                isCheckingSessions = true
+                                await orchestrator.checkExistingSessions()
+                                isCheckingSessions = false
                             }
-                            Text(AppStrings.text(.reattachCheckButton, language: language))
+                        } label: {
+                            HStack(spacing: 4) {
+                                if isCheckingSessions {
+                                    FLXProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: "magnifyingglass")
+                                }
+                                Text(AppStrings.text(.reattachCheckButton, language: language))
+                            }
                         }
-                        .font(.system(size: 11, weight: .medium))
+                        .controlSize(.small)
+                        .disabled(isCheckingSessions || isStoppingExistingSession)
                     }
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
-                    .disabled(isCheckingSessions || isStoppingExistingSession)
                 }
-            }
 
-            LazyVGrid(
-                columns: [
-                    GridItem(.flexible(), spacing: 10),
-                    GridItem(.flexible(), spacing: 10)
-                ],
-                spacing: 10
-            ) {
-                ForEach(gpuOptions) { gpu in
-                    let isSelected = selectedConfig.gpuType == gpu
-                    Button {
-                        selectedConfig.gpuType = gpu
-                    } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Text(gpu.rawValue)
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(LiquidGlassPalette.textPrimary)
-                                Spacer()
-                                Text(gpu.vramSpecBadge)
-                                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                                    .foregroundStyle(
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 10),
+                        GridItem(.flexible(), spacing: 10)
+                    ],
+                    spacing: 10
+                ) {
+                    ForEach(gpuOptions) { gpu in
+                        let isSelected = selectedConfig.gpuType == gpu
+                        Button {
+                            selectedConfig.gpuType = gpu
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack {
+                                    Text(gpu.rawValue)
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundStyle(LiquidGlassPalette.textPrimary)
+                                    Spacer()
+                                    FLXBadge(gpu.vramSpecBadge, variant: isSelected ? .primary : .secondary)
+                                        .monospacedDigit()
+                                }
+
+                                Text(gpu.tierSubtitle(language: language))
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(LiquidGlassPalette.textSecondary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            .padding(11)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                (isSelected ? LiquidGlassPalette.indigoAccent : Color.white)
+                                    .opacity(isSelected ? 0.18 : 0.04),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(
                                         isSelected
-                                            ? LiquidGlassPalette.cyanAccent
-                                            : LiquidGlassPalette.textSecondary
+                                            ? LiquidGlassPalette.cyanAccent.opacity(0.65)
+                                            : LiquidGlassPalette.borderSubtle,
+                                        lineWidth: isSelected ? 1.5 : 1
                                     )
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(
-                                        (isSelected ? LiquidGlassPalette.cyanAccent : Color.white).opacity(0.10),
-                                        in: Capsule()
-                                    )
-                            }
-
-                            Text(gpu.tierSubtitle(language: language))
-                                .font(.system(size: 11))
-                                .foregroundStyle(LiquidGlassPalette.textSecondary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
+                            )
                         }
-                        .padding(11)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            (isSelected ? LiquidGlassPalette.indigoAccent : Color.white)
-                                .opacity(isSelected ? 0.18 : 0.04),
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(
-                                    isSelected
-                                        ? LiquidGlassPalette.cyanAccent.opacity(0.65)
-                                        : LiquidGlassPalette.borderSubtle,
-                                    lineWidth: isSelected ? 1.5 : 1
-                                )
-                        )
+                        .buttonStyle(.plain)
+                        .disabled(isSessionBusy)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(isSessionBusy)
                 }
+
+                FLXToggle(
+                    AppStrings.text(.highMemToggle, language: language),
+                    isOn: $selectedConfig.highMem
+                )
+                .disabled(isSessionBusy)
+
+                Spacer(minLength: 0)
             }
-
-            Toggle(
-                AppStrings.text(.highMemToggle, language: language),
-                isOn: $selectedConfig.highMem
-            )
-            .toggleStyle(.switch)
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(LiquidGlassPalette.textPrimary)
-            .disabled(isSessionBusy)
-
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .elevatedCard(cornerRadius: 16)
+        .flxCardStyle(FLXComfyCardStyle(padding: 16))
     }
 
     private var runtimePreferencesCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label(
-                AppStrings.text(.settingsAppSectionTitle, language: language),
-                systemImage: "slider.horizontal.3"
-            )
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(LiquidGlassPalette.textPrimary)
+        FLXCard {
+            VStack(alignment: .leading, spacing: 14) {
+                Label(
+                    AppStrings.text(.settingsAppSectionTitle, language: language),
+                    systemImage: "slider.horizontal.3"
+                )
+                .flxFont(.headline, weight: .semibold)
+                .foregroundStyle(LiquidGlassPalette.textPrimary)
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(AppStrings.text(.openModeLabel, language: language))
-                    .font(.system(size: 12))
-                    .foregroundStyle(LiquidGlassPalette.textSecondary)
-
-                Picker(
-                    AppStrings.text(.openModeLabel, language: language),
-                    selection: Binding(
-                        get: { orchestrator.settings.openMode },
-                        set: { newMode in
-                            var updated = orchestrator.settings
-                            updated.openMode = newMode
-                            controller.persistSettings(updated)
-                        }
-                    )
-                ) {
-                    Text(AppStrings.text(.settingsOpenModeExternal, language: language))
-                        .tag(OpenMode.externalBrowser)
-                    Text(AppStrings.text(.settingsOpenModeEmbedded, language: language))
-                        .tag(OpenMode.embeddedWebView)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .tint(LiquidGlassPalette.indigoAccent)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(AppStrings.text(.idleWatchdogLabel, language: language))
-                    .font(.system(size: 12))
-                    .foregroundStyle(LiquidGlassPalette.textSecondary)
-
-                HStack(spacing: 6) {
-                    ForEach([0, 10, 20, 30, 60], id: \.self) { preset in
-                        Button {
-                            var updated = orchestrator.settings
-                            updated.idleStopMinutes = preset
-                            controller.persistSettings(updated)
-                        } label: {
-                            Text(
-                                preset == 0
-                                    ? AppStrings.text(.idleWatchdogDisabled, language: language)
-                                    : "\(preset) \(AppStrings.text(.minutesUnit, language: language))"
-                            )
-                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                        }
-                        .liquidGlassButton(
-                            prominent: orchestrator.settings.idleStopMinutes == preset,
-                            tint: LiquidGlassPalette.indigoAccent
+                FLXFieldLabel(AppStrings.text(.openModeLabel, language: language)) {
+                    Picker(
+                        AppStrings.text(.openModeLabel, language: language),
+                        selection: Binding(
+                            get: { orchestrator.settings.openMode },
+                            set: { newMode in
+                                var updated = orchestrator.settings
+                                updated.openMode = newMode
+                                controller.persistSettings(updated)
+                            }
                         )
+                    ) {
+                        Text(AppStrings.text(.settingsOpenModeExternal, language: language))
+                            .tag(OpenMode.externalBrowser)
+                        Text(AppStrings.text(.settingsOpenModeEmbedded, language: language))
+                            .tag(OpenMode.embeddedWebView)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+
+                FLXFieldLabel(AppStrings.text(.idleWatchdogLabel, language: language)) {
+                    HStack(spacing: 6) {
+                        ForEach([0, 10, 20, 30, 60], id: \.self) { preset in
+                            let label = preset == 0
+                                ? AppStrings.text(.idleWatchdogDisabled, language: language)
+                                : "\(preset) \(AppStrings.text(.minutesUnit, language: language))"
+                            FLXButton(
+                                label,
+                                variant: orchestrator.settings.idleStopMinutes == preset ? .primary : .secondary
+                            ) {
+                                var updated = orchestrator.settings
+                                updated.idleStopMinutes = preset
+                                controller.persistSettings(updated)
+                            }
+                            .controlSize(.small)
+                            .monospacedDigit()
+                        }
                     }
                 }
-            }
 
-            Divider()
-                .overlay(LiquidGlassPalette.borderSubtle)
+                Divider()
+                    .overlay(LiquidGlassPalette.borderSubtle)
 
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(AppStrings.text(.sessionNameLabel, language: language)): \(orchestrator.settings.sessionName)")
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(LiquidGlassPalette.textSecondary)
-                    Text("\(AppStrings.text(.settingsDriveDataPath, language: language)): \(orchestrator.settings.driveDataPath)")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(LiquidGlassPalette.textTertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(AppStrings.text(.sessionNameLabel, language: language)): \(orchestrator.settings.sessionName)")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+                        Text("\(AppStrings.text(.settingsDriveDataPath, language: language)): \(orchestrator.settings.driveDataPath)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(LiquidGlassPalette.textTertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+
+                    Spacer()
+
+                    SettingsLink {
+                        Label(
+                            AppStrings.text(.menuBarSettingsButton, language: language),
+                            systemImage: "gearshape"
+                        )
+                    }
+                    .buttonStyle(FLXButtonStyle(variant: .outline))
+                    .controlSize(.small)
                 }
 
-                Spacer()
-
-                SettingsLink {
-                    Label(
-                        AppStrings.text(.menuBarSettingsButton, language: language),
-                        systemImage: "gearshape"
-                    )
-                    .font(.system(size: 11.5, weight: .medium))
-                }
-                .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.slateAccent)
+                Spacer(minLength: 0)
             }
-
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .elevatedCard(cornerRadius: 16)
+        .flxCardStyle(FLXComfyCardStyle(padding: 16))
     }
 
     // MARK: - Live Telemetry Strip
@@ -1172,98 +1109,104 @@ struct DashboardView: View {
             ? AppStrings.text(.idleWatchdogDisabled, language: language)
             : "\(LiquidGlassFormatters.formatDuration(controller.idleSecondsObserved)) / \(LiquidGlassFormatters.formatDuration(limitSeconds))"
 
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Label(
-                    AppStrings.text(.telemetryTitle, language: language),
-                    systemImage: "waveform.path.ecg"
-                )
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(LiquidGlassPalette.textPrimary)
+        FLXCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Label(
+                        AppStrings.text(.telemetryTitle, language: language),
+                        systemImage: "waveform.path.ecg"
+                    )
+                    .flxFont(.headline, weight: .semibold)
+                    .foregroundStyle(LiquidGlassPalette.textPrimary)
 
-                Spacer()
+                    Spacer()
 
-                if orchestrator.authStatus.isSignedIn {
-                    Button {
-                        Task { await orchestrator.refreshComputeUsage() }
-                    } label: {
-                        Label(
+                    if orchestrator.authStatus.isSignedIn {
+                        FLXButton(
                             AppStrings.text(.telemetryRefreshUsageButton, language: language),
-                            systemImage: "arrow.clockwise"
-                        )
-                        .font(.system(size: 11, weight: .medium))
+                            systemImage: "arrow.clockwise",
+                            variant: .outline
+                        ) {
+                            Task { await orchestrator.refreshComputeUsage() }
+                        }
+                        .controlSize(.small)
                     }
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
+
+                    if canShowTelemetry {
+                        Text("\(AppStrings.text(.telemetryUptimeLabel, language: language)): \(LiquidGlassFormatters.formatDuration(uptime, includeHours: true))")
+                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+                    }
                 }
 
-                if canShowTelemetry {
-                    Text("\(AppStrings.text(.telemetryUptimeLabel, language: language)): \(LiquidGlassFormatters.formatDuration(uptime, includeHours: true))")
-                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                if orchestrator.telemetry != nil || orchestrator.authStatus.isSignedIn || orchestrator.computeUsage != nil {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 175), spacing: 10)],
+                        spacing: 10
+                    ) {
+                        if let telemetry = orchestrator.telemetry {
+                            telemetryMetricTile(
+                                title: AppStrings.text(.telemetryGPULabel, language: language),
+                                value: telemetry.gpuName,
+                                detail: "\(LiquidGlassFormatters.formatGB(telemetry.vramTotalBytes)) · \(orchestrator.activeSessionName ?? selectedConfig.gpuType.rawValue)",
+                                progress: nil
+                            )
+
+                            telemetryMetricTile(
+                                title: AppStrings.text(.telemetryVRAMLabel, language: language),
+                                value: LiquidGlassFormatters.formatPercent(telemetry.vramUsageRatio),
+                                detail: "\(LiquidGlassFormatters.formatGB(telemetry.vramUsedBytes)) / \(LiquidGlassFormatters.formatGB(telemetry.vramTotalBytes))",
+                                progress: telemetry.vramUsageRatio,
+                                progressVariant: telemetry.vramUsageRatio > 0.90 ? .destructive : .primary
+                            )
+
+                            telemetryMetricTile(
+                                title: AppStrings.text(.telemetryRAMLabel, language: language),
+                                value: LiquidGlassFormatters.formatPercent(telemetry.ramUsageRatio),
+                                detail: "\(LiquidGlassFormatters.formatGB(telemetry.ramUsedBytes)) / \(LiquidGlassFormatters.formatGB(telemetry.ramTotalBytes))",
+                                progress: telemetry.ramUsageRatio,
+                                progressVariant: .primary
+                            )
+
+                            telemetryMetricTile(
+                                title: AppStrings.text(.telemetryQueueLabel, language: language),
+                                value: telemetry.hasActiveQueueWork
+                                    ? "\(telemetry.queueRunningCount) / \(telemetry.queuePendingCount)"
+                                    : AppStrings.text(.telemetryQueueIdle, language: language),
+                                detail: "\(AppStrings.text(.telemetryIdleLabel, language: language)): \(idleValue)",
+                                progress: nil
+                            )
+                        }
+
+                        if orchestrator.authStatus.isSignedIn || orchestrator.computeUsage != nil {
+                            computeUnitsTile
+                        }
+                    }
+                }
+
+                if orchestrator.telemetry == nil && canShowTelemetry {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 175), spacing: 10)],
+                        spacing: 10
+                    ) {
+                        ForEach(0..<3, id: \.self) { _ in
+                            FLXSkeleton()
+                                .frame(height: 54)
+                        }
+                    }
+
+                    Text(AppStrings.text(.telemetryWaitingData, language: language))
+                        .font(.system(size: 12))
                         .foregroundStyle(LiquidGlassPalette.textSecondary)
                 }
             }
-
-            if orchestrator.telemetry != nil || orchestrator.authStatus.isSignedIn || orchestrator.computeUsage != nil {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 175), spacing: 10)],
-                    spacing: 10
-                ) {
-                    if let telemetry = orchestrator.telemetry {
-                        telemetryMetricTile(
-                            title: AppStrings.text(.telemetryGPULabel, language: language),
-                            value: telemetry.gpuName,
-                            detail: "\(LiquidGlassFormatters.formatGB(telemetry.vramTotalBytes)) · \(orchestrator.activeSessionName ?? selectedConfig.gpuType.rawValue)",
-                            progress: nil,
-                            tint: LiquidGlassPalette.cyanAccent
-                        )
-
-                        telemetryMetricTile(
-                            title: AppStrings.text(.telemetryVRAMLabel, language: language),
-                            value: LiquidGlassFormatters.formatPercent(telemetry.vramUsageRatio),
-                            detail: "\(LiquidGlassFormatters.formatGB(telemetry.vramUsedBytes)) / \(LiquidGlassFormatters.formatGB(telemetry.vramTotalBytes))",
-                            progress: telemetry.vramUsageRatio,
-                            tint: telemetry.vramUsageRatio > 0.90 ? LiquidGlassPalette.redAccent : LiquidGlassPalette.emeraldAccent
-                        )
-
-                        telemetryMetricTile(
-                            title: AppStrings.text(.telemetryRAMLabel, language: language),
-                            value: LiquidGlassFormatters.formatPercent(telemetry.ramUsageRatio),
-                            detail: "\(LiquidGlassFormatters.formatGB(telemetry.ramUsedBytes)) / \(LiquidGlassFormatters.formatGB(telemetry.ramTotalBytes))",
-                            progress: telemetry.ramUsageRatio,
-                            tint: LiquidGlassPalette.indigoAccent
-                        )
-
-                        telemetryMetricTile(
-                            title: AppStrings.text(.telemetryQueueLabel, language: language),
-                            value: telemetry.hasActiveQueueWork
-                                ? "\(telemetry.queueRunningCount) / \(telemetry.queuePendingCount)"
-                                : AppStrings.text(.telemetryQueueIdle, language: language),
-                            detail: "\(AppStrings.text(.telemetryIdleLabel, language: language)): \(idleValue)",
-                            progress: nil,
-                            tint: telemetry.hasActiveQueueWork ? LiquidGlassPalette.amberAccent : LiquidGlassPalette.slateAccent
-                        )
-                    }
-
-                    if orchestrator.authStatus.isSignedIn || orchestrator.computeUsage != nil {
-                        computeUnitsTile
-                    }
-                }
-            }
-
-            if orchestrator.telemetry == nil && canShowTelemetry {
-                Text(AppStrings.text(.telemetryWaitingData, language: language))
-                    .font(.system(size: 12))
-                    .foregroundStyle(LiquidGlassPalette.textSecondary)
-            }
         }
-        .padding(16)
-        .elevatedCard(cornerRadius: 16, tint: LiquidGlassPalette.emeraldAccent)
+        .flxCardStyle(FLXComfyCardStyle(tint: LiquidGlassPalette.emeraldAccent, padding: 16))
     }
 
     private var computeUnitsTile: some View {
         let usage = orchestrator.computeUsage
         let isLowBalance = (usage?.balance ?? .infinity) < 10.0
-        let tileTint = isLowBalance ? LiquidGlassPalette.amberAccent : LiquidGlassPalette.cyanAccent
         let valueText = usage.map { LiquidGlassFormatters.formatComputeUnits($0.balance) }
             ?? AppStrings.text(.telemetryUsageUnavailable, language: language)
         let detailText: String = {
@@ -1283,7 +1226,6 @@ struct DashboardView: View {
             value: valueText,
             detail: detailText,
             progress: nil,
-            tint: tileTint,
             valueColor: isLowBalance ? LiquidGlassPalette.amberAccent : LiquidGlassPalette.textPrimary
         )
     }
@@ -1293,7 +1235,7 @@ struct DashboardView: View {
         value: String,
         detail: String,
         progress: Double?,
-        tint: Color,
+        progressVariant: FLXProgressViewVariant = .primary,
         valueColor: Color = LiquidGlassPalette.textPrimary
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1307,9 +1249,7 @@ struct DashboardView: View {
                 .lineLimit(1)
 
             if let progress {
-                ProgressView(value: progress)
-                    .tint(tint)
-                    .controlSize(.small)
+                FLXProgressView(value: progress, variant: progressVariant)
             }
 
             Text(detail)
@@ -1325,42 +1265,37 @@ struct DashboardView: View {
     // MARK: - Recent Logs Strip
 
     private var recentLogsPreviewCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label(
-                    AppStrings.text(.logConsoleTitle, language: language),
-                    systemImage: "terminal"
-                )
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(LiquidGlassPalette.textPrimary)
+        FLXCard {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label(
+                        AppStrings.text(.logConsoleTitle, language: language),
+                        systemImage: "terminal"
+                    )
+                    .flxFont(.subheadline, weight: .semibold)
+                    .foregroundStyle(LiquidGlassPalette.textPrimary)
 
-                Text("\(orchestrator.logs.count)")
-                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(LiquidGlassPalette.textSecondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Color.white.opacity(0.06), in: Capsule())
+                    FLXBadge("\(orchestrator.logs.count)", variant: .secondary)
+                        .monospacedDigit()
 
-                Spacer()
+                    Spacer()
 
-                Button {
-                    controller.selectedSection = .logs
-                } label: {
-                    Text(AppStrings.text(.logConsoleShow, language: language))
+                    FLXButton(AppStrings.text(.logConsoleShow, language: language), variant: .outline) {
+                        controller.selectedSection = .logs
+                    }
+                    .controlSize(.small)
                 }
-                .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
-            }
 
-            ForEach(Array(orchestrator.logs.suffix(5).enumerated()), id: \.offset) { _, line in
-                Text(line)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(LiquidGlassPalette.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                ForEach(Array(orchestrator.logs.suffix(5).enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(LiquidGlassPalette.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
         }
-        .padding(14)
-        .elevatedCard(cornerRadius: 14)
+        .flxCardStyle(FLXComfyCardStyle(padding: 14, spacing: 8))
     }
 }
 
@@ -1377,6 +1312,7 @@ struct DashboardView: View {
         orchestrator: controller.orchestrator
     )
     .frame(width: 1180, height: 780)
+    .flxTheme(.comfyColab)
     .preferredColorScheme(.dark)
 }
 #endif

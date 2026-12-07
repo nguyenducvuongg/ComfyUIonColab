@@ -55,110 +55,86 @@ struct LogConsoleView: View {
     }
 
     private var toolbarHeader: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                Label(
-                    AppStrings.text(.logConsoleTitle, language: language),
-                    systemImage: "terminal.fill"
-                )
-                .font(.system(size: compact ? 13 : 15, weight: .semibold))
-                .foregroundStyle(LiquidGlassPalette.textPrimary)
+        FLXCard {
+            VStack(spacing: FLXSpacing.sm) {
+                HStack(spacing: 10) {
+                    Label(
+                        AppStrings.text(.logConsoleTitle, language: language),
+                        systemImage: "terminal.fill"
+                    )
+                    .flxFont(compact ? .subheadline : .headline, weight: .semibold)
+                    .foregroundStyle(LiquidGlassPalette.textPrimary)
 
-                Text("\(filteredEntries.count)")
-                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(LiquidGlassPalette.textSecondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .liquidGlassPill(tint: LiquidGlassPalette.indigoAccent)
+                    FLXBadge("\(filteredEntries.count)", variant: .secondary)
+                        .monospacedDigit()
 
-                Spacer()
+                    Spacer()
 
-                LiquidGlassContainer(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Toggle(isOn: $autoScroll) {
-                            Text(AppStrings.text(.logConsoleAutoScroll, language: language))
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(LiquidGlassPalette.textSecondary)
-                        }
-                        .toggleStyle(.checkbox)
+                    LiquidGlassContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            FLXToggle(AppStrings.text(.logConsoleAutoScroll, language: language), isOn: $autoScroll)
+                                .controlSize(.small)
 
-                        Button {
-                            copyVisibleLogs()
-                        } label: {
-                            Label(
+                            FLXButton(
                                 AppStrings.text(didCopyRecently ? .logConsoleCopied : .logConsoleCopy, language: language),
-                                systemImage: didCopyRecently ? "checkmark" : "doc.on.doc"
-                            )
-                        }
-                        .liquidGlassButton(
-                            prominent: false,
-                            tint: didCopyRecently ? LiquidGlassPalette.emeraldAccent : LiquidGlassPalette.cyanAccent
-                        )
-                        .disabled(filteredEntries.isEmpty)
+                                systemImage: didCopyRecently ? "checkmark" : "doc.on.doc",
+                                variant: .secondary
+                            ) {
+                                copyVisibleLogs()
+                            }
+                            .controlSize(.small)
+                            .disabled(filteredEntries.isEmpty)
 
-                        Button {
-                            orchestrator.clearLogs()
-                        } label: {
-                            Label(
+                            FLXButton(
                                 AppStrings.text(.logConsoleClear, language: language),
-                                systemImage: "trash"
-                            )
+                                systemImage: "trash",
+                                role: .destructive,
+                                variant: .outline
+                            ) {
+                                orchestrator.clearLogs()
+                            }
+                            .controlSize(.small)
+                            .disabled(orchestrator.logs.isEmpty)
                         }
-                        .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.redAccent)
-                        .disabled(orchestrator.logs.isEmpty)
                     }
                 }
-            }
 
-            HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11))
-                        .foregroundStyle(LiquidGlassPalette.textTertiary)
-                    TextField(
+                HStack(spacing: 10) {
+                    FLXTextFieldGroup(
                         AppStrings.text(.logConsoleSearchPlaceholder, language: language),
                         text: $searchQuery
-                    )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .foregroundStyle(LiquidGlassPalette.textPrimary)
-                    if !searchQuery.isEmpty {
-                        Button {
-                            searchQuery = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
+                    ) {
+                        FLXTextFieldGroupAddon {
+                            Image(systemName: "magnifyingglass")
                                 .font(.system(size: 11))
-                                .foregroundStyle(LiquidGlassPalette.textTertiary)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(AppStrings.text(.logConsoleClear, language: language))
+                    } trailing: {
+                        if !searchQuery.isEmpty {
+                            FLXTextFieldGroupAddon {
+                                Button {
+                                    searchQuery = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 11))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(AppStrings.text(.logConsoleClear, language: language))
+                            }
+                        }
                     }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity)
-                .background(
-                    LiquidGlassPalette.consoleBackground,
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(LiquidGlassPalette.hairline, lineWidth: 1)
-                )
 
-                Picker(AppStrings.text(.logConsoleTitle, language: language), selection: $filterLevel) {
-                    ForEach(LogFilterLevel.allCases) { level in
-                        Text(level.title(language: language)).tag(level)
+                    Picker(AppStrings.text(.logConsoleTitle, language: language), selection: $filterLevel) {
+                        ForEach(LogFilterLevel.allCases) { level in
+                            Text(level.title(language: language)).tag(level)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 240)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 240)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .elevatedCard(cornerRadius: 14)
+        .flxCardStyle(FLXComfyCardStyle(padding: 12, spacing: 10))
     }
 
     private var logBodyContainer: some View {
@@ -171,10 +147,14 @@ struct LogConsoleView: View {
                 )
 
             if filteredEntries.isEmpty {
-                Text(AppStrings.text(.logConsoleEmpty, language: language))
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .foregroundStyle(LiquidGlassPalette.textTertiary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                FLXEmpty {
+                    FLXEmptyHeader {
+                        FLXEmptyMedia(variant: .icon) {
+                            Image(systemName: "terminal")
+                        }
+                        FLXEmptyDescription(AppStrings.text(.logConsoleEmpty, language: language))
+                    }
+                }
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -266,6 +246,7 @@ struct LogConsoleView: View {
     .frame(width: 820, height: 420)
     .padding()
     .background(LiquidGlassCanvasBackdrop(accentColor: LiquidGlassPalette.cyanAccent))
+    .flxTheme(.comfyColab)
     .preferredColorScheme(.dark)
 }
 #endif

@@ -9,7 +9,6 @@ enum LiquidGlassPalette {
     static let obsidianBottom = Color(red: 0.067, green: 0.082, blue: 0.118)    // #11151E
     static let consoleBackground = Color(red: 0.039, green: 0.047, blue: 0.071) // #0A0C12
     static let solidSurface = Color(red: 0.075, green: 0.094, blue: 0.137)      // #131823
-    static let smokedFallback = Color(red: 0.078, green: 0.098, blue: 0.141).opacity(0.72)
 
     static let hairline = Color.white.opacity(0.10)
     static let hairlineHighContrast = Color.white.opacity(0.20)
@@ -204,62 +203,6 @@ struct LiquidGlassContainer<Content: View>: View {
     }
 }
 
-private struct LiquidGlassCardModifier: ViewModifier {
-    let cornerRadius: CGFloat
-    let tint: Color?
-    let interactive: Bool
-
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-
-        if reduceTransparency {
-            content
-                .background(LiquidGlassPalette.solidSurface, in: shape)
-                .overlay(
-                    shape.strokeBorder(
-                        (tint ?? .white).opacity(tint == nil ? 0.20 : 0.42),
-                        lineWidth: 1
-                    )
-                )
-        } else if #available(macOS 26.0, *) {
-            let baseGlass: Glass = {
-                if let tint {
-                    return .regular.tint(tint.opacity(0.26)).interactive(interactive)
-                }
-                return .regular.interactive(interactive)
-            }()
-
-            content
-                .background((tint ?? .clear).opacity(tint == nil ? 0 : 0.04), in: shape)
-                .glassEffect(baseGlass, in: shape)
-        } else {
-            content
-                .background(.ultraThinMaterial, in: shape)
-                .background(
-                    shape
-                        .fill(LiquidGlassPalette.smokedFallback)
-                        .overlay(shape.fill((tint ?? .clear).opacity(tint == nil ? 0 : 0.10)))
-                )
-                .overlay(
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.16),
-                                (tint ?? Color.white).opacity(tint == nil ? 0.06 : 0.22)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1
-                    )
-                )
-                .shadow(color: .black.opacity(0.28), radius: 14, x: 0, y: 8)
-        }
-    }
-}
-
 private struct LiquidGlassPillModifier: ViewModifier {
     let tint: Color?
     let interactive: Bool
@@ -297,156 +240,17 @@ private struct LiquidGlassPillModifier: ViewModifier {
     }
 }
 
-private struct LiquidGlassFallbackButtonStyle: ButtonStyle {
-    let prominent: Bool
-    let tint: Color
-    let reduceMotion: Bool
-
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(LiquidGlassPalette.textPrimary.opacity(isEnabled ? 1.0 : 0.45))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background {
-                if prominent {
-                    shape
-                        .fill(
-                            LinearGradient(
-                                colors: [tint.opacity(0.90), tint.opacity(0.68)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                } else {
-                    shape
-                        .fill(.ultraThinMaterial)
-                        .overlay(shape.fill(tint.opacity(0.14)))
-                }
-            }
-            .overlay(
-                shape.strokeBorder(
-                    Color.white.opacity(prominent ? 0.24 : 0.14),
-                    lineWidth: 1
-                )
-            )
-            .opacity(configuration.isPressed ? 0.80 : (isEnabled ? 1.0 : 0.55))
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1.0)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
-    }
-}
-
-private struct LiquidGlassButtonModifier: ViewModifier {
-    let prominent: Bool
-    let tint: Color
-
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if reduceTransparency {
-            if prominent {
-                content
-                    .buttonStyle(.borderedProminent)
-                    .tint(tint)
-            } else {
-                content
-                    .buttonStyle(.bordered)
-                    .tint(tint)
-            }
-        } else if #available(macOS 26.1, *) {
-            if prominent {
-                content
-                    .buttonStyle(.glassProminent)
-                    .tint(tint)
-            } else {
-                content
-                    .buttonStyle(.glass(.regular.tint(tint.opacity(0.32)).interactive()))
-            }
-        } else if #available(macOS 26.0, *) {
-            if prominent {
-                content
-                    .buttonStyle(.glassProminent)
-                    .tint(tint)
-            } else {
-                content
-                    .buttonStyle(.glass)
-                    .tint(tint)
-            }
-        } else {
-            content.buttonStyle(
-                LiquidGlassFallbackButtonStyle(
-                    prominent: prominent,
-                    tint: tint,
-                    reduceMotion: reduceMotion
-                )
-            )
-        }
-    }
-}
-
 extension View {
-    func liquidGlassCard(
-        cornerRadius: CGFloat = 18,
-        tint: Color? = nil,
-        interactive: Bool = false
-    ) -> some View {
-        modifier(LiquidGlassCardModifier(cornerRadius: cornerRadius, tint: tint, interactive: interactive))
-    }
-
     func liquidGlassPill(tint: Color? = nil, interactive: Bool = false) -> some View {
         modifier(LiquidGlassPillModifier(tint: tint, interactive: interactive))
-    }
-
-    func liquidGlassButton(
-        prominent: Bool = false,
-        tint: Color = LiquidGlassPalette.indigoAccent
-    ) -> some View {
-        modifier(LiquidGlassButtonModifier(prominent: prominent, tint: tint))
     }
 }
 
 // MARK: - v2.1 Dark Elevated Card & Chrome Separation
 
 extension LiquidGlassPalette {
-    static let cardSurface = Color(red: 0.086, green: 0.098, blue: 0.137).opacity(0.92)
-    static let cardSurfaceElevated = Color(red: 0.114, green: 0.129, blue: 0.178).opacity(0.95)
     static let borderSubtle = Color.white.opacity(0.09)
     static let borderFocus = Color.white.opacity(0.18)
-}
-
-private struct ElevatedCardModifier: ViewModifier {
-    let cornerRadius: CGFloat
-    let tint: Color?
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content
-            .background {
-                ZStack {
-                    shape.fill(LiquidGlassPalette.cardSurface)
-                    if let tint {
-                        LinearGradient(
-                            colors: [tint.opacity(0.11), tint.opacity(0.02), Color.clear],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        .clipShape(shape)
-                    }
-                }
-            }
-            .overlay(
-                shape.strokeBorder(
-                    tint?.opacity(0.32) ?? LiquidGlassPalette.borderSubtle,
-                    lineWidth: 1
-                )
-            )
-            .shadow(color: Color.black.opacity(0.28), radius: 14, x: 0, y: 6)
-    }
 }
 
 private struct LiquidGlassChromeModifier: ViewModifier {
@@ -489,11 +293,6 @@ private struct LiquidGlassChromeModifier: ViewModifier {
 }
 
 extension View {
-    /// Applies a matte dark elevated content surface aligned with macOS Liquid Glass HIG.
-    func elevatedCard(cornerRadius: CGFloat = 16, tint: Color? = nil) -> some View {
-        modifier(ElevatedCardModifier(cornerRadius: cornerRadius, tint: tint))
-    }
-
     /// Applies translucent Liquid Glass chrome reserved for floating HUD bars and navigation pills.
     func liquidGlassChrome(cornerRadius: CGFloat = 16, tint: Color? = nil) -> some View {
         modifier(LiquidGlassChromeModifier(cornerRadius: cornerRadius, tint: tint))
@@ -564,5 +363,84 @@ struct BrandAvatarIconView: View {
         .overlay(
             shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
         )
+    }
+}
+
+/// Custom `FLXCardStyle` rendering ComfyColab's Obsidian matte card with optional state tint glow.
+@MainActor
+struct FLXComfyCardStyle: FLXCardStyle {
+    let tint: Color?
+    let padding: CGFloat
+    let spacing: CGFloat
+
+    init(tint: Color? = nil, padding: CGFloat = FLXSpacing.lg, spacing: CGFloat = FLXSpacing.md) {
+        self.tint = tint
+        self.padding = padding
+        self.spacing = spacing
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        FLXComfyCardStyleBody(
+            configuration: configuration,
+            tint: tint,
+            padding: padding,
+            spacing: spacing
+        )
+    }
+}
+
+private struct FLXComfyCardStyleBody: View {
+    @Environment(\.flxTheme) private var theme
+
+    let configuration: FLXCardStyleConfiguration
+    let tint: Color?
+    let padding: CGFloat
+    let spacing: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: theme.radius.lg, style: .continuous)
+        VStack(alignment: .leading, spacing: spacing) {
+            configuration.content
+        }
+        .padding(padding)
+        .background {
+            ZStack {
+                shape.fill(theme.colors.card)
+                if let tint {
+                    LinearGradient(
+                        colors: [tint.opacity(0.11), tint.opacity(0.02), Color.clear],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .clipShape(shape)
+                }
+            }
+        }
+        .overlay(
+            shape.strokeBorder(
+                tint?.opacity(0.32) ?? theme.colors.border,
+                lineWidth: FLXBorderWidth.thin
+            )
+        )
+        .clipShape(shape)
+        .shadow(color: Color.black.opacity(0.28), radius: 14, x: 0, y: 6)
+    }
+}
+
+extension String {
+    /// Extracts up to 2 uppercase initials from an email local part for `FLXAvatarFallback`.
+    var emailInitials: String {
+        let localPart = split(separator: "@", maxSplits: 1).first.map(String.init) ?? self
+        let tokens = localPart
+            .split(whereSeparator: { $0 == "." || $0 == "_" || $0 == "-" || $0 == "+" })
+            .filter { !$0.isEmpty }
+        if tokens.count >= 2,
+           let first = tokens[0].first,
+           let second = tokens[1].first {
+            return String([first, second]).uppercased()
+        }
+        let cleaned = localPart.filter { $0.isLetter || $0.isNumber }
+        let initials = String(cleaned.prefix(2)).uppercased()
+        return initials.isEmpty ? "CC" : initials
     }
 }

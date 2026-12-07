@@ -109,6 +109,28 @@ struct ModelDownloaderSheet: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        if !isSessionReady {
+                            HStack(spacing: 10) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(LiquidGlassPalette.amberAccent)
+                                Text(AppStrings.text(.downloaderSessionNotReadyNote, language: language))
+                                    .flxFont(.subheadline)
+                                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                LiquidGlassPalette.amberAccent.opacity(0.10),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(LiquidGlassPalette.amberAccent.opacity(0.32), lineWidth: 1)
+                            )
+                        }
+
                         modeCard
 
                         if mode == .single {
@@ -155,146 +177,130 @@ struct ModelDownloaderSheet: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(AppStrings.text(.downloaderTitle, language: language))
-                    .font(.system(size: 17, weight: .bold))
+                    .flxFont(.title3, weight: .bold)
                     .foregroundStyle(LiquidGlassPalette.textPrimary)
 
                 Text(AppStrings.text(.downloaderSubtitle, language: language))
-                    .font(.system(size: 12))
+                    .flxFont(.footnote)
                     .foregroundStyle(LiquidGlassPalette.textSecondary)
             }
 
             Spacer()
-
-            if !isSessionReady {
-                Text(AppStrings.text(.downloaderSessionNotReadyNote, language: language))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(LiquidGlassPalette.amberAccent)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .liquidGlassPill(tint: LiquidGlassPalette.amberAccent)
-            }
         }
     }
 
     // MARK: - Mode Selector
 
     private var modeCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(AppStrings.text(.downloaderModeLabel, language: language))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(LiquidGlassPalette.textSecondary)
-
-            Picker(AppStrings.text(.downloaderModeLabel, language: language), selection: $mode) {
-                Text(AppStrings.text(.downloaderModeSingle, language: language))
-                    .tag(DownloadMode.single)
-                Text(AppStrings.text(.downloaderModeBatch, language: language))
-                    .tag(DownloadMode.batch)
+        FLXCard {
+            FLXFieldLabel(AppStrings.text(.downloaderModeLabel, language: language)) {
+                Picker(AppStrings.text(.downloaderModeLabel, language: language), selection: $mode) {
+                    Text(AppStrings.text(.downloaderModeSingle, language: language))
+                        .tag(DownloadMode.single)
+                    Text(AppStrings.text(.downloaderModeBatch, language: language))
+                        .tag(DownloadMode.batch)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .disabled(orchestrator.isDownloadingModel)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .disabled(orchestrator.isDownloadingModel)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(16)
-        .liquidGlassCard(cornerRadius: 16)
+        .flxCardStyle(FLXComfyCardStyle(padding: 16))
     }
 
     // MARK: - Single URL Mode
 
     private var singleModeCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            labeledField(
-                label: AppStrings.text(.downloaderUrlLabel, language: language),
-                errorText: (!trimmedURL.isEmpty && !isSingleURLValid)
-                    ? AppStrings.text(.downloaderValidationInvalidUrl, language: language)
-                    : nil
-            ) {
-                HStack(spacing: 8) {
-                    TextField(
-                        AppStrings.text(.downloaderUrlPlaceholder, language: language),
-                        text: $urlInput
-                    )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .disabled(orchestrator.isDownloadingModel)
-
-                    Button {
-                        if let pasted = NSPasteboard.general.string(forType: .string) {
-                            urlInput = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+        FLXCard {
+            VStack(alignment: .leading, spacing: FLXSpacing.lg) {
+                FLXFormField {
+                    FLXFieldLabel(AppStrings.text(.downloaderUrlLabel, language: language)) {
+                        FLXTextFieldGroup(
+                            AppStrings.text(.downloaderUrlPlaceholder, language: language),
+                            text: $urlInput
+                        ) {
+                            EmptyView()
+                        } trailing: {
+                            FLXTextFieldGroupAddon {
+                                Button {
+                                    if let pasted = NSPasteboard.general.string(forType: .string) {
+                                        urlInput = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    }
+                                } label: {
+                                    Image(systemName: "doc.on.clipboard")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(LiquidGlassPalette.cyanAccent)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(orchestrator.isDownloadingModel)
+                                .help(AppStrings.text(.colabAuthPasteButton, language: language))
+                                .accessibilityLabel(AppStrings.text(.colabAuthPasteButton, language: language))
+                            }
                         }
-                    } label: {
-                        Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 12, weight: .semibold))
+                        .disabled(orchestrator.isDownloadingModel)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(LiquidGlassPalette.cyanAccent)
-                    .disabled(orchestrator.isDownloadingModel)
-                    .help(AppStrings.text(.colabAuthPasteButton, language: language))
-                }
-            }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(AppStrings.text(.downloaderFolderLabel, language: language))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(LiquidGlassPalette.textSecondary)
-
-                Picker(AppStrings.text(.downloaderFolderLabel, language: language), selection: $selectedFolderOption) {
-                    ForEach(ModelDownloadRequest.canonicalFolders, id: \.self) { folder in
-                        Text("models/\(folder)").tag(folder)
+                    if !trimmedURL.isEmpty && !isSingleURLValid {
+                        FLXFormFieldError(AppStrings.text(.downloaderValidationInvalidUrl, language: language))
                     }
-                    Divider()
-                    Text(AppStrings.text(.downloaderCustomFolderOption, language: language))
-                        .tag(Self.customFolderTag)
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(
-                    LiquidGlassPalette.consoleBackground,
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(LiquidGlassPalette.hairline, lineWidth: 1)
-                )
-                .disabled(orchestrator.isDownloadingModel)
-            }
 
-            if selectedFolderOption == Self.customFolderTag {
-                labeledField(
-                    label: AppStrings.text(.downloaderCustomFolderLabel, language: language),
-                    errorText: !isFolderValid
-                        ? AppStrings.text(.downloaderValidationInvalidFolder, language: language)
-                        : nil
-                ) {
-                    TextField(
-                        AppStrings.text(.downloaderCustomFolderPlaceholder, language: language),
-                        text: $customFolderInput
+                FLXFieldLabel(AppStrings.text(.downloaderFolderLabel, language: language)) {
+                    Picker(AppStrings.text(.downloaderFolderLabel, language: language), selection: $selectedFolderOption) {
+                        ForEach(ModelDownloadRequest.canonicalFolders, id: \.self) { folder in
+                            Text("models/\(folder)").tag(folder)
+                        }
+                        Divider()
+                        Text(AppStrings.text(.downloaderCustomFolderOption, language: language))
+                            .tag(Self.customFolderTag)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(
+                        LiquidGlassPalette.consoleBackground,
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                     )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(LiquidGlassPalette.hairline, lineWidth: 1)
+                    )
                     .disabled(orchestrator.isDownloadingModel)
                 }
-            }
 
-            labeledField(
-                label: AppStrings.text(.downloaderCustomFilenameLabel, language: language),
-                errorText: !isFilenameValid
-                    ? AppStrings.text(.downloaderValidationInvalidFilename, language: language)
-                    : nil
-            ) {
-                TextField(
-                    AppStrings.text(.downloaderCustomFilenamePlaceholder, language: language),
-                    text: $customFilenameInput
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5, design: .monospaced))
-                .disabled(orchestrator.isDownloadingModel)
+                if selectedFolderOption == Self.customFolderTag {
+                    FLXFormField {
+                        FLXFieldLabel(AppStrings.text(.downloaderCustomFolderLabel, language: language)) {
+                            FLXTextField(
+                                AppStrings.text(.downloaderCustomFolderPlaceholder, language: language),
+                                text: $customFolderInput
+                            )
+                            .disabled(orchestrator.isDownloadingModel)
+                        }
+                        if !isFolderValid {
+                            FLXFormFieldError(AppStrings.text(.downloaderValidationInvalidFolder, language: language))
+                        }
+                    }
+                }
+
+                FLXFormField {
+                    FLXFieldLabel(AppStrings.text(.downloaderCustomFilenameLabel, language: language)) {
+                        FLXTextField(
+                            AppStrings.text(.downloaderCustomFilenamePlaceholder, language: language),
+                            text: $customFilenameInput
+                        )
+                        .disabled(orchestrator.isDownloadingModel)
+                    }
+                    if !isFilenameValid {
+                        FLXFormFieldError(AppStrings.text(.downloaderValidationInvalidFilename, language: language))
+                    }
+                }
             }
         }
-        .padding(16)
-        .elevatedCard(cornerRadius: 16)
+        .flxCardStyle(FLXComfyCardStyle(padding: 16))
     }
 
     // MARK: - Batch Multi-Line Mode
@@ -303,126 +309,89 @@ struct ModelDownloaderSheet: View {
         let trimmedBatch = batchTextInput.trimmingCharacters(in: .whitespacesAndNewlines)
         let showBatchError = !trimmedBatch.isEmpty && batchEntryCount == 0
 
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(AppStrings.text(.downloaderModeBatch, language: language))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+        return FLXCard {
+            VStack(alignment: .leading, spacing: FLXSpacing.md) {
+                HStack {
+                    Text(AppStrings.text(.downloaderModeBatch, language: language))
+                        .flxFont(.headline, weight: .semibold)
+                        .foregroundStyle(LiquidGlassPalette.textPrimary)
 
-                Spacer()
+                    Spacer()
 
-                if batchEntryCount > 0 {
-                    Text("\(batchEntryCount) URL")
-                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(LiquidGlassPalette.cyanAccent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .liquidGlassPill(tint: LiquidGlassPalette.cyanAccent)
-                }
-            }
-
-            Text(AppStrings.text(.downloaderBatchHelp, language: language))
-                .font(.system(size: 11.5))
-                .foregroundStyle(LiquidGlassPalette.textSecondary)
-
-            ZStack(alignment: .topLeading) {
-                if batchTextInput.isEmpty {
-                    Text(AppStrings.text(.downloaderBatchPlaceholder, language: language))
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(LiquidGlassPalette.textTertiary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .allowsHitTesting(false)
+                    if batchEntryCount > 0 {
+                        FLXBadge("\(batchEntryCount) URL", variant: .secondary)
+                            .monospacedDigit()
+                    }
                 }
 
-                TextEditor(text: $batchTextInput)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(LiquidGlassPalette.textPrimary)
-                    .scrollContentBackground(.hidden)
-                    .padding(6)
-                    .disabled(orchestrator.isDownloadingModel)
-            }
-            .frame(minHeight: 150, maxHeight: 190)
-            .background(
-                LiquidGlassPalette.consoleBackground,
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(
-                        showBatchError
-                            ? LiquidGlassPalette.redAccent.opacity(0.65)
-                            : LiquidGlassPalette.hairline,
-                        lineWidth: 1
+                FLXFormField {
+                    FLXFormFieldDescription(AppStrings.text(.downloaderBatchHelp, language: language))
+
+                    FLXTextEditor(
+                        AppStrings.text(.downloaderBatchPlaceholder, language: language),
+                        text: $batchTextInput,
+                        size: .large
                     )
-            )
+                    .disabled(orchestrator.isDownloadingModel)
 
-            if showBatchError {
-                Text(AppStrings.text(.downloaderValidationEmptyBatch, language: language))
-                    .font(.system(size: 11))
-                    .foregroundStyle(LiquidGlassPalette.redAccent)
+                    if showBatchError {
+                        FLXFormFieldError(AppStrings.text(.downloaderValidationEmptyBatch, language: language))
+                    }
+                }
             }
         }
-        .padding(16)
-        .elevatedCard(cornerRadius: 16)
+        .flxCardStyle(FLXComfyCardStyle(padding: 16))
     }
 
     // MARK: - Credentials & Options
 
     private var credentialsAndOptionsCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(AppStrings.text(.downloaderCredentialsTitle, language: language))
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(LiquidGlassPalette.textPrimary)
+        FLXCard {
+            VStack(alignment: .leading, spacing: FLXSpacing.md) {
+                FLXCollapsible(AppStrings.text(.downloaderCredentialsTitle, language: language)) {
+                    VStack(alignment: .leading, spacing: FLXSpacing.md) {
+                        HStack(alignment: .top, spacing: 12) {
+                            FLXFormField {
+                                FLXFieldLabel(AppStrings.text(.downloaderCivitaiKeyLabel, language: language)) {
+                                    FLXSecureField(
+                                        AppStrings.text(.downloaderCivitaiKeyPlaceholder, language: language),
+                                        text: $civitaiKeyInput
+                                    )
+                                    .disabled(orchestrator.isDownloadingModel)
+                                }
+                            }
 
-            HStack(spacing: 12) {
-                labeledField(
-                    label: AppStrings.text(.downloaderCivitaiKeyLabel, language: language),
-                    errorText: nil
-                ) {
-                    SecureField(
-                        AppStrings.text(.downloaderCivitaiKeyPlaceholder, language: language),
-                        text: $civitaiKeyInput
-                    )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .disabled(orchestrator.isDownloadingModel)
+                            FLXFormField {
+                                FLXFieldLabel(AppStrings.text(.downloaderHfTokenLabel, language: language)) {
+                                    FLXSecureField(
+                                        AppStrings.text(.downloaderHfTokenPlaceholder, language: language),
+                                        text: $hfTokenInput
+                                    )
+                                    .disabled(orchestrator.isDownloadingModel)
+                                }
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            Image(systemName: "lock.shield.fill")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(LiquidGlassPalette.emeraldAccent)
+                            Text(AppStrings.text(.downloaderTokenRedactedNote, language: language))
+                                .flxFont(.footnote)
+                                .foregroundStyle(LiquidGlassPalette.textSecondary)
+                        }
+                    }
+                    .padding(.top, FLXSpacing.xs)
                 }
 
-                labeledField(
-                    label: AppStrings.text(.downloaderHfTokenLabel, language: language),
-                    errorText: nil
-                ) {
-                    SecureField(
-                        AppStrings.text(.downloaderHfTokenPlaceholder, language: language),
-                        text: $hfTokenInput
-                    )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5, design: .monospaced))
+                Divider()
+                    .overlay(LiquidGlassPalette.borderSubtle)
+
+                FLXToggle(AppStrings.text(.downloaderSkipExisting, language: language), isOn: $skipExisting)
                     .disabled(orchestrator.isDownloadingModel)
-                }
             }
-
-            HStack(spacing: 8) {
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(LiquidGlassPalette.emeraldAccent)
-                Text(AppStrings.text(.downloaderTokenRedactedNote, language: language))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(LiquidGlassPalette.textSecondary)
-            }
-
-            Toggle(
-                AppStrings.text(.downloaderSkipExisting, language: language),
-                isOn: $skipExisting
-            )
-            .toggleStyle(.switch)
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(LiquidGlassPalette.textPrimary)
-            .disabled(orchestrator.isDownloadingModel)
         }
-        .padding(16)
-        .elevatedCard(cornerRadius: 16)
+        .flxCardStyle(FLXComfyCardStyle(padding: 16))
     }
 
     // MARK: - Live Redacted Status & Progress Logs
@@ -449,75 +418,76 @@ struct ModelDownloaderSheet: View {
             return persistedTint ?? LiquidGlassPalette.cyanAccent
         }()
 
-        return VStack(alignment: .leading, spacing: 10) {
-            if orchestrator.isDownloadingModel {
-                HStack(spacing: 10) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text(orchestrator.modelDownloadStatus ?? AppStrings.text(.downloaderDownloadingStatus, language: language))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(LiquidGlassPalette.cyanAccent)
-                        .lineLimit(2)
-                }
-            } else if let errorMessage {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(LiquidGlassPalette.redAccent)
-                    Text(errorMessage)
+        return FLXCard {
+            VStack(alignment: .leading, spacing: 10) {
+                if orchestrator.isDownloadingModel {
+                    HStack(spacing: 10) {
+                        FLXProgressView()
+                            .controlSize(.small)
+                        Text(orchestrator.modelDownloadStatus ?? AppStrings.text(.downloaderDownloadingStatus, language: language))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(LiquidGlassPalette.cyanAccent)
+                            .lineLimit(2)
+                    }
+                } else if let errorMessage {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(LiquidGlassPalette.redAccent)
+                        Text(errorMessage)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(LiquidGlassPalette.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else if didCompleteSuccessfully {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(LiquidGlassPalette.emeraldAccent)
+                        Text(AppStrings.text(.downloaderSuccessStatus, language: language))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(LiquidGlassPalette.emeraldAccent)
+                    }
+                } else if let persistedStatus = orchestrator.modelDownloadStatus {
+                    Text(persistedStatus)
                         .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(LiquidGlassPalette.textPrimary)
+                        .foregroundStyle(cardTint)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-            } else if didCompleteSuccessfully {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(LiquidGlassPalette.emeraldAccent)
-                    Text(AppStrings.text(.downloaderSuccessStatus, language: language))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(LiquidGlassPalette.emeraldAccent)
-                }
-            } else if let persistedStatus = orchestrator.modelDownloadStatus {
-                Text(persistedStatus)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(cardTint)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
 
-            if !orchestrator.modelDownloadLogs.isEmpty {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 3) {
-                            ForEach(Array(orchestrator.modelDownloadLogs.enumerated()), id: \.offset) { idx, line in
-                                Text(line)
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(LiquidGlassPalette.textSecondary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .textSelection(.enabled)
-                                    .id(idx)
+                if !orchestrator.modelDownloadLogs.isEmpty {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 3) {
+                                ForEach(Array(orchestrator.modelDownloadLogs.enumerated()), id: \.offset) { idx, line in
+                                    Text(line)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(LiquidGlassPalette.textSecondary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .textSelection(.enabled)
+                                        .id(idx)
+                                }
+                            }
+                            .padding(10)
+                        }
+                        .frame(height: 120)
+                        .background(
+                            LiquidGlassPalette.consoleBackground,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(LiquidGlassPalette.hairline, lineWidth: 1)
+                        )
+                        .onChange(of: orchestrator.modelDownloadLogs.count) { _, newCount in
+                            if newCount > 0 {
+                                proxy.scrollTo(newCount - 1, anchor: .bottom)
                             }
                         }
-                        .padding(10)
-                    }
-                    .frame(height: 120)
-                    .background(
-                        LiquidGlassPalette.consoleBackground,
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(LiquidGlassPalette.hairline, lineWidth: 1)
-                    )
-                    .onChange(of: orchestrator.modelDownloadLogs.count) { _, newCount in
-                        if newCount > 0 {
-                            proxy.scrollTo(newCount - 1, anchor: .bottom)
-                        }
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .elevatedCard(cornerRadius: 16, tint: cardTint)
+        .flxCardStyle(FLXComfyCardStyle(tint: cardTint, padding: 14))
     }
 
     // MARK: - Footer Controls
@@ -526,35 +496,31 @@ struct ModelDownloaderSheet: View {
         LiquidGlassContainer(spacing: 10) {
             HStack(spacing: 10) {
                 if orchestrator.isDownloadingModel {
-                    Button {
+                    FLXButton(
+                        AppStrings.text(.downloaderCancelDownloadButton, language: language),
+                        systemImage: "xmark.circle",
+                        role: .destructive,
+                        variant: .outline
+                    ) {
                         orchestrator.cancelModelDownload()
-                    } label: {
-                        Label(
-                            AppStrings.text(.downloaderCancelDownloadButton, language: language),
-                            systemImage: "xmark.circle"
-                        )
                     }
-                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.redAccent)
                 }
 
-                Button {
+                FLXButton(AppStrings.text(.downloaderCloseButton, language: language), variant: .outline) {
                     dismiss()
-                } label: {
-                    Text(AppStrings.text(.downloaderCloseButton, language: language))
                 }
-                .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.slateAccent)
                 .keyboardShortcut(.cancelAction)
 
                 Spacer()
 
-                Button {
+                FLXButton(variant: .primary) {
                     Task {
                         await startDownload()
                     }
                 } label: {
                     HStack(spacing: 6) {
                         if orchestrator.isDownloadingModel {
-                            ProgressView()
+                            FLXProgressView()
                                 .controlSize(.mini)
                         } else {
                             Image(systemName: "arrow.down.to.line.compact")
@@ -562,7 +528,6 @@ struct ModelDownloaderSheet: View {
                         Text(AppStrings.text(.downloaderStartButton, language: language))
                     }
                 }
-                .liquidGlassButton(prominent: true, tint: LiquidGlassPalette.indigoAccent)
                 .disabled(!isFormValid || orchestrator.isDownloadingModel || !isSessionReady)
                 .keyboardShortcut(.defaultAction)
             }
@@ -570,42 +535,6 @@ struct ModelDownloaderSheet: View {
     }
 
     // MARK: - Helpers
-
-    private func labeledField<Content: View>(
-        label: String,
-        errorText: String?,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(LiquidGlassPalette.textSecondary)
-
-            content()
-                .foregroundStyle(LiquidGlassPalette.textPrimary)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8)
-                .background(
-                    LiquidGlassPalette.consoleBackground,
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(
-                            errorText == nil
-                                ? LiquidGlassPalette.hairline
-                                : LiquidGlassPalette.redAccent.opacity(0.65),
-                            lineWidth: 1
-                        )
-                )
-
-            if let errorText {
-                Text(errorText)
-                    .font(.system(size: 11))
-                    .foregroundStyle(LiquidGlassPalette.redAccent)
-            }
-        }
-    }
 
     private func startDownload() async {
         let request = currentRequest
@@ -638,6 +567,7 @@ struct ModelDownloaderSheet: View {
             autoOpenBrowserOnReady: false
         )
     )
+    .flxTheme(.comfyColab)
     .preferredColorScheme(.dark)
 }
 #endif

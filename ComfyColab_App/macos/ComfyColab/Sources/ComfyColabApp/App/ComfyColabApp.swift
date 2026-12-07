@@ -356,6 +356,7 @@ struct ComfyColabApp: App {
             id: "dashboard"
         ) {
             DashboardView(controller: controller, orchestrator: controller.orchestrator)
+                .flxTheme(.comfyColab)
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 960, minHeight: 680)
                 .task {
@@ -372,6 +373,7 @@ struct ComfyColabApp: App {
 
         Settings {
             SettingsView(controller: controller, orchestrator: controller.orchestrator)
+                .flxTheme(.comfyColab)
                 .preferredColorScheme(.dark)
         }
 
@@ -381,6 +383,7 @@ struct ComfyColabApp: App {
                 orchestrator: controller.orchestrator,
                 openDashboard: showOrOpenDashboard
             )
+            .flxTheme(.comfyColab)
             .preferredColorScheme(.dark)
         } label: {
             MenuBarStatusLabel(orchestrator: controller.orchestrator)
