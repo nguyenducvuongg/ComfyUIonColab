@@ -6,7 +6,12 @@ PACKAGE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${PACKAGE_DIR}"
 
 APP_NAME="ComfyColab"
-VERSION="2.0.0"
+PLIST_PATH="${PACKAGE_DIR}/Sources/ComfyColabApp/Resources/Info.plist"
+if [[ -x "/usr/libexec/PlistBuddy" && -f "${PLIST_PATH}" ]]; then
+  VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${PLIST_PATH}" 2>/dev/null || echo "2.2.0")"
+else
+  VERSION="2.2.0"
+fi
 APP_BUNDLE="${PACKAGE_DIR}/build/${APP_NAME}.app"
 DMG_PATH="${PACKAGE_DIR}/build/${APP_NAME}-${VERSION}-macOS.dmg"
 
@@ -71,5 +76,9 @@ codesign --verify --deep --strict --verbose=2 "${MOUNT_DIR}/${APP_NAME}.app"
 hdiutil detach "${MOUNT_DIR}" -quiet
 MOUNTED=0
 
+CHECKSUM_PATH="${PACKAGE_DIR}/build/SHA256SUMS.txt"
+(cd "${PACKAGE_DIR}/build" && shasum -a 256 "$(basename "${DMG_PATH}")" > SHA256SUMS.txt)
+
 echo "==> Successfully packaged and verified DMG:"
 echo "    ${DMG_PATH}"
+echo "    ${CHECKSUM_PATH}"

@@ -5,6 +5,7 @@ import SwiftUI
 struct MenuBarView: View {
     @ObservedObject var controller: AppController
     @ObservedObject var orchestrator: ColabOrchestrator
+    @ObservedObject var updateService: AppUpdateService
     let openDashboard: () -> Void
 
     private var language: AppLanguage {
@@ -201,6 +202,19 @@ struct MenuBarView: View {
                     .frame(maxWidth: .infinity)
                 }
 
+                if let release = updateService.availableRelease {
+                    FLXButton(variant: .outline) {
+                        openDashboard()
+                        controller.openUpdateChecker(triggerCheck: false)
+                    } label: {
+                        Label(
+                            "\(AppStrings.text(.updateBadgeShort, language: language)) v\(release.version.description)",
+                            systemImage: "arrow.down.circle.fill"
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+
                 if orchestrator.canForceStopRemoteRuntime {
                     FLXButton(role: .destructive, variant: .outline) {
                         Task {
@@ -263,6 +277,7 @@ struct MenuBarView: View {
     return MenuBarView(
         controller: controller,
         orchestrator: controller.orchestrator,
+        updateService: controller.updateService,
         openDashboard: {}
     )
     .flxTheme(.comfyColab)

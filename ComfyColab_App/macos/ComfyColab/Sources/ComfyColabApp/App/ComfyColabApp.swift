@@ -115,6 +115,7 @@ final class AppController: ObservableObject {
     let preFlightService: PreFlightService
     let telemetryService: TelemetryService
     let idleWatchdog: IdleWatchdog
+    let updateService: AppUpdateService
     private let watchdogAdapter: NotifyingIdleWatchdogAdapter
     let orchestrator: ColabOrchestrator
 
@@ -124,12 +125,16 @@ final class AppController: ObservableObject {
     @Published private(set) var isIdlePaused: Bool = false
     @Published var isRepairingPreFlight: Bool = false
     @Published var preFlightActionError: String?
+    @Published var isShowingUpdateSheet: Bool = false
 
     private var cancellables: Set<AnyCancellable> = []
     private var didBootstrapInitialScan = false
     private var openDashboardHandler: (@MainActor () -> Void)?
 
-    init(orchestrator customOrchestrator: ColabOrchestrator? = nil) {
+    init(
+        orchestrator customOrchestrator: ColabOrchestrator? = nil,
+        updateService customUpdateService: AppUpdateService? = nil
+    ) {
         let preFlight = PreFlightService()
         let telemetry = TelemetryService()
         let watchdog = IdleWatchdog()
@@ -149,6 +154,7 @@ final class AppController: ObservableObject {
         self.preFlightService = preFlight
         self.telemetryService = telemetry
         self.idleWatchdog = watchdog
+        self.updateService = customUpdateService ?? AppUpdateService()
         self.watchdogAdapter = adapter
         self.orchestrator = orchestrator
 
@@ -175,6 +181,36 @@ final class AppController: ObservableObject {
         orchestrator.refreshPreFlight()
         await orchestrator.refreshAuthStatus()
         await orchestrator.checkExistingSessions()
+        if orchestrator.settings.autoCheckForUpdates {
+            Task { [weak self] in
+                guard let self else { return }
+                await self.updateService.checkForUpdates(
+                    userInitiated: false,
+                    language: self.orchestrator.settings.language
+                )
+            }
+        }
+    }
+
+    func openUpdateChecker(triggerCheck: Bool = true) {
+        if let openDashboardHandler {
+            openDashboardHandler()
+        } else {
+            activateMainDashboardWindow()
+        }
+        isShowingUpdateSheet = true
+        guard triggerCheck else { return }
+
+        switch updateService.state {
+        case .checking, .downloading, .installing:
+            return
+        default:
+            let language = orchestrator.settings.language
+            Task { [weak self] in
+                guard let self else { return }
+                await self.updateService.checkForUpdates(userInitiated: true, language: language)
+            }
+        }
     }
 
     func openComfyUI() {
@@ -355,7 +391,11 @@ struct ComfyColabApp: App {
             AppStrings.text(.appName, language: controller.orchestrator.settings.language),
             id: "dashboard"
         ) {
-            DashboardView(controller: controller, orchestrator: controller.orchestrator)
+            DashboardView(
+                controller: controller,
+                orchestrator: controller.orchestrator,
+                updateService: controller.updateService
+            )
                 .flxTheme(.comfyColab)
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 960, minHeight: 680)
@@ -370,9 +410,20 @@ struct ComfyColabApp: App {
         }
         .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1180, height: 780)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button(AppStrings.text(.updateMenuButton, language: controller.orchestrator.settings.language)) {
+                    controller.openUpdateChecker(triggerCheck: true)
+                }
+            }
+        }
 
         Settings {
-            SettingsView(controller: controller, orchestrator: controller.orchestrator)
+            SettingsView(
+                controller: controller,
+                orchestrator: controller.orchestrator,
+                updateService: controller.updateService
+            )
                 .flxTheme(.comfyColab)
                 .preferredColorScheme(.dark)
         }
@@ -381,6 +432,7 @@ struct ComfyColabApp: App {
             MenuBarView(
                 controller: controller,
                 orchestrator: controller.orchestrator,
+                updateService: controller.updateService,
                 openDashboard: showOrOpenDashboard
             )
             .flxTheme(.comfyColab)

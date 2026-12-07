@@ -4,15 +4,17 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var controller: AppController
     @ObservedObject var orchestrator: ColabOrchestrator
+    @ObservedObject var updateService: AppUpdateService
 
     @State private var draftSettings: AppSettings
     @State private var portText: String
     @State private var idleMinutesText: String
     @State private var showSavedToast: Bool = false
 
-    init(controller: AppController, orchestrator: ColabOrchestrator) {
+    init(controller: AppController, orchestrator: ColabOrchestrator, updateService: AppUpdateService) {
         self.controller = controller
         self.orchestrator = orchestrator
+        self.updateService = updateService
         let current = orchestrator.settings
         _draftSettings = State(initialValue: current)
         _portText = State(initialValue: String(current.preferredLocalPort))
@@ -64,6 +66,7 @@ struct SettingsView: View {
                         colabSectionCard
                         syncSectionCard
                         appAndSafetySectionCard
+                        updatesSectionCard
                     }
                     .padding(20)
                 }
@@ -254,6 +257,64 @@ struct SettingsView: View {
         .flxCardStyle(FLXComfyCardStyle(padding: 16))
     }
 
+    private var updatesSectionCard: some View {
+        FLXCard {
+            FLXCardHeader {
+                HStack {
+                    FLXCardTitle(AppStrings.text(.updateSectionTitle, language: language))
+                    Spacer()
+                    FLXBadge("v\(AppUpdateService.currentBundleVersionString)", variant: .secondary)
+                        .monospacedDigit()
+                }
+            }
+
+            FLXCardContent {
+                VStack(alignment: .leading, spacing: FLXSpacing.md) {
+                    FLXToggle(
+                        AppStrings.text(.updateAutoCheckToggle, language: language),
+                        isOn: $draftSettings.autoCheckForUpdates
+                    )
+
+                    HStack(spacing: 10) {
+                        Group {
+                            if let release = updateService.availableRelease {
+                                Label(
+                                    "\(AppStrings.text(.updateBadgeShort, language: language)): v\(release.version.description)",
+                                    systemImage: "arrow.down.circle.fill"
+                                )
+                                .foregroundStyle(LiquidGlassPalette.cyanAccent)
+                            } else if case .upToDate = updateService.state {
+                                Label(
+                                    AppStrings.text(.updateUpToDateStatus, language: language),
+                                    systemImage: "checkmark.circle.fill"
+                                )
+                                .foregroundStyle(LiquidGlassPalette.emeraldAccent)
+                            } else {
+                                Text("\(AppStrings.text(.updateCurrentVersionLabel, language: language)): v\(AppUpdateService.currentBundleVersionString)")
+                                    .foregroundStyle(LiquidGlassPalette.textSecondary)
+                            }
+                        }
+                        .flxFont(.footnote, weight: .medium)
+                        .lineLimit(1)
+
+                        Spacer()
+
+                        FLXButton(
+                            AppStrings.text(.updateCheckButton, language: language),
+                            systemImage: "arrow.triangle.2.circlepath",
+                            variant: .outline
+                        ) {
+                            controller.openUpdateChecker(triggerCheck: true)
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .flxCardStyle(FLXComfyCardStyle(padding: 16))
+    }
+
     private var footerBar: some View {
         LiquidGlassContainer(spacing: 10) {
             HStack {
@@ -317,7 +378,8 @@ struct SettingsView: View {
     )
     return SettingsView(
         controller: controller,
-        orchestrator: controller.orchestrator
+        orchestrator: controller.orchestrator,
+        updateService: controller.updateService
     )
         .flxTheme(.comfyColab)
         .preferredColorScheme(.dark)

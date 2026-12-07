@@ -5,6 +5,7 @@ import SwiftUI
 struct DashboardView: View {
     @ObservedObject var controller: AppController
     @ObservedObject var orchestrator: ColabOrchestrator
+    @ObservedObject var updateService: AppUpdateService
 
     @State private var selectedConfig: GPUConfig = .default
     @State private var activeAuthPrompt: AuthPromptPresentation?
@@ -87,6 +88,13 @@ struct DashboardView: View {
         .sheet(isPresented: $isShowingModelDownloader) {
             ModelDownloaderSheet(orchestrator: orchestrator)
         }
+        .sheet(isPresented: $controller.isShowingUpdateSheet) {
+            UpdateSheet(
+                controller: controller,
+                orchestrator: orchestrator,
+                updateService: updateService
+            )
+        }
         .onAppear {
             syncAuthPrompt(for: orchestrator.state)
         }
@@ -155,7 +163,7 @@ struct DashboardView: View {
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(LiquidGlassPalette.textPrimary)
 
-                    Text(orchestrator.computeUsage?.formattedCompactSummary ?? "v2.2")
+                    Text(orchestrator.computeUsage?.formattedCompactSummary ?? "v\(AppUpdateService.currentBundleVersionString)")
                         .font(.system(size: 11, weight: .medium).monospacedDigit())
                         .foregroundStyle(
                             orchestrator.computeUsage != nil
@@ -279,6 +287,34 @@ struct DashboardView: View {
             .menuStyle(.button)
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
+
+            if let release = updateService.availableRelease {
+                Button {
+                    controller.openUpdateChecker(triggerCheck: false)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(LiquidGlassPalette.cyanAccent)
+                        Text("\(AppStrings.text(.updateBadgeShort, language: language)) v\(release.version.description)")
+                            .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(LiquidGlassPalette.textPrimary)
+                            .lineLimit(1)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        LiquidGlassPalette.indigoAccent.opacity(0.22),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(LiquidGlassPalette.indigoAccent.opacity(0.45), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
 
             SettingsLink {
                 HStack(spacing: 8) {
@@ -1309,7 +1345,8 @@ struct DashboardView: View {
     )
     return DashboardView(
         controller: controller,
-        orchestrator: controller.orchestrator
+        orchestrator: controller.orchestrator,
+        updateService: controller.updateService
     )
     .frame(width: 1180, height: 780)
     .flxTheme(.comfyColab)

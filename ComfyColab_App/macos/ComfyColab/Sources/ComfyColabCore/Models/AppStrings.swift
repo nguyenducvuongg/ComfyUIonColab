@@ -281,6 +281,32 @@ public enum AppStringKey: CaseIterable, Sendable {
     case accountSwitchExpiredHint
     case accountSwitchingStatus
     case accountQuickSwitchTitle
+
+    // App Auto-Update
+    case updateMenuButton
+    case updateSheetTitle
+    case updateCurrentVersionLabel
+    case updateLatestVersionLabel
+    case updateCheckingStatus
+    case updateUpToDateStatus
+    case updateAvailableStatus
+    case updateDownloadingStatus
+    case updateInstallingStatus
+    case updateCheckButton
+    case updateInstallAndRelaunchButton
+    case updateOpenReleasePageButton
+    case updateDownloadDMGManuallyButton
+    case updateReleaseNotesTitle
+    case updateBlockedByActiveSession
+    case updateAutoCheckToggle
+    case updateSectionTitle
+    case updateBadgeShort
+    case updateErrorNetwork
+    case updateErrorRateLimited
+    case updateErrorChecksumMismatch
+    case updateErrorNoDMGAsset
+    case updateErrorInstallFailed
+    case updateOpenedDMGHint
 }
 
 /// Provides Vietnamese (primary) and English (secondary) copy for every UI string.
@@ -561,6 +587,31 @@ public enum AppStrings {
         case .accountSwitchExpiredHint: return "Token đã lưu của tài khoản này đã hết hạn hoặc bị thu hồi. Hãy bấm Đăng nhập để cấp lại quyền."
         case .accountSwitchingStatus: return "Đang chuyển đổi tài khoản..."
         case .accountQuickSwitchTitle: return "Chuyển nhanh tài khoản"
+
+        case .updateMenuButton: return "Kiểm tra cập nhật..."
+        case .updateSheetTitle: return "Cập nhật ComfyColab"
+        case .updateCurrentVersionLabel: return "Phiên bản hiện tại"
+        case .updateLatestVersionLabel: return "Phiên bản mới nhất"
+        case .updateCheckingStatus: return "Đang kiểm tra bản phát hành mới trên GitHub..."
+        case .updateUpToDateStatus: return "Bạn đang sử dụng phiên bản mới nhất."
+        case .updateAvailableStatus: return "Đã có phiên bản ComfyColab mới trên GitHub!"
+        case .updateDownloadingStatus: return "Đang tải tệp cài đặt (.dmg) và kiểm tra SHA-256..."
+        case .updateInstallingStatus: return "Đang xác minh chữ ký và cài đặt bản cập nhật..."
+        case .updateCheckButton: return "Kiểm tra cập nhật"
+        case .updateInstallAndRelaunchButton: return "Cập nhật & Khởi động lại"
+        case .updateOpenReleasePageButton: return "Xem trên GitHub"
+        case .updateDownloadDMGManuallyButton: return "Mở trang tải .dmg"
+        case .updateReleaseNotesTitle: return "Nội dung phiên bản mới"
+        case .updateBlockedByActiveSession: return "Hãy dừng phiên GPU đang hoạt động trước khi cài đặt bản cập nhật và khởi động lại."
+        case .updateAutoCheckToggle: return "Tự động kiểm tra bản cập nhật khi mở ứng dụng"
+        case .updateSectionTitle: return "Cập nhật phần mềm"
+        case .updateBadgeShort: return "Có bản mới"
+        case .updateErrorNetwork: return "Không thể kết nối GitHub Releases để kiểm tra cập nhật."
+        case .updateErrorRateLimited: return "GitHub API tạm giới hạn tần suất truy vấn (HTTP 403/429). Vui lòng thử lại sau ít phút."
+        case .updateErrorChecksumMismatch: return "Mã kiểm tra SHA-256 của tệp tải về không khớp. Đã hủy cài đặt để đảm bảo an toàn."
+        case .updateErrorNoDMGAsset: return "Bản phát hành trên GitHub chưa đính kèm tệp cài đặt .dmg hợp lệ."
+        case .updateErrorInstallFailed: return "Không thể thay thế tệp ứng dụng tự động."
+        case .updateOpenedDMGHint: return "Đã tải và mở tệp .dmg đã kiểm chứng SHA-256. Kéo ComfyColab vào thư mục Applications để hoàn tất cập nhật."
         }
     }
 
@@ -831,6 +882,31 @@ public enum AppStrings {
         case .accountSwitchExpiredHint: return "The saved token for this account expired or was revoked. Sign in again to re-authorize."
         case .accountSwitchingStatus: return "Switching account..."
         case .accountQuickSwitchTitle: return "Quick Account Switch"
+
+        case .updateMenuButton: return "Check for Updates..."
+        case .updateSheetTitle: return "Software Update"
+        case .updateCurrentVersionLabel: return "Current Version"
+        case .updateLatestVersionLabel: return "Latest Version"
+        case .updateCheckingStatus: return "Checking GitHub Releases for updates..."
+        case .updateUpToDateStatus: return "You are running the latest version."
+        case .updateAvailableStatus: return "A newer version of ComfyColab is available on GitHub!"
+        case .updateDownloadingStatus: return "Downloading installer (.dmg) and verifying SHA-256..."
+        case .updateInstallingStatus: return "Verifying bundle signature and installing update..."
+        case .updateCheckButton: return "Check for Updates"
+        case .updateInstallAndRelaunchButton: return "Update & Relaunch"
+        case .updateOpenReleasePageButton: return "View on GitHub"
+        case .updateDownloadDMGManuallyButton: return "Open Download Page"
+        case .updateReleaseNotesTitle: return "Release Notes"
+        case .updateBlockedByActiveSession: return "Stop the active GPU session before installing the update and relaunching."
+        case .updateAutoCheckToggle: return "Automatically check for updates at launch"
+        case .updateSectionTitle: return "Software Updates"
+        case .updateBadgeShort: return "Update"
+        case .updateErrorNetwork: return "Could not reach GitHub Releases to check for updates."
+        case .updateErrorRateLimited: return "GitHub API rate limit reached (HTTP 403/429). Please retry shortly."
+        case .updateErrorChecksumMismatch: return "SHA-256 checksum mismatch detected on downloaded installer. Installation aborted for safety."
+        case .updateErrorNoDMGAsset: return "No valid .dmg installer asset was found in the GitHub release."
+        case .updateErrorInstallFailed: return "Could not replace the installed application bundle automatically."
+        case .updateOpenedDMGHint: return "Downloaded and opened the SHA-256 verified .dmg installer. Drag ComfyColab to Applications to finish updating."
         }
     }
 }

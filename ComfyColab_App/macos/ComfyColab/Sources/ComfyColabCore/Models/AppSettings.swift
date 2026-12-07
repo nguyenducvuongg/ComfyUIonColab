@@ -40,6 +40,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var openMode: OpenMode
     public var language: AppLanguage
     public var extraArgs: String
+    public var autoCheckForUpdates: Bool
 
     public static let `default` = AppSettings()
 
@@ -55,6 +56,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case openMode
         case language
         case extraArgs
+        case autoCheckForUpdates
     }
 
     public init(
@@ -68,7 +70,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         enableOutputToInputSync: Bool = true,
         openMode: OpenMode = .externalBrowser,
         language: AppLanguage = .vi,
-        extraArgs: String = ""
+        extraArgs: String = "",
+        autoCheckForUpdates: Bool = true
     ) {
         self.sessionName = sessionName
         self.driveDataPath = driveDataPath
@@ -81,6 +84,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.openMode = openMode
         self.language = language
         self.extraArgs = extraArgs
+        self.autoCheckForUpdates = autoCheckForUpdates
     }
 
     public init(from decoder: Decoder) throws {
@@ -97,6 +101,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.openMode = try container.decodeIfPresent(OpenMode.self, forKey: .openMode) ?? defaults.openMode
         self.language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? defaults.language
         self.extraArgs = try container.decodeIfPresent(String.self, forKey: .extraArgs) ?? defaults.extraArgs
+        self.autoCheckForUpdates = try container.decodeIfPresent(Bool.self, forKey: .autoCheckForUpdates) ?? defaults.autoCheckForUpdates
     }
 
     /// Range of 12 local TCP ports probed when binding the SSH tunnel (`preferredLocalPort...(preferredLocalPort + 11)`).

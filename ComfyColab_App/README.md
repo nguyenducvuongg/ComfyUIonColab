@@ -27,6 +27,13 @@
 - **Quản Lý Nhiều Tài Khoản Google Colab (Login / Logout / Lưu & Swap):**
   - Tự động sao lưu OAuth token vào phân vùng riêng trên **macOS Keychain** (`com.comfycolab.accounts`, dùng đúng Python interpreter của `google-colab-cli`) và cô lập tệp `~/.config/colab-cli/sessions.json` theo từng tài khoản (`~/Library/Application Support/ComfyColab/account-sessions/<hash>.json`, quyền `0600`).
   - Hỗ trợ **Đăng nhập**, **Đăng xuất**, **Thêm tài khoản khác** (tự rollback nếu hủy giữa chừng), **Chuyển đổi nhanh 1 chạm** ngay tại thanh công cụ / chân sidebar hoặc mục **Tài khoản & Môi trường**, và **Xóa tài khoản đã lưu** (tự động khóa chuyển đổi khi GPU đang chạy để tránh rò rỉ hoặc kẹt phiên).
+- **Tự Động Kiểm Tra & Cập Nhật Từ GitHub Releases (Check for Updates):**
+  - Tự động kiểm tra bản phát hành mới từ GitHub Releases khi khởi động (có thể bật/tắt trong **Cài đặt**) hoặc thủ công qua menu **ComfyColab ▸ Kiểm tra cập nhật...** / nút trong **Cài đặt** & **Menu Bar**.
+  - Khi có phiên bản mới, app tải tệp `.dmg` trực tiếp từ host tin cậy của GitHub, kiểm tra toàn vẹn `SHA-256` (`SHA256SUMS.txt`), xác thực chữ ký `codesign` và tự thay thế `.app` + khởi động lại (khóa thao tác khi phiên GPU đang chạy).
+
+### 📥 Tải Trực Tiếp Bản Cài Đặt (macOS `.dmg`)
+
+- Tải bản phát hành mới nhất tại: [GitHub Releases (`ComfyColab-2.2.0-macOS.dmg`)](https://github.com/nguyenducvuongg/ComfyUIonColab/releases/latest)
 
 ---
 
@@ -87,7 +94,7 @@ Làm theo liên kết Google OAuth hiện trên terminal để đăng nhập 1 l
 ```bash
 cd ComfyColab_App/macos/ComfyColab
 bash scripts/build_app.sh      # Tạo build/ComfyColab.app (Release qua XcodeGen + xcodebuild)
-bash scripts/build_dmg.sh      # Tạo và kiểm chứng build/ComfyColab-2.0.0-macOS.dmg
+bash scripts/build_dmg.sh      # Tạo và kiểm chứng build/ComfyColab-2.2.0-macOS.dmg + SHA256SUMS.txt
 open build/ComfyColab.app
 ```
 
@@ -95,7 +102,7 @@ Script `scripts/build_app.sh` và `scripts/build_dmg.sh` sẽ tự động:
 1. Sinh dự án Xcode từ [project.yml](macos/ComfyColab/project.yml) bằng `xcodegen generate` (tích hợp `ComfyColabCore.framework`, `AppIcon.appiconset`, `Info.plist`, `ComfyColab.entitlements`).
 2. Build cấu hình **Release** bằng `xcodebuild` (`SWIFT_STRICT_CONCURRENCY = complete`) vào `build/ComfyColab.app` (hoặc fallback sang `swift build -c release` nếu máy không có `xcodebuild`).
 3. Ký ad-hoc không bật App Sandbox cho cả `ComfyColabCore.framework` và `ComfyColab.app` (`com.apple.security.app-sandbox = false`), kiểm tra `codesign --verify --deep --strict`.
-4. (`build_dmg.sh`) Đóng gói `build/ComfyColab-2.0.0-macOS.dmg` kèm liên kết `/Applications`, kiểm tra toàn vẹn bằng `hdiutil verify`, mount thử và xác thực chữ ký trong ảnh đĩa.
+4. (`build_dmg.sh`) Đóng gói `build/ComfyColab-2.2.0-macOS.dmg` kèm liên kết `/Applications` và `build/SHA256SUMS.txt`, kiểm tra toàn vẹn bằng `hdiutil verify`, mount thử và xác thực chữ ký trong ảnh đĩa.
 
 ### Mở & Phát Triển Trực Tiếp Trong Xcode
 
@@ -156,11 +163,12 @@ python3 -m unittest discover -s tests -v
 - **Live GPU Telemetry, Compute Units & Log Console:** Features a bespoke app avatar/icon (`assets/comfycolab-avatar.png`, `BrandAvatar`, `AppIcon`), live GPU name / VRAM / RAM / queue / uptime monitoring (`TelemetryService`), periodic `colab usage` polling displaying Compute Units balance, hourly burn rate, estimated remaining hours, and active assignments, plus the searchable/filterable live `LogConsoleView` and Menu Bar Extra.
 - **Multi-Account Login, Logout & One-Click Swap:** `KeychainColabAccountVault` stores per-account OAuth tokens in macOS Keychain (`com.comfycolab.accounts`, using the exact signed Python binary from `colab`'s shebang) and isolates `~/.config/colab-cli/sessions.json` per account (`0600` under `Application Support/ComfyColab/account-sessions/`), supporting add/switch/rollback/remove/sign-out safely when no GPU runtime is active.
 - **First-Time Google OAuth & Drive Auth:** Use the in-app **Account & Environment** sidebar tab (`Đăng nhập Google Colab` / `colab whoami`) or run `colab whoami` in Terminal beforehand. The in-app `AuthPromptSheet` automatically opens Google OAuth (`token_usage=remote`) for pasting the authorization code (stored in macOS Keychain by `google-colab-cli`), followed by the 120s-bounded Google Drive mount permission flow (`colab drivemount`) when starting a GPU session.
+- **Direct `.dmg` Download & In-App Check for Updates:** Download prebuilt `.dmg` releases from [GitHub Releases](https://github.com/nguyenducvuongg/ComfyUIonColab/releases/latest). The app checks GitHub Releases automatically (toggleable in Settings) or on-demand via **ComfyColab ▸ Check for Updates...**, downloads the `.dmg`, verifies `SHA256SUMS.txt` and `codesign --verify --deep --strict`, and swaps & relaunches the `.app` when no GPU session is active.
 - **XcodeGen, Build, `.dmg` Packaging & Gatekeeper:**
   ```bash
   cd ComfyColab_App/macos/ComfyColab
   xcodegen generate          # Optional: opens ComfyColab.xcodeproj in Xcode
-  bash scripts/build_dmg.sh  # Builds Release .app + build/ComfyColab-2.0.0-macOS.dmg
+  bash scripts/build_dmg.sh  # Builds Release .app + build/ComfyColab-2.2.0-macOS.dmg + SHA256SUMS.txt
   open build/ComfyColab.app
   ```
   The app bundle embeds `ComfyColabCore.framework`, `AppIcon.appiconset`, and is ad-hoc signed without App Sandbox (`com.apple.security.app-sandbox = false`). If macOS Gatekeeper blocks launch after downloading, use **Right-click → Open** or run `xattr -cr build/ComfyColab.app`.
