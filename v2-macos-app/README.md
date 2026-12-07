@@ -16,11 +16,17 @@
 - **Điều Phối Headless & Đường Hầm SSH Cục Bộ:**
   - Giao tiếp với `google-colab-cli` qua PTY để cấp phát GPU (`T4`, `L4`, `G4`, `A100`, `H100`, tùy chọn `High-RAM`), gắn Google Drive (`colab drivemount`), mở đường hầm OpenSSH (`colab ssh --proxy-mode`) chuyển tiếp ComfyUI về `http://127.0.0.1:8188` (dò cổng trống trong dải `8188..8199` theo cấu hình), và tự khởi chạy `scripts/remote_bootstrap.sh` + `python3 -u -m comfycolab serve-headless`.
   - Hỗ trợ phát hiện và nối lại phiên Colab đang chạy (`Re-attach`) để tránh tạo trùng máy ảo GPU và lỗi giới hạn `HTTP 429`.
-- **Workspace Tích Hợp, Menu Bar & Bảo Vệ Compute Units:**
+- **Workspace Tích Hợp, Telemetry GPU, Compute Units, Nhật Ký & Menu Bar:**
+  - Bộ nhận diện **App Icon & Avatar** riêng (`assets/comfycolab-avatar.png`, `BrandAvatar.imageset` và `AppIcon.appiconset`) hiển thị ở Sidebar, Menu Bar và Bundle ứng dụng.
+  - Khi kết nối thành công, thẻ **Thông số phiên GPU (Live)** hiển thị trực tiếp tên GPU, `% VRAM` / `% RAM`, hàng đợi Render (`Đang chạy / Chờ`), thời gian chạy & thời gian rảnh; đồng thời tự động truy vấn `colab usage` mỗi 60 giây để hiển thị **Compute Units (CU)** còn lại, tốc độ tiêu thụ (`/giờ`), thời gian ước tính còn lại và số phiên đang cấp phát.
+  - Thẻ **Nhật ký hệ thống (`LogConsoleView`)** theo dõi toàn bộ log theo thời gian thực với bộ lọc (`Tất cả`, `Các bước`, `Lỗi`), ô tìm kiếm, tự cuộn, che bí mật (`HF_TOKEN`, `CIVITAI_API_KEY`) và bản xem nhanh 5 dòng mới nhất ngay trên **Tổng quan phiên**.
   - Mở ComfyUI qua **Trình duyệt mặc định** (`externalBrowser`) hoặc **Cửa sổ tích hợp `WKWebView`** (`embeddedWebView`) ngay trong app.
-  - **Menu Bar Extra** hiển thị nhanh % VRAM, hàng đợi Render, thời gian rảnh, thời gian chạy và nút dừng GPU tức thì.
+  - **Menu Bar Extra** hiển thị avatar ứng dụng, trạng thái phiên, `% VRAM`, `Compute Units`, hàng đợi Render, thời gian rảnh và nút dừng GPU tức thì.
   - **Idle Watchdog** (mặc định `20` phút, tùy chỉnh `5–240` phút hoặc `0` để tắt) cảnh báo trước 2 phút và tự dừng GPU khi rảnh; hỏi xác nhận khi thoát app hoặc cảnh báo khi máy Mac sắp ngủ mà GPU còn chạy.
-  - **Model Downloader** tích hợp tải model đơn lẻ hoặc hàng loạt trực tiếp vào `MyDrive/ComfyUI_Data/models/` qua đường hầm SSH đang hoạt động (tự động che `CIVITAI_API_KEY` và `HF_TOKEN` khỏi log).
+  - **Model Downloader** tích hợp tải model đơn lẻ hoặc hàng loạt trực tiếp vào `MyDrive/ComfyUI_Data/models/` qua đường hầm SSH đang hoạt động.
+- **Quản Lý Nhiều Tài Khoản Google Colab (Login / Logout / Lưu & Swap):**
+  - Tự động sao lưu OAuth token vào phân vùng riêng trên **macOS Keychain** (`com.comfycolab.accounts`, dùng đúng Python interpreter của `google-colab-cli`) và cô lập tệp `~/.config/colab-cli/sessions.json` theo từng tài khoản (`~/Library/Application Support/ComfyColab/account-sessions/<hash>.json`, quyền `0600`).
+  - Hỗ trợ **Đăng nhập**, **Đăng xuất**, **Thêm tài khoản khác** (tự rollback nếu hủy giữa chừng), **Chuyển đổi nhanh 1 chạm** ngay tại thanh công cụ / chân sidebar hoặc mục **Tài khoản & Môi trường**, và **Xóa tài khoản đã lưu** (tự động khóa chuyển đổi khi GPU đang chạy để tránh rò rỉ hoặc kẹt phiên).
 
 ---
 
@@ -147,6 +153,8 @@ python3 -m unittest discover -s tests -v
 - **Design & Localization:** Dark-Mode-only Apple HIG Liquid Glass (`NSAppearanceNameDarkAqua`), using native Liquid Glass APIs on **macOS 26+** with `.ultraThinMaterial` smoked dark fallback on **macOS 14–15** and full Accessibility support (*Reduce Transparency* / *Reduce Motion*). **Vietnamese (`AppLanguage.vi`)** is the default UI language, switchable to **English** in Settings (`Cmd+,`).
 - **Paid Colab Tier Required:** `google-colab-cli` remote SSH (`colab ssh`) requires **Google Colab Pro**, **Colab Pro+**, or **Pay-as-you-go Compute Units**. Free-tier accounts are unsupported and rejected by the Colab backend (`HTTP 403` / quota/entitlement error).
 - **Prerequisites:** macOS 14+, Swift 5.9+, `uv` (`brew install uv`), `google-colab-cli==0.8.1` (`uv tool install google-colab-cli`), `~/.ssh/id_ed25519` (`0700`/`0600`), and `~/.config/colab-cli/settings.json` with `"enable_update_check": false` (auto-checkable and 1-click fixable in the app's Pre-Flight card once `uv` is installed).
+- **Live GPU Telemetry, Compute Units & Log Console:** Features a bespoke app avatar/icon (`assets/comfycolab-avatar.png`, `BrandAvatar`, `AppIcon`), live GPU name / VRAM / RAM / queue / uptime monitoring (`TelemetryService`), periodic `colab usage` polling displaying Compute Units balance, hourly burn rate, estimated remaining hours, and active assignments, plus the searchable/filterable live `LogConsoleView` and Menu Bar Extra.
+- **Multi-Account Login, Logout & One-Click Swap:** `KeychainColabAccountVault` stores per-account OAuth tokens in macOS Keychain (`com.comfycolab.accounts`, using the exact signed Python binary from `colab`'s shebang) and isolates `~/.config/colab-cli/sessions.json` per account (`0600` under `Application Support/ComfyColab/account-sessions/`), supporting add/switch/rollback/remove/sign-out safely when no GPU runtime is active.
 - **First-Time Google OAuth & Drive Auth:** Use the in-app **Account & Environment** sidebar tab (`Đăng nhập Google Colab` / `colab whoami`) or run `colab whoami` in Terminal beforehand. The in-app `AuthPromptSheet` automatically opens Google OAuth (`token_usage=remote`) for pasting the authorization code (stored in macOS Keychain by `google-colab-cli`), followed by the 120s-bounded Google Drive mount permission flow (`colab drivemount`) when starting a GPU session.
 - **XcodeGen, Build, `.dmg` Packaging & Gatekeeper:**
   ```bash

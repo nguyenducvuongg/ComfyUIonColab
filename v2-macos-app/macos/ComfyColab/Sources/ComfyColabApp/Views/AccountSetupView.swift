@@ -25,6 +25,7 @@ struct AccountSetupView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 googleAccountCard
+                savedAccountsCard
                 preFlightCard
                 activeSessionsCard
             }
@@ -85,6 +86,17 @@ struct AccountSetupView: View {
                     }
                     .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
 
+                    Button {
+                        Task { await orchestrator.addAnotherAccount() }
+                    } label: {
+                        Label(
+                            AppStrings.text(.accountAddAnotherButton, language: language),
+                            systemImage: "person.badge.plus"
+                        )
+                    }
+                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.indigoAccent)
+                    .disabled(isBusyWithRuntime || orchestrator.isSwitchingAccount || report.colabBinaryURL == nil)
+
                     Spacer()
 
                     Button {
@@ -96,7 +108,7 @@ struct AccountSetupView: View {
                         )
                     }
                     .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.redAccent)
-                    .disabled(isBusyWithRuntime)
+                    .disabled(isBusyWithRuntime || orchestrator.isSwitchingAccount)
                 } else {
                     Button {
                         Task { await orchestrator.signInToColab() }
@@ -183,7 +195,26 @@ struct AccountSetupView: View {
                 if let expiresIn, !expiresIn.isEmpty {
                     accountInfoRow(label: AppStrings.text(.accountExpiryLabel, language: language), value: expiresIn)
                 }
-                if let usageSummary, !usageSummary.isEmpty {
+                if let usage = orchestrator.computeUsage {
+                    accountInfoRow(
+                        label: AppStrings.text(.telemetryComputeUnitsLabel, language: language),
+                        value: LiquidGlassFormatters.formatComputeUnits(usage.balance)
+                    )
+                    accountInfoRow(
+                        label: AppStrings.text(.telemetryBurnRateLabel, language: language),
+                        value: LiquidGlassFormatters.formatBurnRate(usage.usageRatePerHour)
+                    )
+                    if let est = usage.estimatedHoursRemaining {
+                        accountInfoRow(
+                            label: AppStrings.text(.telemetryEstRemainingLabel, language: language),
+                            value: String(format: "~%.1f h", est)
+                        )
+                    }
+                    accountInfoRow(
+                        label: AppStrings.text(.telemetryAssignmentsLabel, language: language),
+                        value: "\(usage.activeAssignments)"
+                    )
+                } else if let usageSummary, !usageSummary.isEmpty {
                     accountInfoRow(label: AppStrings.text(.accountUsageLabel, language: language), value: usageSummary)
                 }
             }
@@ -233,6 +264,159 @@ struct AccountSetupView: View {
 
             Spacer()
         }
+    }
+
+    // MARK: - 1b. Saved Accounts Vault (Swap Multi-Account)
+
+    private var savedAccountsCard: some View {
+        let canModifyAccounts = !isBusyWithRuntime && !orchestrator.isSigningIn && !orchestrator.isSwitchingAccount
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(
+                        AppStrings.text(.accountSavedListTitle, language: language),
+                        systemImage: "person.2.circle.fill"
+                    )
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+
+                    Text(AppStrings.text(.accountSavedListSubtitle, language: language))
+                        .font(.system(size: 12))
+                        .foregroundStyle(LiquidGlassPalette.textSecondary)
+                }
+
+                Spacer()
+
+                Button {
+                    Task { await orchestrator.addAnotherAccount() }
+                } label: {
+                    Label(
+                        AppStrings.text(.accountAddAnotherButton, language: language),
+                        systemImage: "person.badge.plus"
+                    )
+                }
+                .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.indigoAccent)
+                .disabled(!canModifyAccounts || report.colabBinaryURL == nil)
+            }
+
+            if orchestrator.isSwitchingAccount {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(AppStrings.text(.accountSwitchingStatus, language: language))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(LiquidGlassPalette.cyanAccent)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    LiquidGlassPalette.cyanAccent.opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+            }
+
+            if let errorMessage = orchestrator.accountActionError, !errorMessage.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(LiquidGlassPalette.redAccent)
+                    Text(errorMessage)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(LiquidGlassPalette.redAccent)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    LiquidGlassPalette.redAccent.opacity(0.10),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+            }
+
+            if orchestrator.savedAccounts.isEmpty {
+                Text(AppStrings.text(.accountSavedEmptyHint, language: language))
+                    .font(.system(size: 12))
+                    .foregroundStyle(LiquidGlassPalette.textSecondary)
+                    .padding(.vertical, 4)
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(orchestrator.savedAccounts) { account in
+                        let isActive = orchestrator.authStatus.email?
+                            .caseInsensitiveCompare(account.email) == .orderedSame
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 8) {
+                                    Text(account.email)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(LiquidGlassPalette.textPrimary)
+
+                                    if isActive {
+                                        Text(AppStrings.text(.accountActiveBadge, language: language))
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(LiquidGlassPalette.emeraldAccent)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 2)
+                                            .liquidGlassPill(tint: LiquidGlassPalette.emeraldAccent)
+                                    }
+                                }
+
+                                HStack(spacing: 8) {
+                                    if let balance = account.lastBalance {
+                                        Text(LiquidGlassFormatters.formatComputeUnits(balance))
+                                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                            .foregroundStyle(LiquidGlassPalette.cyanAccent)
+                                    }
+                                    if let rate = account.lastUsageRatePerHour {
+                                        Text("· \(LiquidGlassFormatters.formatBurnRate(rate))")
+                                            .font(.system(size: 11).monospacedDigit())
+                                            .foregroundStyle(LiquidGlassPalette.textTertiary)
+                                    }
+                                    Text("· \(account.provider)")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(LiquidGlassPalette.textTertiary)
+                                }
+                            }
+
+                            Spacer()
+
+                            if !isActive {
+                                Button {
+                                    Task { await orchestrator.switchToAccount(account) }
+                                } label: {
+                                    Label(
+                                        AppStrings.text(.accountSwitchButton, language: language),
+                                        systemImage: "arrow.triangle.2.circlepath"
+                                    )
+                                }
+                                .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
+                                .disabled(!canModifyAccounts)
+                            }
+
+                            Button {
+                                Task { await orchestrator.removeSavedAccount(account) }
+                            } label: {
+                                Label(
+                                    AppStrings.text(.accountRemoveButton, language: language),
+                                    systemImage: "trash"
+                                )
+                            }
+                            .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.redAccent)
+                            .disabled(
+                                orchestrator.isSwitchingAccount ||
+                                    (isActive && (isBusyWithRuntime || orchestrator.isSigningIn))
+                            )
+                        }
+                        .padding(10)
+                        .background(
+                            Color.white.opacity(isActive ? 0.06 : 0.04),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .elevatedCard(cornerRadius: 16, tint: LiquidGlassPalette.indigoAccent)
     }
 
     // MARK: - 2. Pre-Flight Environment Checks

@@ -381,7 +381,11 @@ private final class TaskBag: @unchecked Sendable {
 public final class ColabOrchestrator: ObservableObject {
     @Published public private(set) var state: AppState = .idle
     @Published public private(set) var authStatus: ColabAuthStatus = .unknown
+    @Published public private(set) var computeUsage: ColabComputeUsage?
+    @Published public private(set) var savedAccounts: [SavedColabAccount] = []
     @Published public private(set) var isSigningIn: Bool = false
+    @Published public private(set) var isSwitchingAccount: Bool = false
+    @Published public private(set) var accountActionError: String?
     @Published public private(set) var logs: [String] = []
     @Published public private(set) var telemetry: TelemetrySnapshot?
     @Published public private(set) var existingSessions: [ColabSessionRecord] = []
@@ -407,6 +411,8 @@ public final class ColabOrchestrator: ObservableObject {
     private let portProbe: any PortProbing
     private let sessionDiscovery: any SessionDiscovering
     private let authService: any ColabAuthServicing
+    private let accountVault: any ColabAccountVaulting
+    private let accountStore: any SavedAccountStoring
     private let healthProbe: any LocalHealthProbing
     private let browserOpener: any BrowserOpening
     private var telemetryMonitor: (any TelemetryMonitoring)?
@@ -421,6 +427,7 @@ public final class ColabOrchestrator: ObservableObject {
     private let maxBootstrap429Retries: Int
     private let autoOpenBrowserOnReady: Bool
     private let maxLogEntries: Int
+    private let usagePollIntervalSeconds: TimeInterval
 
     private var resolvedColabBinaryURL: URL?
     private var activeInteractiveHandle: (any PTYHandleProtocol)?
@@ -439,6 +446,8 @@ public final class ColabOrchestrator: ObservableObject {
     private let taskBag = TaskBag()
     private var tunnelMonitorTaskID: UUID?
     private var driveTimeoutTaskID: UUID?
+    private var usagePollTaskID: UUID?
+    private var pendingRollbackAccountEmail: String?
     private var reconnectTask: Task<Void, Never>?
     private var reconnectTaskToken: UUID?
     private var activeStopTask: Task<Void, Never>?
@@ -467,7 +476,10 @@ public final class ColabOrchestrator: ObservableObject {
         maxReconnectAttempts: Int = 5,
         maxBootstrap429Retries: Int = 2,
         autoOpenBrowserOnReady: Bool = true,
-        maxLogEntries: Int = 2000
+        maxLogEntries: Int = 2000,
+        accountVault: (any ColabAccountVaulting)? = nil,
+        accountStore: (any SavedAccountStoring)? = nil,
+        usagePollIntervalSeconds: TimeInterval = 60.0
     ) {
         self.settings = settings
         self.preFlightService = preFlightService
@@ -476,6 +488,10 @@ public final class ColabOrchestrator: ObservableObject {
         self.portProbe = portProbe
         self.sessionDiscovery = sessionDiscovery ?? ColabSessionDiscovery(commandRunner: commandRunner)
         self.authService = authService ?? ColabAuthService(commandRunner: commandRunner)
+        let resolvedAccountVault = accountVault ?? KeychainColabAccountVault(commandRunner: commandRunner)
+        let resolvedAccountStore = accountStore ?? UserDefaultsSavedAccountStore()
+        self.accountVault = resolvedAccountVault
+        self.accountStore = resolvedAccountStore
         self.healthProbe = healthProbe
         self.browserOpener = browserOpener
         self.telemetryMonitor = telemetryMonitor
@@ -489,6 +505,8 @@ public final class ColabOrchestrator: ObservableObject {
         self.maxBootstrap429Retries = max(0, maxBootstrap429Retries)
         self.autoOpenBrowserOnReady = autoOpenBrowserOnReady
         self.maxLogEntries = max(100, maxLogEntries)
+        self.usagePollIntervalSeconds = max(1.0, usagePollIntervalSeconds)
+        self.savedAccounts = resolvedAccountStore.loadAccounts()
     }
 
     public func refreshPreFlight() {
@@ -513,16 +531,183 @@ public final class ColabOrchestrator: ObservableObject {
         refreshPreFlight()
         guard let colabURL = resolvedColabBinaryURL else {
             authStatus = .signedOut
+            computeUsage = nil
             return
         }
         authStatus = .checking
         let resolvedStatus = await authService.checkAuthStatus(colabBinaryURL: colabURL)
         authStatus = resolvedStatus
+
+        switch resolvedStatus {
+        case .signedIn(let email, let provider, _, _):
+            await finalizeSignedInStatus(email: email, provider: provider, colabURL: colabURL)
+        case .signedOut:
+            computeUsage = nil
+        case .error, .unknown, .checking:
+            break
+        }
+    }
+
+    /// Refreshes Compute Units balance, hourly burn rate, and active assignments from `colab usage`.
+    public func refreshComputeUsage() async {
+        guard authStatus.isSignedIn else {
+            computeUsage = nil
+            return
+        }
+        if resolvedColabBinaryURL == nil {
+            refreshPreFlight()
+        }
+        guard let colabURL = resolvedColabBinaryURL else { return }
+        if let usage = await authService.fetchComputeUsage(colabBinaryURL: colabURL) {
+            computeUsage = usage
+            if case .signedIn(let email, let provider, _, _) = authStatus {
+                upsertSavedAccount(email: email, provider: provider, usage: usage)
+            }
+        }
+    }
+
+    /// Switches the active `colab-cli` Keychain token and `sessions.json` to another saved Colab account.
+    public func switchToAccount(_ account: SavedColabAccount) async {
+        accountActionError = nil
+        guard !canForceStopRemoteRuntime,
+              !state.isActiveSession,
+              state != .preFlight,
+              !isSigningIn,
+              !isSwitchingAccount,
+              activeStopTask == nil else {
+            accountActionError = AppStrings.text(.accountSwitchBlockedBySession, language: settings.language)
+            appendLog("[ColabOrchestrator] Cannot switch accounts while a runtime or sign-in operation is active.")
+            return
+        }
+
+        if let currentEmail = authStatus.email,
+           currentEmail.caseInsensitiveCompare(account.email) == .orderedSame {
+            await refreshAuthStatus()
+            await checkExistingSessions()
+            return
+        }
+
+        refreshPreFlight()
+        guard let colabURL = resolvedColabBinaryURL else {
+            accountActionError = AppError.cliMissing.localizedMessage(language: settings.language)
+            state = .error(.cliMissing)
+            return
+        }
+
+        isSwitchingAccount = true
+        defer { isSwitchingAccount = false }
+
+        if let currentEmail = authStatus.email {
+            do {
+                try await accountVault.saveActiveToken(forEmail: currentEmail, colabBinaryURL: colabURL)
+                try accountVault.stashActiveSessionsFile(forEmail: currentEmail)
+            } catch {
+                appendLog("[ColabOrchestrator] Warning saving current account '\(currentEmail)' before swap: \(error.localizedDescription)")
+            }
+        }
+
+        do {
+            try await accountVault.restoreToken(forEmail: account.email, colabBinaryURL: colabURL)
+            try accountVault.restoreSessionsFile(forEmail: account.email)
+        } catch {
+            accountActionError = error.localizedDescription
+            appendLog("[ColabOrchestrator] Account swap to '\(account.email)' failed: \(error.localizedDescription)")
+            return
+        }
+
+        await refreshAuthStatus()
+        await checkExistingSessions()
+
+        if !authStatus.isSignedIn {
+            accountActionError = AppStrings.text(.accountSwitchExpiredHint, language: settings.language)
+        } else {
+            appendLog("[ColabOrchestrator] Switched active Google Colab account to \(authStatus.email ?? account.email).")
+        }
+    }
+
+    /// Snapshots any signed-in account cleanly and initiates Google OAuth sign-in for another account.
+    public func addAnotherAccount() async {
+        accountActionError = nil
+        guard !canForceStopRemoteRuntime,
+              !state.isActiveSession,
+              state != .preFlight,
+              !isSigningIn,
+              !isSwitchingAccount,
+              activeStopTask == nil else {
+            accountActionError = AppStrings.text(.accountSwitchBlockedBySession, language: settings.language)
+            return
+        }
+
+        refreshPreFlight()
+        guard let colabURL = resolvedColabBinaryURL else {
+            accountActionError = AppError.cliMissing.localizedMessage(language: settings.language)
+            state = .error(.cliMissing)
+            return
+        }
+
+        isSwitchingAccount = true
+        if let currentEmail = authStatus.email {
+            do {
+                try await accountVault.saveActiveToken(forEmail: currentEmail, colabBinaryURL: colabURL)
+                try accountVault.stashActiveSessionsFile(forEmail: currentEmail)
+                pendingRollbackAccountEmail = currentEmail
+                try await authService.signOut(colabBinaryURL: colabURL)
+                try accountVault.clearActiveSessionsFile()
+                authStatus = .signedOut
+                computeUsage = nil
+                existingSessions = []
+            } catch {
+                pendingRollbackAccountEmail = nil
+                isSwitchingAccount = false
+                accountActionError = error.localizedDescription
+                appendLog("[ColabOrchestrator] Failed preparing add-account slot: \(error.localizedDescription)")
+                return
+            }
+        }
+        isSwitchingAccount = false
+
+        await signInToColab()
+    }
+
+    /// Removes a saved account snapshot from Keychain vault and local metadata (signing out if currently active).
+    public func removeSavedAccount(_ account: SavedColabAccount) async {
+        accountActionError = nil
+        let isCurrent = authStatus.email?.caseInsensitiveCompare(account.email) == .orderedSame
+        if isCurrent && (canForceStopRemoteRuntime || state.isActiveSession || state == .preFlight || isSigningIn) {
+            accountActionError = AppStrings.text(.accountSwitchBlockedBySession, language: settings.language)
+            return
+        }
+
+        refreshPreFlight()
+        if let colabURL = resolvedColabBinaryURL {
+            do {
+                try await accountVault.deleteToken(forEmail: account.email, colabBinaryURL: colabURL)
+            } catch {
+                appendLog("[ColabOrchestrator] Warning deleting vault token for '\(account.email)': \(error.localizedDescription)")
+            }
+            if isCurrent {
+                try? await authService.signOut(colabBinaryURL: colabURL)
+            }
+        }
+
+        accountVault.removeStashedSessionsFile(forEmail: account.email)
+        savedAccounts.removeAll { $0.id == account.id }
+        accountStore.saveAccounts(savedAccounts)
+
+        if isCurrent {
+            try? accountVault.clearActiveSessionsFile()
+            authStatus = .signedOut
+            computeUsage = nil
+            existingSessions = []
+        }
+        appendLog("[ColabOrchestrator] Removed saved account '\(account.email)'.")
     }
 
     /// Runs interactive `colab whoami` to let the user authenticate Google Colab without provisioning a GPU VM.
     public func signInToColab() async {
+        accountActionError = nil
         guard !isSigningIn,
+              !isSwitchingAccount,
               activeOperationToken == nil,
               stoppingExistingSessionID == nil,
               !state.isActiveSession,
@@ -636,17 +821,27 @@ public final class ColabOrchestrator: ObservableObject {
         guard sessionGeneration == expectedGeneration else { return }
         authStatus = updatedStatus
 
-        if updatedStatus.isSignedIn {
+        if case .signedIn(let email, let provider, _, _) = updatedStatus {
+            pendingRollbackAccountEmail = nil
+            await finalizeSignedInStatus(email: email, provider: provider, colabURL: colabURL)
             await checkExistingSessions()
-            appendLog("[ColabOrchestrator] Signed in to Google Colab as \(updatedStatus.email ?? "account").")
-        } else if exitCode != 0, case .idle = state {
-            state = .error(.colabAuthFailed(detail: "colab whoami exited with code \(exitCode)"))
+            appendLog("[ColabOrchestrator] Signed in to Google Colab as \(email).")
+        } else {
+            computeUsage = nil
+            if let rollbackEmail = pendingRollbackAccountEmail {
+                pendingRollbackAccountEmail = nil
+                await restoreRollbackAccount(email: rollbackEmail, colabURL: colabURL)
+            } else if exitCode != 0, case .idle = state {
+                state = .error(.colabAuthFailed(detail: "colab whoami exited with code \(exitCode)"))
+            }
         }
     }
 
     /// Cancels an active interactive Google Colab sign-in without disturbing other state.
     public func cancelColabSignIn() async {
         guard isSigningIn else { return }
+        let rollbackEmail = pendingRollbackAccountEmail
+        pendingRollbackAccountEmail = nil
         sessionGeneration &+= 1
         activeOperationToken = nil
         authReturnState = nil
@@ -660,12 +855,23 @@ public final class ColabOrchestrator: ObservableObject {
         if let handle {
             await handle.terminateGracefully(timeout: 2.0)
         }
+        if let rollbackEmail {
+            if resolvedColabBinaryURL == nil {
+                refreshPreFlight()
+            }
+            if let colabURL = resolvedColabBinaryURL {
+                await restoreRollbackAccount(email: rollbackEmail, colabURL: colabURL)
+                return
+            }
+        }
         await refreshAuthStatus()
     }
 
     /// Signs out of the local `colab-cli` session (`colab logout`).
     public func signOutOfColab() async {
+        accountActionError = nil
         guard !isSigningIn,
+              !isSwitchingAccount,
               activeOperationToken == nil,
               stoppingExistingSessionID == nil,
               !canForceStopRemoteRuntime,
@@ -679,19 +885,68 @@ public final class ColabOrchestrator: ObservableObject {
         refreshPreFlight()
         guard let colabURL = resolvedColabBinaryURL else {
             authStatus = .signedOut
+            computeUsage = nil
             existingSessions = []
             return
         }
 
+        if let currentEmail = authStatus.email {
+            try? await accountVault.saveActiveToken(forEmail: currentEmail, colabBinaryURL: colabURL)
+            try? accountVault.stashActiveSessionsFile(forEmail: currentEmail)
+        }
+
         do {
             try await authService.signOut(colabBinaryURL: colabURL)
+            try? accountVault.clearActiveSessionsFile()
             authStatus = .signedOut
+            computeUsage = nil
             existingSessions = []
             appendLog("[ColabOrchestrator] Signed out of Google Colab CLI.")
         } catch {
             authStatus = .error(error.localizedDescription)
+            accountActionError = error.localizedDescription
             appendLog("[ColabOrchestrator] Sign-out failed: \(error.localizedDescription)")
         }
+    }
+
+    private func finalizeSignedInStatus(email: String, provider: String, colabURL: URL) async {
+        let structuredUsage = await authService.fetchComputeUsage(colabBinaryURL: colabURL)
+        computeUsage = structuredUsage
+        do {
+            try await accountVault.saveActiveToken(forEmail: email, colabBinaryURL: colabURL)
+        } catch {
+            appendLog("[ColabOrchestrator] Could not save token snapshot for '\(email)': \(error.localizedDescription)")
+        }
+        upsertSavedAccount(email: email, provider: provider, usage: structuredUsage)
+    }
+
+    private func restoreRollbackAccount(email: String, colabURL: URL) async {
+        do {
+            try await accountVault.restoreToken(forEmail: email, colabBinaryURL: colabURL)
+            try accountVault.restoreSessionsFile(forEmail: email)
+            await refreshAuthStatus()
+            await checkExistingSessions()
+        } catch {
+            appendLog("[ColabOrchestrator] Could not restore prior account '\(email)' after cancel: \(error.localizedDescription)")
+            await refreshAuthStatus()
+        }
+    }
+
+    private func upsertSavedAccount(email: String, provider: String, usage: ColabComputeUsage?) {
+        let normalizedID = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let previous = savedAccounts.first { $0.id == normalizedID }
+        let updated = SavedColabAccount(
+            email: email,
+            provider: provider,
+            lastUsedAt: Date(),
+            lastBalance: usage?.balance ?? previous?.lastBalance,
+            lastUsageRatePerHour: usage?.usageRatePerHour ?? previous?.lastUsageRatePerHour,
+            lastActiveAssignments: usage?.activeAssignments ?? previous?.lastActiveAssignments
+        )
+        savedAccounts.removeAll { $0.id == normalizedID }
+        savedAccounts.insert(updated, at: 0)
+        savedAccounts.sort { $0.lastUsedAt > $1.lastUsedAt }
+        accountStore.saveAccounts(savedAccounts)
     }
 
     /// Discovers existing remote Colab sessions for Re-attach without provisioning a duplicate VM.
@@ -1815,6 +2070,7 @@ public final class ColabOrchestrator: ObservableObject {
         isReconnect: Bool = false
     ) {
         taskBag.cancel(tunnelMonitorTaskID)
+        taskBag.cancel(usagePollTaskID)
 
         telemetryMonitor?.startMonitoring(
             baseURL: localURL,
@@ -1853,6 +2109,19 @@ public final class ColabOrchestrator: ObservableObject {
             await self.handleUnexpectedTunnelDisconnect()
         }
         tunnelMonitorTaskID = taskBag.insert(monitorTask)
+
+        let pollInterval = usagePollIntervalSeconds
+        let usageTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.refreshComputeUsage()
+            let intervalNs = UInt64(pollInterval * 1_000_000_000)
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: intervalNs)
+                guard !Task.isCancelled else { break }
+                await self.refreshComputeUsage()
+            }
+        }
+        usagePollTaskID = taskBag.insert(usageTask)
     }
 
     private func configureIdleWatchdog() {
@@ -2075,6 +2344,7 @@ public final class ColabOrchestrator: ObservableObject {
         taskBag.cancelAll()
         tunnelMonitorTaskID = nil
         driveTimeoutTaskID = nil
+        usagePollTaskID = nil
         activeRaceCoordinator?.cancel()
         activeRaceCoordinator = nil
         reconnectTask?.cancel()

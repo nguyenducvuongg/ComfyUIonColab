@@ -29,16 +29,29 @@ struct MenuBarView: View {
     }
 
     private var shouldShowMetrics: Bool {
-        orchestrator.telemetry != nil || orchestrator.canForceStopRemoteRuntime
+        orchestrator.telemetry != nil ||
+            orchestrator.canForceStopRemoteRuntime ||
+            orchestrator.computeUsage != nil
     }
 
     private var headerCard: some View {
         HStack(spacing: 10) {
-            Image(systemName: orchestrator.state.symbolName)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(orchestrator.state.accentColor)
-                .frame(width: 32, height: 32)
-                .liquidGlassPill(tint: orchestrator.state.accentColor)
+            ZStack(alignment: .bottomTrailing) {
+                BrandAvatarIconView(
+                    size: 32,
+                    cornerRadius: 8,
+                    fallbackTint: orchestrator.state.accentColor
+                )
+
+                Circle()
+                    .fill(orchestrator.state.accentColor)
+                    .frame(width: 9, height: 9)
+                    .overlay(
+                        Circle()
+                            .stroke(LiquidGlassPalette.obsidianBottom, lineWidth: 1.5)
+                    )
+                    .offset(x: 2, y: 2)
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(AppStrings.text(.appName, language: language))
@@ -113,39 +126,57 @@ struct MenuBarView: View {
                     }
                 }
 
-                HStack {
-                    Text(AppStrings.text(.telemetryIdleLabel, language: language))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(LiquidGlassPalette.textSecondary)
-                    Spacer()
-                    if orchestrator.settings.idleStopMinutes == 0 {
-                        Text(AppStrings.text(.idleWatchdogDisabled, language: language))
-                            .font(.system(size: 11.5).monospacedDigit())
-                            .foregroundStyle(LiquidGlassPalette.textTertiary)
-                    } else {
-                        HStack(spacing: 5) {
-                            if controller.isIdlePaused {
-                                Text(AppStrings.text(.telemetryPausedBadge, language: language))
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundStyle(LiquidGlassPalette.orangeAccent)
-                            }
-                            Text(
-                                "\(LiquidGlassFormatters.formatDuration(controller.idleSecondsObserved)) / \(LiquidGlassFormatters.formatDuration(limitSeconds))"
+                if let usage = orchestrator.computeUsage {
+                    HStack {
+                        Text(AppStrings.text(.telemetryComputeUnitsLabel, language: language))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+                        Spacer()
+                        Text(usage.formattedCompactSummary)
+                            .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(
+                                usage.balance < 10.0
+                                    ? LiquidGlassPalette.amberAccent
+                                    : LiquidGlassPalette.cyanAccent
                             )
-                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                            .foregroundStyle(LiquidGlassPalette.textPrimary)
-                        }
                     }
                 }
 
-                HStack {
-                    Text(AppStrings.text(.telemetryUptimeLabel, language: language))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(LiquidGlassPalette.textSecondary)
-                    Spacer()
-                    Text(LiquidGlassFormatters.formatDuration(uptime, includeHours: true))
-                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(LiquidGlassPalette.textPrimary)
+                if orchestrator.telemetry != nil || orchestrator.canForceStopRemoteRuntime {
+                    HStack {
+                        Text(AppStrings.text(.telemetryIdleLabel, language: language))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+                        Spacer()
+                        if orchestrator.settings.idleStopMinutes == 0 {
+                            Text(AppStrings.text(.idleWatchdogDisabled, language: language))
+                                .font(.system(size: 11.5).monospacedDigit())
+                                .foregroundStyle(LiquidGlassPalette.textTertiary)
+                        } else {
+                            HStack(spacing: 5) {
+                                if controller.isIdlePaused {
+                                    Text(AppStrings.text(.telemetryPausedBadge, language: language))
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(LiquidGlassPalette.orangeAccent)
+                                }
+                                Text(
+                                    "\(LiquidGlassFormatters.formatDuration(controller.idleSecondsObserved)) / \(LiquidGlassFormatters.formatDuration(limitSeconds))"
+                                )
+                                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                                .foregroundStyle(LiquidGlassPalette.textPrimary)
+                            }
+                        }
+                    }
+
+                    HStack {
+                        Text(AppStrings.text(.telemetryUptimeLabel, language: language))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+                        Spacer()
+                        Text(LiquidGlassFormatters.formatDuration(uptime, includeHours: true))
+                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(LiquidGlassPalette.textPrimary)
+                    }
                 }
             }
             .padding(12)

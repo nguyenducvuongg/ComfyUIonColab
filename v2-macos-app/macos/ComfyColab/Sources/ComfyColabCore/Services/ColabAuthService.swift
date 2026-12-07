@@ -23,6 +23,40 @@ public enum ColabAuthStatus: Equatable, Sendable {
     }
 }
 
+/// Structured compute-unit consumption snapshot parsed from `colab usage`.
+public struct ColabComputeUsage: Equatable, Hashable, Codable, Sendable {
+    public let balance: Double
+    public let usageRatePerHour: Double
+    public let activeAssignments: Int
+    public let fetchedAt: Date
+    public let rawSummary: String?
+
+    public init(
+        balance: Double,
+        usageRatePerHour: Double,
+        activeAssignments: Int,
+        fetchedAt: Date = Date(),
+        rawSummary: String? = nil
+    ) {
+        self.balance = balance
+        self.usageRatePerHour = usageRatePerHour
+        self.activeAssignments = activeAssignments
+        self.fetchedAt = fetchedAt
+        self.rawSummary = rawSummary
+    }
+
+    public var estimatedHoursRemaining: Double? {
+        guard usageRatePerHour > 0.001, balance >= 0 else {
+            return nil
+        }
+        return balance / usageRatePerHour
+    }
+
+    public var formattedCompactSummary: String {
+        String(format: "%.2f CU · %.2f/hr", balance, usageRatePerHour)
+    }
+}
+
 /// Errors emitted during explicit Google Colab account sign-out operations.
 public enum ColabAuthError: Error, Equatable, Sendable, LocalizedError {
     case signOutFailed(String)
@@ -81,7 +115,14 @@ public struct SecurityKeychainTokenProbe: KeychainTokenProbing, Sendable {
 /// Queries authentication identity and signs out via `colab whoami`, `colab usage`, and `colab logout`.
 public protocol ColabAuthServicing: Sendable {
     func checkAuthStatus(colabBinaryURL: URL) async -> ColabAuthStatus
+    func fetchComputeUsage(colabBinaryURL: URL) async -> ColabComputeUsage?
     func signOut(colabBinaryURL: URL) async throws
+}
+
+public extension ColabAuthServicing {
+    func fetchComputeUsage(colabBinaryURL: URL) async -> ColabComputeUsage? {
+        nil
+    }
 }
 
 public struct ColabAuthService: ColabAuthServicing, Sendable {
@@ -155,7 +196,21 @@ public struct ColabAuthService: ColabAuthServicing, Sendable {
         }
     }
 
+    public func fetchComputeUsage(colabBinaryURL: URL) async -> ColabComputeUsage? {
+        guard let output = await fetchUsageOutput(colabBinaryURL: colabBinaryURL) else {
+            return nil
+        }
+        return Self.parseComputeUsage(output.cleaned, exitCode: output.exitCode)
+    }
+
     private func fetchUsageSummaryIfAvailable(colabBinaryURL: URL) async -> String? {
+        guard let output = await fetchUsageOutput(colabBinaryURL: colabBinaryURL) else {
+            return nil
+        }
+        return Self.parseUsageSummary(output.cleaned, exitCode: output.exitCode)
+    }
+
+    private func fetchUsageOutput(colabBinaryURL: URL) async -> (cleaned: String, exitCode: Int32)? {
         do {
             let usageResult = try await CommandTimeoutExecutor.run(
                 commandRunner: commandRunner,
@@ -165,7 +220,7 @@ public struct ColabAuthService: ColabAuthServicing, Sendable {
                 timeoutSeconds: usageTimeoutSeconds
             )
             let combined = PTYOutputParser.stripANSI(usageResult.stdout + "\n" + usageResult.stderr)
-            return Self.parseUsageSummary(combined, exitCode: usageResult.exitCode)
+            return (combined, usageResult.exitCode)
         } catch {
             return nil
         }
@@ -221,6 +276,77 @@ public struct ColabAuthService: ColabAuthServicing, Sendable {
 
         let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
         return .error(trimmed.isEmpty ? "colab whoami exited with code \(exitCode)" : trimmed)
+    }
+
+    /// Parses `colab usage` output into structured balance, burn rate, and assignment counts.
+    public static func parseComputeUsage(
+        _ output: String,
+        exitCode: Int32,
+        fetchedAt: Date = Date()
+    ) -> ColabComputeUsage? {
+        guard exitCode == 0 else { return nil }
+        let cleaned = PTYOutputParser.stripANSI(output)
+        let lower = cleaned.lowercased()
+        guard !containsAuthPromptOrSignedOutMarker(lower) else {
+            return nil
+        }
+
+        var balance: Double?
+        var usageRate: Double = 0
+        var activeAssignments: Int = 0
+
+        for rawLine in cleaned.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let colonIndex = line.firstIndex(of: ":") else { continue }
+            let key = line[..<colonIndex]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            let valuePart = String(line[line.index(after: colonIndex)...])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            switch key {
+            case "current balance":
+                balance = extractFirstDouble(from: valuePart)
+            case "usage rate":
+                if let rate = extractFirstDouble(from: valuePart) {
+                    usageRate = rate
+                }
+            case "active assignments":
+                if let count = extractFirstInt(from: valuePart) {
+                    activeAssignments = count
+                }
+            default:
+                break
+            }
+        }
+
+        guard let balance else {
+            return nil
+        }
+
+        return ColabComputeUsage(
+            balance: balance,
+            usageRatePerHour: usageRate,
+            activeAssignments: activeAssignments,
+            fetchedAt: fetchedAt,
+            rawSummary: parseUsageSummary(cleaned, exitCode: exitCode)
+        )
+    }
+
+    private static func extractFirstDouble(from text: String) -> Double? {
+        let pattern = #"[-+]?\d+(?:\.\d+)?"#
+        guard let range = text.range(of: pattern, options: .regularExpression) else {
+            return nil
+        }
+        return Double(text[range])
+    }
+
+    private static func extractFirstInt(from text: String) -> Int? {
+        let pattern = #"-?\d+"#
+        guard let range = text.range(of: pattern, options: .regularExpression) else {
+            return nil
+        }
+        return Int(text[range])
     }
 
     /// Extracts a concise single-line summary from `colab usage` output when non-error output is returned.

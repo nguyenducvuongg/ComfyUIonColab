@@ -28,6 +28,13 @@ struct DashboardView: View {
         orchestrator.stoppingExistingSessionID != nil
     }
 
+    private var isAccountSwapBlocked: Bool {
+        isSessionBusy ||
+            orchestrator.canForceStopRemoteRuntime ||
+            orchestrator.isSigningIn ||
+            orchestrator.isSwitchingAccount
+    }
+
     private var canShowTelemetry: Bool {
         if orchestrator.telemetry != nil {
             return true
@@ -104,8 +111,46 @@ struct DashboardView: View {
         }
         .listStyle(.sidebar)
         .navigationSplitViewColumnWidth(min: 236, ideal: 252, max: 280)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            sidebarBrandHeader
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             sidebarFooter
+        }
+    }
+
+    private var sidebarBrandHeader: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                BrandAvatarIconView(
+                    size: 32,
+                    cornerRadius: 8,
+                    fallbackTint: orchestrator.state.accentColor
+                )
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(AppStrings.text(.appName, language: language))
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(LiquidGlassPalette.textPrimary)
+
+                    Text(orchestrator.computeUsage?.formattedCompactSummary ?? "v2.1")
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(
+                            orchestrator.computeUsage != nil
+                                ? LiquidGlassPalette.cyanAccent
+                                : LiquidGlassPalette.textSecondary
+                        )
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
+
+            Divider()
+                .overlay(LiquidGlassPalette.borderSubtle)
         }
     }
 
@@ -173,21 +218,28 @@ struct DashboardView: View {
             Divider()
                 .overlay(LiquidGlassPalette.borderSubtle)
 
-            Button {
-                controller.selectedSection = .account
+            Menu {
+                accountQuickSwitcherMenuContent
             } label: {
                 HStack(spacing: 8) {
-                    Circle()
-                        .fill(
-                            orchestrator.authStatus.isSignedIn
-                                ? LiquidGlassPalette.emeraldAccent
-                                : LiquidGlassPalette.amberAccent
-                        )
-                        .frame(width: 7, height: 7)
+                    if orchestrator.isSwitchingAccount {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else {
+                        Circle()
+                            .fill(
+                                orchestrator.authStatus.isSignedIn
+                                    ? LiquidGlassPalette.emeraldAccent
+                                    : LiquidGlassPalette.amberAccent
+                            )
+                            .frame(width: 7, height: 7)
+                    }
 
                     Text(
-                        orchestrator.authStatus.email
-                            ?? AppStrings.text(.accountSignedOutBadge, language: language)
+                        orchestrator.isSwitchingAccount
+                            ? AppStrings.text(.accountSwitchingStatus, language: language)
+                            : (orchestrator.authStatus.email
+                                ?? AppStrings.text(.accountSignedOutBadge, language: language))
                     )
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(LiquidGlassPalette.textPrimary)
@@ -195,11 +247,17 @@ struct DashboardView: View {
                     .truncationMode(.middle)
 
                     Spacer(minLength: 0)
+
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(LiquidGlassPalette.textTertiary)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
             .buttonStyle(.plain)
 
             SettingsLink {
@@ -237,29 +295,40 @@ struct DashboardView: View {
             .padding(.vertical, 5)
             .liquidGlassPill(tint: orchestrator.state.accentColor)
 
-            Button {
-                controller.selectedSection = .account
+            Menu {
+                accountQuickSwitcherMenuContent
             } label: {
                 HStack(spacing: 5) {
-                    Image(
-                        systemName: orchestrator.authStatus.isSignedIn
-                            ? "person.crop.circle.badge.checkmark"
-                            : "person.crop.circle.badge.exclamationmark"
-                    )
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(
-                        orchestrator.authStatus.isSignedIn
-                            ? LiquidGlassPalette.emeraldAccent
-                            : LiquidGlassPalette.amberAccent
-                    )
+                    if orchestrator.isSwitchingAccount {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else {
+                        Image(
+                            systemName: orchestrator.authStatus.isSignedIn
+                                ? "person.crop.circle.badge.checkmark"
+                                : "person.crop.circle.badge.exclamationmark"
+                        )
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(
+                            orchestrator.authStatus.isSignedIn
+                                ? LiquidGlassPalette.emeraldAccent
+                                : LiquidGlassPalette.amberAccent
+                        )
+                    }
 
                     Text(
-                        orchestrator.authStatus.email
-                            ?? AppStrings.text(.accountSignedOutBadge, language: language)
+                        orchestrator.isSwitchingAccount
+                            ? AppStrings.text(.accountSwitchingStatus, language: language)
+                            : (orchestrator.authStatus.email
+                                ?? AppStrings.text(.accountSignedOutBadge, language: language))
                     )
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(LiquidGlassPalette.textSecondary)
                     .lineLimit(1)
+
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(LiquidGlassPalette.textTertiary)
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
@@ -269,7 +338,64 @@ struct DashboardView: View {
                         : LiquidGlassPalette.amberAccent
                 )
             }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
             .buttonStyle(.plain)
+            .fixedSize()
+        }
+    }
+
+    @ViewBuilder
+    private var accountQuickSwitcherMenuContent: some View {
+        if !orchestrator.savedAccounts.isEmpty {
+            ForEach(orchestrator.savedAccounts) { account in
+                let isCurrent = orchestrator.authStatus.email?.caseInsensitiveCompare(account.email) == .orderedSame
+                Button {
+                    Task { await orchestrator.switchToAccount(account) }
+                } label: {
+                    let balanceSuffix = account.lastBalance.map { " · \(LiquidGlassFormatters.formatComputeUnits($0))" } ?? ""
+                    Label(
+                        "\(account.email)\(balanceSuffix)",
+                        systemImage: isCurrent ? "checkmark.circle.fill" : "person.circle"
+                    )
+                }
+                .disabled(isAccountSwapBlocked)
+            }
+
+            Divider()
+        }
+
+        Button {
+            Task { await orchestrator.addAnotherAccount() }
+        } label: {
+            Label(
+                AppStrings.text(.accountAddAnotherButton, language: language),
+                systemImage: "person.badge.plus"
+            )
+        }
+        .disabled(isAccountSwapBlocked || !reportHasColabBinary)
+
+        if orchestrator.authStatus.isSignedIn {
+            Button(role: .destructive) {
+                Task { await orchestrator.signOutOfColab() }
+            } label: {
+                Label(
+                    AppStrings.text(.accountSignOutButton, language: language),
+                    systemImage: "rectangle.portrait.and.arrow.right"
+                )
+            }
+            .disabled(isAccountSwapBlocked)
+        }
+
+        Divider()
+
+        Button {
+            controller.selectedSection = .account
+        } label: {
+            Label(
+                AppStrings.text(.navAccount, language: language),
+                systemImage: "person.crop.circle.badge.checkmark"
+            )
         }
     }
 
@@ -411,7 +537,7 @@ struct DashboardView: View {
 
                 hardwareAndPreferencesGrid
 
-                if canShowTelemetry {
+                if canShowTelemetry || orchestrator.computeUsage != nil || orchestrator.authStatus.isSignedIn {
                     telemetryStripCard
                 }
 
@@ -1047,7 +1173,7 @@ struct DashboardView: View {
             : "\(LiquidGlassFormatters.formatDuration(controller.idleSecondsObserved)) / \(LiquidGlassFormatters.formatDuration(limitSeconds))"
 
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 10) {
                 Label(
                     AppStrings.text(.telemetryTitle, language: language),
                     systemImage: "waveform.path.ecg"
@@ -1057,51 +1183,74 @@ struct DashboardView: View {
 
                 Spacer()
 
-                Text("\(AppStrings.text(.telemetryUptimeLabel, language: language)): \(LiquidGlassFormatters.formatDuration(uptime, includeHours: true))")
-                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(LiquidGlassPalette.textSecondary)
+                if orchestrator.authStatus.isSignedIn {
+                    Button {
+                        Task { await orchestrator.refreshComputeUsage() }
+                    } label: {
+                        Label(
+                            AppStrings.text(.telemetryRefreshUsageButton, language: language),
+                            systemImage: "arrow.clockwise"
+                        )
+                        .font(.system(size: 11, weight: .medium))
+                    }
+                    .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
+                }
+
+                if canShowTelemetry {
+                    Text("\(AppStrings.text(.telemetryUptimeLabel, language: language)): \(LiquidGlassFormatters.formatDuration(uptime, includeHours: true))")
+                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(LiquidGlassPalette.textSecondary)
+                }
             }
 
-            if let telemetry = orchestrator.telemetry {
+            if orchestrator.telemetry != nil || orchestrator.authStatus.isSignedIn || orchestrator.computeUsage != nil {
                 LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 185), spacing: 10)],
+                    columns: [GridItem(.adaptive(minimum: 175), spacing: 10)],
                     spacing: 10
                 ) {
-                    telemetryMetricTile(
-                        title: AppStrings.text(.telemetryGPULabel, language: language),
-                        value: telemetry.gpuName,
-                        detail: "\(LiquidGlassFormatters.formatGB(telemetry.vramTotalBytes)) · \(orchestrator.activeSessionName ?? selectedConfig.gpuType.rawValue)",
-                        progress: nil,
-                        tint: LiquidGlassPalette.cyanAccent
-                    )
+                    if let telemetry = orchestrator.telemetry {
+                        telemetryMetricTile(
+                            title: AppStrings.text(.telemetryGPULabel, language: language),
+                            value: telemetry.gpuName,
+                            detail: "\(LiquidGlassFormatters.formatGB(telemetry.vramTotalBytes)) · \(orchestrator.activeSessionName ?? selectedConfig.gpuType.rawValue)",
+                            progress: nil,
+                            tint: LiquidGlassPalette.cyanAccent
+                        )
 
-                    telemetryMetricTile(
-                        title: AppStrings.text(.telemetryVRAMLabel, language: language),
-                        value: LiquidGlassFormatters.formatPercent(telemetry.vramUsageRatio),
-                        detail: "\(LiquidGlassFormatters.formatGB(telemetry.vramUsedBytes)) / \(LiquidGlassFormatters.formatGB(telemetry.vramTotalBytes))",
-                        progress: telemetry.vramUsageRatio,
-                        tint: telemetry.vramUsageRatio > 0.90 ? LiquidGlassPalette.redAccent : LiquidGlassPalette.emeraldAccent
-                    )
+                        telemetryMetricTile(
+                            title: AppStrings.text(.telemetryVRAMLabel, language: language),
+                            value: LiquidGlassFormatters.formatPercent(telemetry.vramUsageRatio),
+                            detail: "\(LiquidGlassFormatters.formatGB(telemetry.vramUsedBytes)) / \(LiquidGlassFormatters.formatGB(telemetry.vramTotalBytes))",
+                            progress: telemetry.vramUsageRatio,
+                            tint: telemetry.vramUsageRatio > 0.90 ? LiquidGlassPalette.redAccent : LiquidGlassPalette.emeraldAccent
+                        )
 
-                    telemetryMetricTile(
-                        title: AppStrings.text(.telemetryRAMLabel, language: language),
-                        value: LiquidGlassFormatters.formatPercent(telemetry.ramUsageRatio),
-                        detail: "\(LiquidGlassFormatters.formatGB(telemetry.ramUsedBytes)) / \(LiquidGlassFormatters.formatGB(telemetry.ramTotalBytes))",
-                        progress: telemetry.ramUsageRatio,
-                        tint: LiquidGlassPalette.indigoAccent
-                    )
+                        telemetryMetricTile(
+                            title: AppStrings.text(.telemetryRAMLabel, language: language),
+                            value: LiquidGlassFormatters.formatPercent(telemetry.ramUsageRatio),
+                            detail: "\(LiquidGlassFormatters.formatGB(telemetry.ramUsedBytes)) / \(LiquidGlassFormatters.formatGB(telemetry.ramTotalBytes))",
+                            progress: telemetry.ramUsageRatio,
+                            tint: LiquidGlassPalette.indigoAccent
+                        )
 
-                    telemetryMetricTile(
-                        title: AppStrings.text(.telemetryQueueLabel, language: language),
-                        value: telemetry.hasActiveQueueWork
-                            ? "\(telemetry.queueRunningCount) / \(telemetry.queuePendingCount)"
-                            : AppStrings.text(.telemetryQueueIdle, language: language),
-                        detail: "\(AppStrings.text(.telemetryIdleLabel, language: language)): \(idleValue)",
-                        progress: nil,
-                        tint: telemetry.hasActiveQueueWork ? LiquidGlassPalette.amberAccent : LiquidGlassPalette.slateAccent
-                    )
+                        telemetryMetricTile(
+                            title: AppStrings.text(.telemetryQueueLabel, language: language),
+                            value: telemetry.hasActiveQueueWork
+                                ? "\(telemetry.queueRunningCount) / \(telemetry.queuePendingCount)"
+                                : AppStrings.text(.telemetryQueueIdle, language: language),
+                            detail: "\(AppStrings.text(.telemetryIdleLabel, language: language)): \(idleValue)",
+                            progress: nil,
+                            tint: telemetry.hasActiveQueueWork ? LiquidGlassPalette.amberAccent : LiquidGlassPalette.slateAccent
+                        )
+                    }
+
+                    if orchestrator.authStatus.isSignedIn || orchestrator.computeUsage != nil {
+                        computeUnitsTile
+                    }
                 }
-            } else {
+            }
+
+            if orchestrator.telemetry == nil && canShowTelemetry {
                 Text(AppStrings.text(.telemetryWaitingData, language: language))
                     .font(.system(size: 12))
                     .foregroundStyle(LiquidGlassPalette.textSecondary)
@@ -1111,12 +1260,41 @@ struct DashboardView: View {
         .elevatedCard(cornerRadius: 16, tint: LiquidGlassPalette.emeraldAccent)
     }
 
+    private var computeUnitsTile: some View {
+        let usage = orchestrator.computeUsage
+        let isLowBalance = (usage?.balance ?? .infinity) < 10.0
+        let tileTint = isLowBalance ? LiquidGlassPalette.amberAccent : LiquidGlassPalette.cyanAccent
+        let valueText = usage.map { LiquidGlassFormatters.formatComputeUnits($0.balance) }
+            ?? AppStrings.text(.telemetryUsageUnavailable, language: language)
+        let detailText: String = {
+            guard let usage else {
+                return AppStrings.text(.telemetryBurnRateLabel, language: language)
+            }
+            var parts = [LiquidGlassFormatters.formatBurnRate(usage.usageRatePerHour)]
+            if let est = usage.estimatedHoursRemaining {
+                parts.append(String(format: "~%.1fh", est))
+            }
+            parts.append("\(AppStrings.text(.telemetryAssignmentsLabel, language: language)): \(usage.activeAssignments)")
+            return parts.joined(separator: " · ")
+        }()
+
+        return telemetryMetricTile(
+            title: AppStrings.text(.telemetryComputeUnitsLabel, language: language),
+            value: valueText,
+            detail: detailText,
+            progress: nil,
+            tint: tileTint,
+            valueColor: isLowBalance ? LiquidGlassPalette.amberAccent : LiquidGlassPalette.textPrimary
+        )
+    }
+
     private func telemetryMetricTile(
         title: String,
         value: String,
         detail: String,
         progress: Double?,
-        tint: Color
+        tint: Color,
+        valueColor: Color = LiquidGlassPalette.textPrimary
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
@@ -1125,7 +1303,7 @@ struct DashboardView: View {
 
             Text(value)
                 .font(.system(size: 15, weight: .bold).monospacedDigit())
-                .foregroundStyle(LiquidGlassPalette.textPrimary)
+                .foregroundStyle(valueColor)
                 .lineLimit(1)
 
             if let progress {
@@ -1137,7 +1315,7 @@ struct DashboardView: View {
             Text(detail)
                 .font(.system(size: 10.5).monospacedDigit())
                 .foregroundStyle(LiquidGlassPalette.textTertiary)
-                .lineLimit(1)
+                .lineLimit(2)
         }
         .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1156,6 +1334,13 @@ struct DashboardView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(LiquidGlassPalette.textPrimary)
 
+                Text("\(orchestrator.logs.count)")
+                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(LiquidGlassPalette.textSecondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.white.opacity(0.06), in: Capsule())
+
                 Spacer()
 
                 Button {
@@ -1166,7 +1351,7 @@ struct DashboardView: View {
                 .liquidGlassButton(prominent: false, tint: LiquidGlassPalette.cyanAccent)
             }
 
-            ForEach(Array(orchestrator.logs.suffix(3).enumerated()), id: \.offset) { _, line in
+            ForEach(Array(orchestrator.logs.suffix(5).enumerated()), id: \.offset) { _, line in
                 Text(line)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(LiquidGlassPalette.textSecondary)

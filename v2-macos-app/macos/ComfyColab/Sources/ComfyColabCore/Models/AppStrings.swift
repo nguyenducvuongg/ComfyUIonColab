@@ -262,6 +262,25 @@ public enum AppStringKey: CaseIterable, Sendable {
     case authStep2
     case authStep3
     case authSubmittingButton
+
+    case telemetryComputeUnitsLabel
+    case telemetryBurnRateLabel
+    case telemetryEstRemainingLabel
+    case telemetryAssignmentsLabel
+    case telemetryRefreshUsageButton
+    case telemetryUsageUnavailable
+
+    case accountSavedListTitle
+    case accountSavedListSubtitle
+    case accountSavedEmptyHint
+    case accountAddAnotherButton
+    case accountSwitchButton
+    case accountActiveBadge
+    case accountRemoveButton
+    case accountSwitchBlockedBySession
+    case accountSwitchExpiredHint
+    case accountSwitchingStatus
+    case accountQuickSwitchTitle
 }
 
 /// Provides Vietnamese (primary) and English (secondary) copy for every UI string.
@@ -523,6 +542,25 @@ public enum AppStrings {
         case .authStep2: return "Sao chép mã xác thực OAuth do Google cung cấp."
         case .authStep3: return "Dán mã vào ô bên dưới rồi nhấn Xác nhận mã."
         case .authSubmittingButton: return "Đang xác nhận..."
+
+        case .telemetryComputeUnitsLabel: return "Điểm Compute Units"
+        case .telemetryBurnRateLabel: return "Tốc độ tiêu thụ"
+        case .telemetryEstRemainingLabel: return "Ước tính còn"
+        case .telemetryAssignmentsLabel: return "Phiên đang chạy"
+        case .telemetryRefreshUsageButton: return "Làm mới điểm"
+        case .telemetryUsageUnavailable: return "Chưa có dữ liệu Compute Units"
+
+        case .accountSavedListTitle: return "Tài khoản đã lưu"
+        case .accountSavedListSubtitle: return "Lưu an toàn trong macOS Keychain để chuyển đổi nhanh giữa nhiều tài khoản Colab."
+        case .accountSavedEmptyHint: return "Chưa có tài khoản nào được lưu. Sau khi đăng nhập thành công, tài khoản sẽ tự lưu tại đây."
+        case .accountAddAnotherButton: return "Thêm tài khoản khác"
+        case .accountSwitchButton: return "Chuyển đổi"
+        case .accountActiveBadge: return "Đang dùng"
+        case .accountRemoveButton: return "Gỡ bỏ"
+        case .accountSwitchBlockedBySession: return "Hãy dừng phiên GPU đang hoạt động trước khi chuyển hoặc thêm tài khoản Colab khác."
+        case .accountSwitchExpiredHint: return "Token đã lưu của tài khoản này đã hết hạn hoặc bị thu hồi. Hãy bấm Đăng nhập để cấp lại quyền."
+        case .accountSwitchingStatus: return "Đang chuyển đổi tài khoản..."
+        case .accountQuickSwitchTitle: return "Chuyển nhanh tài khoản"
         }
     }
 
@@ -774,6 +812,25 @@ public enum AppStrings {
         case .authStep2: return "Copy the OAuth verification code displayed by Google."
         case .authStep3: return "Paste the code below and click Submit Code."
         case .authSubmittingButton: return "Submitting..."
+
+        case .telemetryComputeUnitsLabel: return "Compute Units"
+        case .telemetryBurnRateLabel: return "Burn Rate"
+        case .telemetryEstRemainingLabel: return "Est. Remaining"
+        case .telemetryAssignmentsLabel: return "Assignments"
+        case .telemetryRefreshUsageButton: return "Refresh Balance"
+        case .telemetryUsageUnavailable: return "Compute Units unavailable"
+
+        case .accountSavedListTitle: return "Saved Accounts"
+        case .accountSavedListSubtitle: return "Stored securely in macOS Keychain for instant swapping across multiple Colab accounts."
+        case .accountSavedEmptyHint: return "No saved accounts yet. Signed-in accounts are saved here automatically."
+        case .accountAddAnotherButton: return "Add Another Account"
+        case .accountSwitchButton: return "Switch"
+        case .accountActiveBadge: return "Active"
+        case .accountRemoveButton: return "Remove"
+        case .accountSwitchBlockedBySession: return "Stop the active GPU runtime before switching or adding another Colab account."
+        case .accountSwitchExpiredHint: return "The saved token for this account expired or was revoked. Sign in again to re-authorize."
+        case .accountSwitchingStatus: return "Switching account..."
+        case .accountQuickSwitchTitle: return "Quick Account Switch"
         }
     }
 }

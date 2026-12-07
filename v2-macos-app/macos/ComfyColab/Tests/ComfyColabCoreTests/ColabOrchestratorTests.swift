@@ -427,11 +427,173 @@ private final class CountingSessionDiscovery: SessionDiscovering, @unchecked Sen
     }
 }
 
+private final class InMemorySavedAccountStore: SavedAccountStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _accounts: [SavedColabAccount]
+
+    init(initialAccounts: [SavedColabAccount] = []) {
+        self._accounts = initialAccounts
+    }
+
+    func loadAccounts() -> [SavedColabAccount] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _accounts.sorted { $0.lastUsedAt > $1.lastUsedAt }
+    }
+
+    func saveAccounts(_ accounts: [SavedColabAccount]) {
+        lock.lock()
+        _accounts = accounts.sorted { $0.lastUsedAt > $1.lastUsedAt }
+        lock.unlock()
+    }
+}
+
+private final class MockAccountVault: ColabAccountVaulting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _tokens: Set<String>
+    private var _stashedSessions: [String: String]
+    private var _activeSessionMarker: String?
+    private var _saveCalls: [String] = []
+    private var _restoreCalls: [String] = []
+    private var _deleteCalls: [String] = []
+    private let onRestoreToken: (@Sendable (String) -> Void)?
+
+    init(
+        initialTokens: Set<String> = [],
+        initialStashedSessions: [String: String] = [:],
+        activeSessionMarker: String? = nil,
+        onRestoreToken: (@Sendable (String) -> Void)? = nil
+    ) {
+        self._tokens = Set(initialTokens.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        var normalizedStash: [String: String] = [:]
+        for (email, marker) in initialStashedSessions {
+            normalizedStash[email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] = marker
+        }
+        self._stashedSessions = normalizedStash
+        self._activeSessionMarker = activeSessionMarker
+        self.onRestoreToken = onRestoreToken
+    }
+
+    var activeSessionMarker: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return _activeSessionMarker
+    }
+
+    var saveCalls: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _saveCalls
+    }
+
+    var restoreCalls: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _restoreCalls
+    }
+
+    var deleteCalls: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _deleteCalls
+    }
+
+    func stashedSession(forEmail email: String) -> String? {
+        let key = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        lock.lock()
+        defer { lock.unlock() }
+        return _stashedSessions[key]
+    }
+
+    func saveActiveToken(forEmail email: String, colabBinaryURL: URL) async throws {
+        saveSync(email)
+    }
+
+    func restoreToken(forEmail email: String, colabBinaryURL: URL) async throws {
+        let normalized = try restoreSync(email)
+        onRestoreToken?(normalized)
+    }
+
+    func deleteToken(forEmail email: String, colabBinaryURL: URL) async throws {
+        deleteSync(email)
+    }
+
+    func hasStoredToken(forEmail email: String, colabBinaryURL: URL) async -> Bool {
+        hasTokenSync(email)
+    }
+
+    func stashActiveSessionsFile(forEmail email: String) throws {
+        let key = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        lock.lock()
+        defer { lock.unlock() }
+        if let active = _activeSessionMarker {
+            _stashedSessions[key] = active
+        } else {
+            _stashedSessions.removeValue(forKey: key)
+        }
+    }
+
+    func restoreSessionsFile(forEmail email: String) throws {
+        let key = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        lock.lock()
+        defer { lock.unlock() }
+        _activeSessionMarker = _stashedSessions[key]
+    }
+
+    func clearActiveSessionsFile() throws {
+        lock.lock()
+        _activeSessionMarker = nil
+        lock.unlock()
+    }
+
+    func removeStashedSessionsFile(forEmail email: String) {
+        let key = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        lock.lock()
+        _stashedSessions.removeValue(forKey: key)
+        lock.unlock()
+    }
+
+    private func saveSync(_ email: String) {
+        let key = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        lock.lock()
+        _tokens.insert(key)
+        _saveCalls.append(key)
+        lock.unlock()
+    }
+
+    private func restoreSync(_ email: String) throws -> String {
+        let key = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        lock.lock()
+        defer { lock.unlock() }
+        guard _tokens.contains(key) else {
+            throw ColabAccountVaultError.missingSavedToken(email: email)
+        }
+        _restoreCalls.append(key)
+        return key
+    }
+
+    private func deleteSync(_ email: String) {
+        let key = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        lock.lock()
+        _tokens.remove(key)
+        _deleteCalls.append(key)
+        lock.unlock()
+    }
+
+    private func hasTokenSync(_ email: String) -> Bool {
+        let key = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        lock.lock()
+        defer { lock.unlock() }
+        return _tokens.contains(key)
+    }
+}
+
 private final class MockAuthService: ColabAuthServicing, @unchecked Sendable {
     private let lock = NSLock()
     private var _status: ColabAuthStatus
     private var _checkCount = 0
     private var _signOutCount = 0
+    private var _computeUsage: ColabComputeUsage?
     private var signOutError: Error?
 
     var signOutCount: Int {
@@ -451,6 +613,12 @@ private final class MockAuthService: ColabAuthServicing, @unchecked Sendable {
         lock.unlock()
     }
 
+    func setComputeUsage(_ usage: ColabComputeUsage?) {
+        lock.lock()
+        _computeUsage = usage
+        lock.unlock()
+    }
+
     func checkAuthStatus(colabBinaryURL: URL) async -> ColabAuthStatus {
         nextCheckedStatus()
     }
@@ -459,6 +627,16 @@ private final class MockAuthService: ColabAuthServicing, @unchecked Sendable {
         if let err = applySignOut() {
             throw err
         }
+    }
+
+    func fetchComputeUsage(colabBinaryURL: URL) async -> ColabComputeUsage? {
+        lockedComputeUsage()
+    }
+
+    private func lockedComputeUsage() -> ColabComputeUsage? {
+        lock.lock()
+        defer { lock.unlock() }
+        return _computeUsage
     }
 
     private func nextCheckedStatus() -> ColabAuthStatus {
@@ -2211,6 +2389,268 @@ final class ColabOrchestratorTests: XCTestCase {
             XCTAssertTrue(existing.isEmpty)
             XCTAssertEqual(discovery.discoverCallCount, 0)
         }
+    }
+
+    func testRefreshAuthStatusSavesActiveTokenAndPopulatesSavedAccountsAndComputeUsage() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let usage = ColabComputeUsage(balance: 84.5, usageRatePerHour: 1.5, activeAssignments: 1)
+        let mockAuth = MockAuthService(
+            initialStatus: .signedIn(email: "alice@example.com", provider: "oauth2", expiresIn: "58m", usageSummary: nil)
+        )
+        mockAuth.setComputeUsage(usage)
+        let vault = MockAccountVault(activeSessionMarker: "alice-session")
+        let store = InMemorySavedAccountStore()
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: MockTunnelFactory(),
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            sessionDiscovery: MockSessionDiscovery(sessions: []),
+            authService: mockAuth,
+            browserOpener: MockBrowserOpener(),
+            autoOpenBrowserOnReady: false,
+            accountVault: vault,
+            accountStore: store
+        )
+
+        await orchestrator.refreshAuthStatus()
+
+        let currentUsage = await orchestrator.computeUsage
+        let savedAccounts = await orchestrator.savedAccounts
+        let hasToken = await vault.hasStoredToken(forEmail: "alice@example.com", colabBinaryURL: fixture.colabURL)
+        XCTAssertEqual(currentUsage, usage)
+        XCTAssertTrue(hasToken)
+        XCTAssertEqual(vault.saveCalls, ["alice@example.com"])
+        XCTAssertEqual(savedAccounts.count, 1)
+        XCTAssertEqual(savedAccounts.first?.email, "alice@example.com")
+        XCTAssertEqual(savedAccounts.first?.lastBalance ?? 0, 84.5, accuracy: 0.001)
+        XCTAssertEqual(savedAccounts.first?.lastActiveAssignments, 1)
+    }
+
+    func testSwitchToAccountSwapsTokensAndSessionsAndBlocksDuringActiveRuntime() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let alice = SavedColabAccount(email: "alice@example.com", lastUsedAt: Date())
+        let bob = SavedColabAccount(email: "bob@example.com", lastUsedAt: Date().addingTimeInterval(-60))
+        let mockAuth = MockAuthService(
+            initialStatus: .signedIn(email: "alice@example.com", provider: "oauth2", expiresIn: "58m", usageSummary: nil)
+        )
+        mockAuth.setComputeUsage(ColabComputeUsage(balance: 90, usageRatePerHour: 0, activeAssignments: 0))
+
+        let vault = MockAccountVault(
+            initialTokens: ["alice@example.com", "bob@example.com"],
+            initialStashedSessions: ["bob@example.com": "bob-session"],
+            activeSessionMarker: "alice-session",
+            onRestoreToken: { email in
+                mockAuth.setStatus(.signedIn(email: email, provider: "oauth2", expiresIn: "59m", usageSummary: nil))
+                mockAuth.setComputeUsage(ColabComputeUsage(balance: 210, usageRatePerHour: 2.0, activeAssignments: 1))
+            }
+        )
+        let store = InMemorySavedAccountStore(initialAccounts: [alice, bob])
+        let discovery = MockSessionDiscovery(sessions: [
+            ColabSessionRecord(id: "bob-comfy", gpu: "A100", status: "running", source: .cli)
+        ])
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: MockTunnelFactory(),
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            sessionDiscovery: discovery,
+            authService: mockAuth,
+            browserOpener: MockBrowserOpener(),
+            autoOpenBrowserOnReady: false,
+            accountVault: vault,
+            accountStore: store
+        )
+
+        // Switching must be blocked while a Colab runtime is active.
+        await orchestrator.seedReadyStateForTesting(localPort: 8188, sessionName: "alice-comfy")
+        await orchestrator.switchToAccount(bob)
+        let blockedError = await orchestrator.accountActionError
+        XCTAssertNotNil(blockedError)
+        XCTAssertTrue(vault.restoreCalls.isEmpty)
+
+        // Fresh idle orchestrator performs full atomic swap.
+        let idleOrchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: MockTunnelFactory(),
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            sessionDiscovery: discovery,
+            authService: mockAuth,
+            browserOpener: MockBrowserOpener(),
+            autoOpenBrowserOnReady: false,
+            accountVault: vault,
+            accountStore: store
+        )
+        await idleOrchestrator.refreshAuthStatus()
+        await idleOrchestrator.switchToAccount(bob)
+
+        let switchedStatus = await idleOrchestrator.authStatus
+        let switchedUsage = await idleOrchestrator.computeUsage
+        let switchedErr = await idleOrchestrator.accountActionError
+        XCTAssertNil(switchedErr)
+        XCTAssertEqual(switchedStatus.email, "bob@example.com")
+        XCTAssertEqual(switchedUsage?.balance ?? 0, 210, accuracy: 0.001)
+        XCTAssertEqual(vault.restoreCalls, ["bob@example.com"])
+        XCTAssertEqual(vault.activeSessionMarker, "bob-session")
+        XCTAssertEqual(vault.stashedSession(forEmail: "alice@example.com"), "alice-session")
+    }
+
+    func testAddAnotherAccountPreservesBothAndCancelRollsBack() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let authURLString = "https://accounts.google.com/o/oauth2/auth?client_id=764&token_usage=remote"
+        let mockAuth = MockAuthService(
+            initialStatus: .signedIn(email: "alice@example.com", provider: "oauth2", expiresIn: "58m", usageSummary: nil)
+        )
+        mockAuth.setComputeUsage(ColabComputeUsage(balance: 40, usageRatePerHour: 0, activeAssignments: 0))
+
+        let vault = MockAccountVault(activeSessionMarker: "alice-session")
+        let store = InMemorySavedAccountStore()
+        let ptyFactory = MockTunnelFactory(
+            inputHandler: { _, input, handle in
+                XCTAssertEqual(input, "bob-oauth-code\n")
+                mockAuth.setStatus(.signedIn(email: "bob@example.com", provider: "oauth2", expiresIn: "59m", usageSummary: nil))
+                mockAuth.setComputeUsage(ColabComputeUsage(balance: 150, usageRatePerHour: 0, activeAssignments: 0))
+                handle.emitOutput("Authenticated.\n")
+                handle.finish(exitCode: 0)
+            },
+            spawnHandler: { _, _, args, handle in
+                if args == ["whoami"] {
+                    handle.emitOutput("To authorize colab-cli, visit this URL in any browser:\n\n  \(authURLString)\n\nEnter the authorization code: ")
+                }
+            }
+        )
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: ptyFactory,
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            sessionDiscovery: MockSessionDiscovery(sessions: []),
+            authService: mockAuth,
+            browserOpener: MockBrowserOpener(),
+            autoOpenBrowserOnReady: false,
+            accountVault: vault,
+            accountStore: store
+        )
+
+        await orchestrator.refreshAuthStatus()
+
+        let addTask = Task { @MainActor in
+            await orchestrator.addAnotherAccount()
+        }
+        let prompted = await waitUntil(timeoutSeconds: 2.0) {
+            if case .waitingForColabAuth = orchestrator.state {
+                return orchestrator.isSigningIn
+            }
+            return false
+        }
+        XCTAssertTrue(prompted)
+        await MainActor.run {
+            orchestrator.submitAuthInput("bob-oauth-code")
+        }
+        await addTask.value
+
+        let statusAfterAdd = await orchestrator.authStatus
+        let savedAfterAdd = await orchestrator.savedAccounts
+        XCTAssertEqual(statusAfterAdd.email, "bob@example.com")
+        XCTAssertEqual(Set(savedAfterAdd.map(\.email)), Set(["alice@example.com", "bob@example.com"]))
+
+        // Cancel path on a fresh orchestrator rolls back to the previously signed-in account.
+        let rollbackAuth = MockAuthService(
+            initialStatus: .signedIn(email: "alice@example.com", provider: "oauth2", expiresIn: "58m", usageSummary: nil)
+        )
+        let rollbackVault = MockAccountVault(
+            activeSessionMarker: "alice-rollback-session",
+            onRestoreToken: { email in
+                rollbackAuth.setStatus(.signedIn(email: email, provider: "oauth2", expiresIn: "58m", usageSummary: nil))
+            }
+        )
+        let cancelPTY = MockTunnelFactory(
+            spawnHandler: { _, _, args, handle in
+                if args == ["whoami"] {
+                    handle.emitOutput("To authorize colab-cli, visit this URL in any browser:\n\n  \(authURLString)\n\nEnter the authorization code: ")
+                }
+            }
+        )
+        let rollbackOrchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: cancelPTY,
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            sessionDiscovery: MockSessionDiscovery(sessions: []),
+            authService: rollbackAuth,
+            browserOpener: MockBrowserOpener(),
+            autoOpenBrowserOnReady: false,
+            accountVault: rollbackVault,
+            accountStore: InMemorySavedAccountStore()
+        )
+
+        await rollbackOrchestrator.refreshAuthStatus()
+
+        let cancelTask = Task { @MainActor in
+            await rollbackOrchestrator.addAnotherAccount()
+        }
+        let cancelPrompted = await waitUntil(timeoutSeconds: 2.0) {
+            if case .waitingForColabAuth = rollbackOrchestrator.state {
+                return rollbackOrchestrator.isSigningIn
+            }
+            return false
+        }
+        XCTAssertTrue(cancelPrompted)
+        await rollbackOrchestrator.cancelColabSignIn()
+        await cancelTask.value
+
+        let statusAfterCancel = await rollbackOrchestrator.authStatus
+        XCTAssertEqual(statusAfterCancel.email, "alice@example.com")
+        XCTAssertEqual(rollbackVault.restoreCalls, ["alice@example.com"])
+        XCTAssertEqual(rollbackVault.activeSessionMarker, "alice-rollback-session")
+    }
+
+    func testRemoveSavedAccountDeletesVaultDataAndSignsOutActiveAccount() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let alice = SavedColabAccount(email: "alice@example.com", lastUsedAt: Date())
+        let bob = SavedColabAccount(email: "bob@example.com", lastUsedAt: Date().addingTimeInterval(-60))
+        let mockAuth = MockAuthService(
+            initialStatus: .signedIn(email: "alice@example.com", provider: "oauth2", expiresIn: "58m", usageSummary: nil)
+        )
+        mockAuth.setComputeUsage(ColabComputeUsage(balance: 40, usageRatePerHour: 1.0, activeAssignments: 1))
+        let vault = MockAccountVault(
+            initialTokens: ["alice@example.com", "bob@example.com"],
+            initialStashedSessions: ["alice@example.com": "alice-s", "bob@example.com": "bob-s"],
+            activeSessionMarker: "alice-s"
+        )
+        let store = InMemorySavedAccountStore(initialAccounts: [alice, bob])
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: MockTunnelFactory(),
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            sessionDiscovery: MockSessionDiscovery(sessions: []),
+            authService: mockAuth,
+            browserOpener: MockBrowserOpener(),
+            autoOpenBrowserOnReady: false,
+            accountVault: vault,
+            accountStore: store
+        )
+
+        await orchestrator.refreshAuthStatus()
+        await orchestrator.removeSavedAccount(alice)
+
+        let remaining = await orchestrator.savedAccounts
+        let status = await orchestrator.authStatus
+        let usage = await orchestrator.computeUsage
+        XCTAssertEqual(remaining.map(\.email), ["bob@example.com"])
+        XCTAssertEqual(vault.deleteCalls, ["alice@example.com"])
+        XCTAssertNil(vault.stashedSession(forEmail: "alice@example.com"))
+        XCTAssertEqual(mockAuth.signOutCount, 1)
+        XCTAssertEqual(status, .signedOut)
+        XCTAssertNil(usage)
     }
 
     private func waitUntil(timeoutSeconds: TimeInterval, predicate: @escaping @MainActor () async -> Bool) async -> Bool {

@@ -1,3 +1,4 @@
+import AppKit
 import ComfyColabCore
 import SwiftUI
 
@@ -46,6 +47,14 @@ enum LiquidGlassFormatters {
             return String(format: "%02d:%02d:%02d", hours, minutes, secs)
         }
         return String(format: "%02d:%02d", minutes, secs)
+    }
+
+    static func formatComputeUnits(_ value: Double) -> String {
+        String(format: "%.2f CU", value)
+    }
+
+    static func formatBurnRate(_ rate: Double) -> String {
+        String(format: "%.2f/hr", rate)
     }
 }
 
@@ -515,5 +524,45 @@ extension GPUType {
         case (.h100, .vi): return "Hiệu năng tối đa cho tác vụ lớn"
         case (.h100, .en): return "Maximum speed for heavyweight pipelines"
         }
+    }
+}
+
+/// Displays the ComfyColab logo avatar from Assets.xcassets with a gradient SF Symbol fallback in SwiftPM builds.
+struct BrandAvatarIconView: View {
+    let size: CGFloat
+    let cornerRadius: CGFloat
+    var fallbackTint: Color = LiquidGlassPalette.cyanAccent
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        Group {
+            if let nsImage = NSImage(named: NSImage.Name("BrandAvatar")) {
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                ZStack {
+                    LinearGradient(
+                        colors: [
+                            LiquidGlassPalette.obsidianBottom,
+                            LiquidGlassPalette.indigoAccent.opacity(0.65),
+                            fallbackTint.opacity(0.45)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+
+                    Image(systemName: "sparkles.rectangle.stack.fill")
+                        .font(.system(size: size * 0.48, weight: .semibold))
+                        .foregroundStyle(fallbackTint)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+        )
     }
 }
