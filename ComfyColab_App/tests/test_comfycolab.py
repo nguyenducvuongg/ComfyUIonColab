@@ -1282,10 +1282,10 @@ class TestHeadlessAndPreMountDrive(unittest.TestCase):
                 f.write("#!/usr/bin/env bash\nexit 1\n")
             os.chmod(os.path.join(bin_dir, "curl"), 0o755)
 
-            # 1) Monorepo layout: repo_mono/v2-macos-app/comfycolab
+            # 1) Monorepo layout: repo_mono/ComfyColab_App/comfycolab
             repo_mono = os.path.join(tmp_dir, "repo_mono")
             os.makedirs(os.path.join(repo_mono, ".git"), exist_ok=True)
-            os.makedirs(os.path.join(repo_mono, "v2-macos-app", "comfycolab"), exist_ok=True)
+            os.makedirs(os.path.join(repo_mono, "ComfyColab_App", "comfycolab"), exist_ok=True)
             pid_file = os.path.join(tmp_dir, "server.pid")
             log_file = os.path.join(tmp_dir, "comfyui.log")
 
@@ -1314,7 +1314,7 @@ class TestHeadlessAndPreMountDrive(unittest.TestCase):
             self.assertIn("[COMFYCOLAB_STAGE:REPO_SYNC]", res1.stdout)
             with open(record_file, "r", encoding="utf-8") as f:
                 py_call = f.read().strip()
-            self.assertIn(os.path.join(repo_mono, "v2-macos-app") + "|", py_call)
+            self.assertIn(os.path.join(repo_mono, "ComfyColab_App") + "|", py_call)
             self.assertIn("serve-headless", py_call)
             self.assertIn("--port 8191", py_call)
             self.assertIn("--no-update-nodes", py_call)

@@ -153,7 +153,7 @@ public struct ModelDownloadRequest: Equatable, Codable, Sendable {
         return true
     }
 
-    /// Canonical ComfyUI model folder names synchronized with `v2-macos-app/config/model_folders.json`.
+    /// Canonical ComfyUI model folder names synchronized with `ComfyColab_App/config/model_folders.json`.
     public static let canonicalFolders: [String] = [
         "checkpoints",
         "loras",

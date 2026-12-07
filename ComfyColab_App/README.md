@@ -1,6 +1,6 @@
 # ComfyColab v2 — Ứng Dụng Desktop macOS Native & Headless Engine
 
-> **Bối cảnh kho mã nguồn kép (Dual-Version Repository):** Thư mục `v2-macos-app/` là phiên bản v2 gồm ứng dụng desktop macOS native (**SwiftUI Dark-Mode-Only + Apple Liquid Glass**) và engine Python `comfycolab` chạy chế độ headless. Phiên bản gốc `../v1-colab-notebook/` (Google Colab Notebook + Tailscale/SSH/Cloudflare) được giữ nguyên vẹn và hoạt động song song trên cùng kho dữ liệu Google Drive `MyDrive/ComfyUI_Data/`.
+> **Bối cảnh kho mã nguồn kép (Dual-Version Repository):** Thư mục `ComfyColab_App/` là phiên bản v2 gồm ứng dụng desktop macOS native (**SwiftUI Dark-Mode-Only + Apple Liquid Glass**) và engine Python `comfycolab` chạy chế độ headless. Phiên bản Notebook gốc [../comfyColab_Notebook/](../comfyColab_Notebook/README.md) (Google Colab Notebook + Tailscale/SSH/Cloudflare) được giữ song song và dùng chung kho dữ liệu Google Drive `MyDrive/ComfyUI_Data/`.
 
 [Tổng Quan & Kiến Trúc](#-tổng-quan--kiến-trúc-v2) • [Chính Sách Google Colab](#-chính-sách-google-colab-bắt-buộc-gói-trả-phí) • [Điều Kiện Tiên Quyết](#-điều-kiện-tiên-quyết-trên-macos) • [Đăng Nhập Google Lần Đầu](#-hướng-dẫn-đăng-nhập-google-oauth-lần-đầu) • [Build & Mở Ứng Dụng](#-build-đóng-gói--chạy-comfycolabapp) • [Kiểm Thử](#-lệnh-kiểm-thử-verification) • [English Summary](#-english-summary)
 
@@ -35,7 +35,7 @@
 `ComfyColab v2` sử dụng tính năng kết nối SSH từ xa (`colab ssh`) của `google-colab-cli`. Do đó:
 
 - **Được hỗ trợ:** **Google Colab Pro**, **Colab Pro+**, hoặc tài khoản có **Compute Units (Pay-as-you-go)**.
-- **Không hỗ trợ Free Tier:** Tài khoản Google Colab miễn phí không được Google cấp quyền mở SSH từ xa tới runtime GPU. Khi khởi tạo trên tài khoản Free, backend Colab sẽ từ chối với lỗi phân quyền (`HTTP 403`, `quota or entitlement`, hoặc `Backend rejected accelerator`). Nếu dùng tài khoản miễn phí, vui lòng sử dụng phiên bản Notebook ở [../v1-colab-notebook/](../v1-colab-notebook/README.md).
+- **Không hỗ trợ Free Tier:** Tài khoản Google Colab miễn phí không được Google cấp quyền mở SSH từ xa tới runtime GPU. Khi khởi tạo trên tài khoản Free, backend Colab sẽ từ chối với lỗi phân quyền (`HTTP 403`, `quota or entitlement`, hoặc `Backend rejected accelerator`). Nếu dùng tài khoản miễn phí, vui lòng sử dụng phiên bản Notebook ở [../comfyColab_Notebook/](../comfyColab_Notebook/README.md) hoặc mở nhanh: [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/nguyenducvuongg/ComfyUIonColab/blob/main/comfyColab_Notebook/ComfyUI_Colab_Ultra.ipynb).
 
 ---
 
@@ -85,7 +85,7 @@ Làm theo liên kết Google OAuth hiện trên terminal để đăng nhập 1 l
 ### Build `.app` hoặc đóng gói trình cài đặt `.dmg`
 
 ```bash
-cd v2-macos-app/macos/ComfyColab
+cd ComfyColab_App/macos/ComfyColab
 bash scripts/build_app.sh      # Tạo build/ComfyColab.app (Release qua XcodeGen + xcodebuild)
 bash scripts/build_dmg.sh      # Tạo và kiểm chứng build/ComfyColab-2.0.0-macOS.dmg
 open build/ComfyColab.app
@@ -100,7 +100,7 @@ Script `scripts/build_app.sh` và `scripts/build_dmg.sh` sẽ tự động:
 ### Mở & Phát Triển Trực Tiếp Trong Xcode
 
 ```bash
-cd v2-macos-app/macos/ComfyColab
+cd ComfyColab_App/macos/ComfyColab
 xcodegen generate
 open ComfyColab.xcodeproj
 ```
@@ -120,16 +120,16 @@ open ComfyColab.xcodeproj
 
 ## 🧪 Lệnh Kiểm Thử (Verification)
 
-### Kiểm thử Python Engine (`v2-macos-app`)
+### Kiểm thử Python Engine (`ComfyColab_App`)
 ```bash
-cd v2-macos-app
+cd ComfyColab_App
 python3 -m unittest discover -s tests -v
 bash -n scripts/remote_bootstrap.sh
 ```
 
 ### Kiểm thử Swift Core, Build Xcode & Đóng gói `.app` / `.dmg`
 ```bash
-cd v2-macos-app/macos/ComfyColab
+cd ComfyColab_App/macos/ComfyColab
 swift test -Xswiftc -strict-concurrency=complete
 xcodegen generate
 bash -n scripts/install_colab_cli.sh scripts/build_app.sh scripts/build_dmg.sh
@@ -138,9 +138,9 @@ codesign --verify --deep --strict --verbose=2 build/ComfyColab.app
 codesign -dv --entitlements :- build/ComfyColab.app
 ```
 
-### Kiểm thử hồi quy v1 (không chỉnh sửa `v1-colab-notebook/`)
+### Kiểm thử bản Notebook (`comfyColab_Notebook/`)
 ```bash
-cd v1-colab-notebook
+cd comfyColab_Notebook
 python3 -m unittest discover -s tests -v
 ```
 
@@ -148,7 +148,7 @@ python3 -m unittest discover -s tests -v
 
 ## 🌐 English Summary
 
-`v2-macos-app/` contains the v2 **ComfyColab** ecosystem: the unified `comfycolab` headless Python engine (`serve-headless`, `download`, `doctor`, `connect`) plus the native SwiftUI macOS desktop orchestrator (`ComfyColab.app`). The original notebook version in `../v1-colab-notebook/` remains untouched, and both versions share persistent storage at `MyDrive/ComfyUI_Data/`.
+`ComfyColab_App/` contains the v2 **ComfyColab** ecosystem: the unified `comfycolab` headless Python engine (`serve-headless`, `download`, `doctor`, `connect`) plus the native SwiftUI macOS desktop orchestrator (`ComfyColab.app`). The Notebook version in `../comfyColab_Notebook/` stays available alongside it, and both versions share persistent storage at `MyDrive/ComfyUI_Data/`.
 
 - **Design & Localization:** Dark-Mode-only Apple HIG Liquid Glass (`NSAppearanceNameDarkAqua`), using native Liquid Glass APIs on **macOS 26+** with `.ultraThinMaterial` smoked dark fallback on **macOS 14–15** and full Accessibility support (*Reduce Transparency* / *Reduce Motion*). **Vietnamese (`AppLanguage.vi`)** is the default UI language, switchable to **English** in Settings (`Cmd+,`).
 - **Paid Colab Tier Required:** `google-colab-cli` remote SSH (`colab ssh`) requires **Google Colab Pro**, **Colab Pro+**, or **Pay-as-you-go Compute Units**. Free-tier accounts are unsupported and rejected by the Colab backend (`HTTP 403` / quota/entitlement error).
@@ -158,13 +158,13 @@ python3 -m unittest discover -s tests -v
 - **First-Time Google OAuth & Drive Auth:** Use the in-app **Account & Environment** sidebar tab (`Đăng nhập Google Colab` / `colab whoami`) or run `colab whoami` in Terminal beforehand. The in-app `AuthPromptSheet` automatically opens Google OAuth (`token_usage=remote`) for pasting the authorization code (stored in macOS Keychain by `google-colab-cli`), followed by the 120s-bounded Google Drive mount permission flow (`colab drivemount`) when starting a GPU session.
 - **XcodeGen, Build, `.dmg` Packaging & Gatekeeper:**
   ```bash
-  cd v2-macos-app/macos/ComfyColab
+  cd ComfyColab_App/macos/ComfyColab
   xcodegen generate          # Optional: opens ComfyColab.xcodeproj in Xcode
   bash scripts/build_dmg.sh  # Builds Release .app + build/ComfyColab-2.0.0-macOS.dmg
   open build/ComfyColab.app
   ```
   The app bundle embeds `ComfyColabCore.framework`, `AppIcon.appiconset`, and is ad-hoc signed without App Sandbox (`com.apple.security.app-sandbox = false`). If macOS Gatekeeper blocks launch after downloading, use **Right-click → Open** or run `xattr -cr build/ComfyColab.app`.
-- **Verification:** Run `python3 -m unittest discover -s tests -v` and `bash -n scripts/remote_bootstrap.sh` in `v2-macos-app/`, plus `swift test -Xswiftc -strict-concurrency=complete`, `bash scripts/build_dmg.sh`, `codesign --verify --deep --strict --verbose=2 build/ComfyColab.app`, and `codesign -dv --entitlements :- build/ComfyColab.app` in `v2-macos-app/macos/ComfyColab/`.
+- **Verification:** Run `python3 -m unittest discover -s tests -v` and `bash -n scripts/remote_bootstrap.sh` in `ComfyColab_App/`, plus `swift test -Xswiftc -strict-concurrency=complete`, `bash scripts/build_dmg.sh`, `codesign --verify --deep --strict --verbose=2 build/ComfyColab.app`, and `codesign -dv --entitlements :- build/ComfyColab.app` in `ComfyColab_App/macos/ComfyColab/`.
 
 ---
 

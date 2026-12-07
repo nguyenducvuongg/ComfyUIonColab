@@ -78,7 +78,9 @@ else
   git clone --depth 1 "${REPO_URL}" "${REPO_DIR}"
 fi
 
-if [ -d "${REPO_DIR}/v2-macos-app/comfycolab" ]; then
+if [ -d "${REPO_DIR}/ComfyColab_App/comfycolab" ]; then
+  ENGINE_DIR="${REPO_DIR}/ComfyColab_App"
+elif [ -d "${REPO_DIR}/v2-macos-app/comfycolab" ]; then
   ENGINE_DIR="${REPO_DIR}/v2-macos-app"
 elif [ -d "${REPO_DIR}/comfycolab" ]; then
   ENGINE_DIR="${REPO_DIR}"

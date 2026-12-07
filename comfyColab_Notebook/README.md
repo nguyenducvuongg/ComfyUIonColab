@@ -2,10 +2,12 @@
 
 <div align="center">
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/nguyenducvuongg/ComfyUIonColab/blob/main/ComfyUI_Colab_Ultra.ipynb)
-[![Model Downloader](https://img.shields.io/badge/Colab-Model_Downloader-orange?logo=google-colab)](https://colab.research.google.com/github/nguyenducvuongg/ComfyUIonColab/blob/main/ComfyUI_Model_Downloader.ipynb)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/nguyenducvuongg/ComfyUIonColab/blob/main/comfyColab_Notebook/ComfyUI_Colab_Ultra.ipynb)
+[![Model Downloader](https://img.shields.io/badge/Colab-Model_Downloader-orange?logo=google-colab)](https://colab.research.google.com/github/nguyenducvuongg/ComfyUIonColab/blob/main/comfyColab_Notebook/ComfyUI_Model_Downloader.ipynb)
 [![GitHub License](https://img.shields.io/github/license/nguyenducvuongg/ComfyUIonColab)](LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/nguyenducvuongg/ComfyUIonColab?style=social)](https://github.com/nguyenducvuongg/ComfyUIonColab)
+
+> **Dành cho người dùng macOS + Colab Pro:** Xem thêm phiên bản ứng dụng desktop macOS native tại [ComfyColab_App](../ComfyColab_App/README.md) (dùng chung kho dữ liệu `MyDrive/ComfyUI_Data/`).
 
 **Giải pháp chạy ComfyUI tối ưu, ổn định và nhanh nhất trên Google Colab với tích hợp Google Drive toàn diện và cổng SSH-Tailscale chạy thẳng về máy cá nhân.**
 
@@ -35,14 +37,14 @@
 ## 🚀 Hướng Dẫn Khởi Chạy
 
 ### 1. Khởi Chạy ComfyUI Chính (1-Click)
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/nguyenducvuongg/ComfyUIonColab/blob/main/ComfyUI_Colab_Ultra.ipynb)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/nguyenducvuongg/ComfyUIonColab/blob/main/comfyColab_Notebook/ComfyUI_Colab_Ultra.ipynb)
 
 1. Chọn môi trường GPU: **Runtime** ➔ **Change runtime type** ➔ **T4 GPU** (hoặc L4 / A100).
 2. Bấm **Run duy nhất 1 lần** ở cell `🚀 Cài Đặt & Khởi Chạy ComfyUI (1-Click)`.
 3. Chờ hoàn tất và click thẳng vào link **Tailscale** (mặc định), **Colab-Proxy**, hoặc **Cloudflare** xuất hiện bên dưới.
 
 ### 2. Tải Mô Hình AI Tốc Độ Cao
-[![Open Model Downloader](https://img.shields.io/badge/Colab-Model_Downloader-orange?logo=google-colab)](https://colab.research.google.com/github/nguyenducvuongg/ComfyUIonColab/blob/main/ComfyUI_Model_Downloader.ipynb)
+[![Open Model Downloader](https://img.shields.io/badge/Colab-Model_Downloader-orange?logo=google-colab)](https://colab.research.google.com/github/nguyenducvuongg/ComfyUIonColab/blob/main/comfyColab_Notebook/ComfyUI_Model_Downloader.ipynb)
 
 ---
 
@@ -65,6 +67,7 @@ Chế độ mặc định **`Tailscale`** dùng `tailscaled` + `tailscale serve`
 
 *(Tùy chọn nâng cao)* Nếu bạn muốn dùng địa chỉ `http://127.0.0.1:8188`, VS Code / Antigravity Remote-SSH, hoặc kéo thêm bản sao từ `output/` về ổ cứng máy cá nhân:
 ```bash
+cd comfyColab_Notebook
 python3 scripts/local_connect.py
 # Hoặc kéo thêm output về máy (mặc định tắt):
 python3 scripts/local_connect.py --sync-output ~/ComfyUI_Outputs
@@ -104,7 +107,7 @@ ComfyUI_Data/
 2. Run **Step 1** to mount Google Drive, install dependencies with `uv`, and restore custom nodes (`.tar.zst` / `.zip`).
 3. Run **Step 2** and choose:
    - **`Colab-Proxy`** for instant browser access inside your Google session.
-   - **`SSH-Tailscale`** to tunnel ComfyUI directly to `http://127.0.0.1:8188` on your personal machine (`python3 scripts/local_connect.py`), with persistent Google Drive storage for models, inputs, outputs, and workflows.
+   - **`SSH-Tailscale`** to tunnel ComfyUI directly to `http://127.0.0.1:8188` on your personal machine (`cd comfyColab_Notebook && python3 scripts/local_connect.py`), with persistent Google Drive storage for models, inputs, outputs, and workflows.
    - **`Cloudflare`** for a temporary public tunnel URL.
 
 ---

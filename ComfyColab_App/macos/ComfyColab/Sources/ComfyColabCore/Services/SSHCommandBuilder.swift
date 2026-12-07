@@ -41,7 +41,7 @@ public enum SSHCommandBuilder {
     public static let sshExecutableURL = URL(fileURLWithPath: "/usr/bin/ssh")
     public static let defaultRemotePort = 8188
     public static let defaultBootstrapScriptURL =
-        "https://raw.githubusercontent.com/nguyenducvuongg/ComfyUIonColab/main/v2-macos-app/scripts/remote_bootstrap.sh"
+        "https://raw.githubusercontent.com/nguyenducvuongg/ComfyUIonColab/main/ComfyColab_App/scripts/remote_bootstrap.sh"
 
     private static let redactedReplacement = "***"
     private static let queryTokenPrefixRegex = try? NSRegularExpression(
@@ -231,7 +231,7 @@ public enum SSHCommandBuilder {
         }
 
         let engineResolve =
-            "ENGINE_DIR='/content/ComfyUIonColab/v2-macos-app'; [ -d \"$ENGINE_DIR/comfycolab\" ] || ENGINE_DIR='/content/ComfyUIonColab'"
+            "ENGINE_DIR='/content/ComfyUIonColab/ComfyColab_App'; [ -d \"$ENGINE_DIR/comfycolab\" ] || ENGINE_DIR='/content/ComfyUIonColab'"
         let envPrefix = envAssignments.isEmpty ? "" : envAssignments.joined(separator: " ") + " "
         let skipFlag = request.skipExisting ? "--skip-existing" : "--no-skip-existing"
 

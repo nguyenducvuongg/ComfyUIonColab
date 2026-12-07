@@ -116,8 +116,9 @@ final class SSHCommandBuilderTests: XCTestCase {
             extraArgs: "--preview-method auto --cors-origin 'http://localhost'"
         )
 
+        XCTAssertTrue(SSHCommandBuilder.defaultBootstrapScriptURL.contains("/main/ComfyColab_App/scripts/remote_bootstrap.sh"))
         XCTAssertTrue(command.hasPrefix("bash -lc '"))
-        XCTAssertTrue(command.contains("remote_bootstrap.sh"))
+        XCTAssertTrue(command.contains("ComfyColab_App/scripts/remote_bootstrap.sh"))
         XCTAssertTrue(command.contains("--port 8188"))
         XCTAssertTrue(command.contains("--update-nodes 0"))
         XCTAssertTrue(command.contains("--install-video-nodes 0"))
@@ -144,6 +145,7 @@ final class SSHCommandBuilderTests: XCTestCase {
             driveDataPath: "/content/drive/MyDrive/ComfyUI_Data"
         )
         XCTAssertTrue(singleCmd.hasPrefix("bash -lc '"))
+        XCTAssertTrue(singleCmd.contains("ENGINE_DIR='\\''/content/ComfyUIonColab/ComfyColab_App'\\''"))
         XCTAssertTrue(singleCmd.contains("python3 -u -m comfycolab download"))
         XCTAssertTrue(singleCmd.contains("--drive-path '\\''/content/drive/MyDrive/ComfyUI_Data'\\''"))
         XCTAssertTrue(singleCmd.contains("--folder '\\''loras'\\''"))
