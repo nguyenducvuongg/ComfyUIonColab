@@ -4,11 +4,11 @@ import SwiftUI
 
 /// Color palette and tokens for the Dark-Mode-only Obsidian & Liquid Glass visual system.
 enum LiquidGlassPalette {
-    static let obsidianTop = Color(red: 0.035, green: 0.043, blue: 0.063)       // #090B10
-    static let obsidianMid = Color(red: 0.055, green: 0.070, blue: 0.102)       // #0E121A
-    static let obsidianBottom = Color(red: 0.067, green: 0.082, blue: 0.118)    // #11151E
-    static let consoleBackground = Color(red: 0.039, green: 0.047, blue: 0.071) // #0A0C12
-    static let solidSurface = Color(red: 0.075, green: 0.094, blue: 0.137)      // #131823
+    static let obsidianTop = Color(red: 0.000, green: 0.000, blue: 0.000)       // #000000
+    static let obsidianMid = Color(red: 0.020, green: 0.020, blue: 0.024)       // #050506
+    static let obsidianBottom = Color(red: 0.035, green: 0.035, blue: 0.043)    // #09090B
+    static let consoleBackground = Color(red: 0.016, green: 0.016, blue: 0.020) // #040405
+    static let solidSurface = Color(red: 0.059, green: 0.059, blue: 0.067)      // #0F0F11
 
     static let hairline = Color.white.opacity(0.10)
     static let hairlineHighContrast = Color.white.opacity(0.20)
@@ -16,7 +16,7 @@ enum LiquidGlassPalette {
     static let textSecondary = Color.white.opacity(0.68)
     static let textTertiary = Color.white.opacity(0.45)
 
-    static let indigoAccent = Color(red: 0.38, green: 0.43, blue: 0.96)
+    static let indigoAccent = Color(red: 0.640, green: 0.640, blue: 0.680)
     static let cyanAccent = Color(red: 0.22, green: 0.74, blue: 0.97)
     static let amberAccent = Color(red: 0.96, green: 0.65, blue: 0.14)
     static let emeraldAccent = Color(red: 0.07, green: 0.76, blue: 0.54)
@@ -161,20 +161,32 @@ struct LiquidGlassCanvasBackdrop: View {
                 endPoint: .bottomTrailing
             )
 
-            RadialGradient(
-                colors: [accentColor.opacity(0.20), .clear],
-                center: .topTrailing,
-                startRadius: 20,
-                endRadius: 560
-            )
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: accentColor)
+            Canvas(rendersAsynchronously: true) { context, size in
+                let step: CGFloat = 24
+                let dotSize: CGFloat = 1.25
+                let dotColor = Color.white.opacity(0.035)
+                var y: CGFloat = 12
+                while y < size.height {
+                    var x: CGFloat = 12
+                    while x < size.width {
+                        context.fill(
+                            Path(ellipseIn: CGRect(x: x, y: y, width: dotSize, height: dotSize)),
+                            with: .color(dotColor)
+                        )
+                        x += step
+                    }
+                    y += step
+                }
+            }
+            .allowsHitTesting(false)
 
             RadialGradient(
-                colors: [LiquidGlassPalette.indigoAccent.opacity(0.11), .clear],
-                center: .bottomLeading,
-                startRadius: 30,
-                endRadius: 480
+                colors: [accentColor.opacity(0.06), .clear],
+                center: .topTrailing,
+                startRadius: 20,
+                endRadius: 520
             )
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: accentColor)
         }
         .ignoresSafeArea()
     }
@@ -215,26 +227,29 @@ private struct LiquidGlassPillModifier: ViewModifier {
         if reduceTransparency {
             content
                 .background(
-                    (tint ?? LiquidGlassPalette.solidSurface).opacity(tint == nil ? 1.0 : 0.26),
+                    (tint ?? LiquidGlassPalette.solidSurface).opacity(tint == nil ? 1.0 : 0.22),
                     in: shape
                 )
-                .overlay(shape.strokeBorder((tint ?? .white).opacity(0.32), lineWidth: 1))
+                .overlay(shape.strokeBorder((tint ?? .white).opacity(0.28), lineWidth: 1))
         } else if #available(macOS 26.0, *) {
             let baseGlass: Glass = {
                 if let tint {
-                    return .regular.tint(tint.opacity(0.32)).interactive(interactive)
+                    return .regular.tint(tint.opacity(0.22)).interactive(interactive)
                 }
-                return .regular.interactive(interactive)
+                return .regular.tint(Color.black.opacity(0.45)).interactive(interactive)
             }()
             content.glassEffect(baseGlass, in: shape)
         } else {
             content
                 .background(.ultraThinMaterial, in: shape)
                 .background(
-                    shape.fill((tint ?? LiquidGlassPalette.solidSurface).opacity(tint == nil ? 0.72 : 0.20))
+                    shape.fill(LiquidGlassPalette.solidSurface.opacity(0.82))
+                )
+                .background(
+                    shape.fill((tint ?? Color.clear).opacity(0.18))
                 )
                 .overlay(
-                    shape.strokeBorder((tint ?? .white).opacity(tint == nil ? 0.14 : 0.35), lineWidth: 1)
+                    shape.strokeBorder((tint ?? .white).opacity(tint == nil ? 0.14 : 0.30), lineWidth: 1)
                 )
         }
     }
@@ -263,11 +278,11 @@ private struct LiquidGlassChromeModifier: ViewModifier {
         if #available(macOS 26.0, *) {
             content
                 .glassEffect(
-                    .regular.tint((tint ?? LiquidGlassPalette.indigoAccent).opacity(0.16)),
+                    .regular.tint(Color.black.opacity(0.42)),
                     in: shape
                 )
                 .overlay(
-                    shape.strokeBorder(LiquidGlassPalette.borderFocus, lineWidth: 1)
+                    shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
                 )
         } else {
             fallbackChrome(content: content, shape: shape)
@@ -282,13 +297,13 @@ private struct LiquidGlassChromeModifier: ViewModifier {
         content
             .background(.ultraThinMaterial, in: shape)
             .background(
-                (tint ?? LiquidGlassPalette.indigoAccent).opacity(0.10),
+                LiquidGlassPalette.solidSurface.opacity(0.92),
                 in: shape
             )
             .overlay(
-                shape.strokeBorder(LiquidGlassPalette.borderFocus, lineWidth: 1)
+                shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
             )
-            .shadow(color: Color.black.opacity(0.30), radius: 16, x: 0, y: 8)
+            .shadow(color: Color.black.opacity(0.45), radius: 16, x: 0, y: 8)
     }
 }
 
@@ -344,9 +359,9 @@ struct BrandAvatarIconView: View {
                 ZStack {
                     LinearGradient(
                         colors: [
-                            LiquidGlassPalette.obsidianBottom,
-                            LiquidGlassPalette.indigoAccent.opacity(0.65),
-                            fallbackTint.opacity(0.45)
+                            LiquidGlassPalette.obsidianTop,
+                            LiquidGlassPalette.solidSurface,
+                            fallbackTint.opacity(0.30)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -408,7 +423,7 @@ private struct FLXComfyCardStyleBody: View {
                 shape.fill(theme.colors.card)
                 if let tint {
                     LinearGradient(
-                        colors: [tint.opacity(0.11), tint.opacity(0.02), Color.clear],
+                        colors: [tint.opacity(0.05), Color.clear],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -418,12 +433,17 @@ private struct FLXComfyCardStyleBody: View {
         }
         .overlay(
             shape.strokeBorder(
-                tint?.opacity(0.32) ?? theme.colors.border,
+                LinearGradient(
+                    colors: tint.map { [$0.opacity(0.34), $0.opacity(0.08)] }
+                        ?? [Color.white.opacity(0.16), Color.white.opacity(0.04)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
                 lineWidth: FLXBorderWidth.thin
             )
         )
         .clipShape(shape)
-        .shadow(color: Color.black.opacity(0.28), radius: 14, x: 0, y: 6)
+        .shadow(color: Color.black.opacity(0.55), radius: 14, x: 0, y: 6)
     }
 }
 

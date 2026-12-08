@@ -229,6 +229,7 @@ struct AuthPromptSheet: View {
                         if isSubmitting {
                             FLXProgressView()
                                 .controlSize(.mini)
+                                .preferredColorScheme(.light)
                         }
                         Text(
                             isSubmitting

@@ -189,6 +189,10 @@ struct LogConsoleView: View {
         }
     }
 
+    private func isTransientTunnelRefusal(_ lowercasedLine: String) -> Bool {
+        lowercasedLine.contains("open failed: connect failed: connection refused")
+    }
+
     private func matchesFilter(_ line: String) -> Bool {
         switch filterLevel {
         case .all:
@@ -197,6 +201,9 @@ struct LogConsoleView: View {
             return line.contains("[COMFYCOLAB_STAGE:") || line.contains("[ColabOrchestrator]")
         case .errors:
             let lower = line.lowercased()
+            if isTransientTunnelRefusal(lower) {
+                return false
+            }
             return lower.contains("error")
                 || lower.contains("failed")
                 || lower.contains("warning")
@@ -208,6 +215,9 @@ struct LogConsoleView: View {
 
     private func colorForLogLine(_ line: String) -> Color {
         let lower = line.lowercased()
+        if isTransientTunnelRefusal(lower) {
+            return LiquidGlassPalette.amberAccent
+        }
         if lower.contains("error") || lower.contains("failed") || lower.contains("429") || lower.contains("503") {
             return LiquidGlassPalette.redAccent
         }

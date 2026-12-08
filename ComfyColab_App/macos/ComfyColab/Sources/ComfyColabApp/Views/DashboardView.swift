@@ -7,6 +7,7 @@ struct DashboardView: View {
     @ObservedObject var orchestrator: ColabOrchestrator
     @ObservedObject var updateService: AppUpdateService
 
+    @Environment(\.openWindow) private var openWindow
     @State private var selectedConfig: GPUConfig = .default
     @State private var activeAuthPrompt: AuthPromptPresentation?
     @State private var isShowingModelDownloader: Bool = false
@@ -116,6 +117,7 @@ struct DashboardView: View {
         ScrollView {
             VStack(spacing: 4) {
                 ForEach(DashboardSection.allCases) { section in
+                    let isSelected = controller.selectedSection == section
                     Button {
                         controller.selectedSection = section
                     } label: {
@@ -125,21 +127,34 @@ struct DashboardView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(
-                                        controller.selectedSection == section
-                                            ? LiquidGlassPalette.indigoAccent
-                                            : Color.clear
+                                    .fill(isSelected ? Color.white.opacity(0.08) : Color.clear)
+                            )
+                            .overlay(alignment: .leading) {
+                                if isSelected {
+                                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                        .fill(LiquidGlassPalette.cyanAccent)
+                                        .frame(width: 2.5, height: 16)
+                                        .padding(.leading, 3)
+                                }
+                            }
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(
+                                        isSelected ? LiquidGlassPalette.cyanAccent.opacity(0.28) : Color.clear,
+                                        lineWidth: 1
                                     )
                             )
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityAddTraits(controller.selectedSection == section ? [.isSelected] : [])
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                 }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
         }
+        .scrollContentBackground(.hidden)
+        .background(LiquidGlassPalette.obsidianMid)
         .navigationSplitViewColumnWidth(min: 244, ideal: 256, max: 284)
         .safeAreaInset(edge: .top, spacing: 0) {
             sidebarBrandHeader
@@ -305,12 +320,12 @@ struct DashboardView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(
-                        LiquidGlassPalette.indigoAccent.opacity(0.22),
+                        Color.white.opacity(0.08),
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(LiquidGlassPalette.indigoAccent.opacity(0.45), lineWidth: 1)
+                            .strokeBorder(Color.white.opacity(0.20), lineWidth: 1)
                     )
                 }
                 .buttonStyle(.plain)
@@ -516,9 +531,13 @@ struct DashboardView: View {
                     language: language,
                     accentColor: orchestrator.state.accentColor,
                     isWorkspaceActive: controller.selectedSection == .workspace,
+                    isComfyReelEnabled: orchestrator.settings.installComfyReel,
                     reconnectAttempt: activeReconnectAttempt,
                     onOpenExternalBrowser: {
                         orchestrator.openComfyUIInBrowser()
+                    },
+                    onPopOutComfyReel: {
+                        openWindow(id: "comfyreel")
                     }
                 )
                 .opacity(controller.selectedSection == .workspace ? 1 : 0)
@@ -1012,8 +1031,9 @@ struct DashboardView: View {
                             .padding(11)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(
-                                (isSelected ? LiquidGlassPalette.indigoAccent : Color.white)
-                                    .opacity(isSelected ? 0.18 : 0.04),
+                                isSelected
+                                    ? LiquidGlassPalette.cyanAccent.opacity(0.08)
+                                    : Color.white.opacity(0.03),
                                 in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                             )
                             .overlay(

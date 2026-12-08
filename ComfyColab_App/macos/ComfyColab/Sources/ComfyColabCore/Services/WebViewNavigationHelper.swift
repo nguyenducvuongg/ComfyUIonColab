@@ -236,6 +236,17 @@ public enum WebViewNavigationHelper {
             ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
     }
 
+    /// Resolves the ComfyReel studio URL (`/comfyreel/`) from a base ComfyUI loopback server URL.
+    public static func comfyReelURL(from baseURL: URL) -> URL {
+        guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
+            return baseURL.appendingPathComponent("comfyreel", isDirectory: true)
+        }
+        components.path = "/comfyreel/"
+        components.query = nil
+        components.fragment = nil
+        return components.url ?? baseURL.appendingPathComponent("comfyreel", isDirectory: true)
+    }
+
     private static func stripSurroundingQuotes(_ value: String) -> String {
         guard value.count >= 2 else { return value }
         if (value.hasPrefix("\"") && value.hasSuffix("\""))

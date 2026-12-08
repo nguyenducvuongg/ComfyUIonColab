@@ -124,6 +124,12 @@ final class SSHCommandBuilderTests: XCTestCase {
         XCTAssertTrue(command.contains("--install-video-nodes 0"))
         XCTAssertTrue(command.contains("--use-backup 0"))
         XCTAssertTrue(command.contains("--sync-output-input 0"))
+        XCTAssertTrue(command.contains("--install-comfyreel 0"))
+
+        var enabledSettings = settings
+        enabledSettings.installComfyReel = true
+        let enabledCommand = SSHCommandBuilder.buildRemoteBootstrapShellCommand(settings: enabledSettings)
+        XCTAssertTrue(enabledCommand.contains("--install-comfyreel 1"))
         // Verify shell-single-quote escaping survives nested bash -lc without unescaped metacharacters.
         XCTAssertTrue(command.contains("O'\\''"))
         XCTAssertTrue(command.contains("--extra-args"))
@@ -307,5 +313,22 @@ final class SSHCommandBuilderTests: XCTestCase {
         XCTAssertTrue(redacted.contains("token=***"))
         XCTAssertTrue(redacted.contains("CIVITAI_API_KEY=***"))
         XCTAssertTrue(redacted.contains("HF_TOKEN=***"))
+    }
+
+    func testBuildTunnelArgumentsIncludesCompressionAndKeepaliveOptions() {
+        let args = SSHCommandBuilder.buildTunnelArguments(
+            colabBinaryPath: "/usr/local/bin/colab",
+            sessionName: "comfy-app",
+            localPort: 8188,
+            remotePort: 8188,
+            controlPath: "/tmp/comfy-ctl.sock",
+            forceSSH: false,
+            remoteCommand: "echo ready"
+        )
+
+        XCTAssertTrue(args.contains("-C"))
+        XCTAssertTrue(args.contains("TCPKeepAlive=yes"))
+        XCTAssertTrue(args.contains("IPQoS=throughput"))
+        XCTAssertTrue(args.contains("ServerAliveInterval=30"))
     }
 }

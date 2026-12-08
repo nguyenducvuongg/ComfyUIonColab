@@ -150,11 +150,14 @@ public enum SSHCommandBuilder {
 
         var args = [
             "-T",
+            "-C",
             "-L", "127.0.0.1:\(localPort):127.0.0.1:\(remotePort)",
             "-o", "ProxyCommand=\(proxyCommand)",
             "-o", "StrictHostKeyChecking=no",
             "-o", "UserKnownHostsFile=/dev/null",
             "-o", "ExitOnForwardFailure=yes",
+            "-o", "TCPKeepAlive=yes",
+            "-o", "IPQoS=throughput",
             "-o", "ServerAliveInterval=30",
             "-o", "ServerAliveCountMax=3"
         ]
@@ -203,7 +206,8 @@ public enum SSHCommandBuilder {
             "--update-nodes", settings.updateNodes ? "1" : "0",
             "--install-video-nodes", settings.installVideoNodes ? "1" : "0",
             "--use-backup", settings.useDriveBackup ? "1" : "0",
-            "--sync-output-input", settings.enableOutputToInputSync ? "1" : "0"
+            "--sync-output-input", settings.enableOutputToInputSync ? "1" : "0",
+            "--install-comfyreel", settings.installComfyReel ? "1" : "0"
         ]
 
         let resolvedExtraArgs = (extraArgs ?? settings.extraArgs)

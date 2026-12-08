@@ -268,7 +268,7 @@ def install_comfyui_requirements(comfyui_dir=DEFAULT_COMFYUI_DIR):
     if importlib.util.find_spec("sageattention") is None:
         cc = _get_gpu_compute_capability()
         if cc is not None and cc[0] >= 8:
-            subprocess.run(["uv", "pip", "install", "--system", "sageattention"], capture_output=True, check=False)
+            subprocess.run(["uv", "pip", "install", "--system", "--only-binary=:all:", "sageattention"], capture_output=True, check=False)
 
 
 def _probe_pytorch_cuda_subprocess():

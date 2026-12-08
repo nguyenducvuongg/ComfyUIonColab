@@ -418,6 +418,18 @@ struct ComfyColabApp: App {
             }
         }
 
+        Window(
+            AppStrings.text(.comfyReelPopoutWindowTitle, language: controller.orchestrator.settings.language),
+            id: "comfyreel"
+        ) {
+            ComfyReelPopoutView(orchestrator: controller.orchestrator)
+                .flxTheme(.comfyColab)
+                .preferredColorScheme(.dark)
+                .frame(minWidth: 720, minHeight: 540)
+        }
+        .windowToolbarStyle(.unified(showsTitle: false))
+        .defaultSize(width: 980, height: 700)
+
         Settings {
             SettingsView(
                 controller: controller,

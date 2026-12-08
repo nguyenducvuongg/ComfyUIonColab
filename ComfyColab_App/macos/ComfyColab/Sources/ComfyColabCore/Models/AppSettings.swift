@@ -37,6 +37,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var installVideoNodes: Bool
     public var useDriveBackup: Bool
     public var enableOutputToInputSync: Bool
+    public var installComfyReel: Bool
     public var openMode: OpenMode
     public var language: AppLanguage
     public var extraArgs: String
@@ -53,6 +54,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case installVideoNodes
         case useDriveBackup
         case enableOutputToInputSync
+        case installComfyReel
         case openMode
         case language
         case extraArgs
@@ -64,10 +66,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         driveDataPath: String = AppSettings.defaultDriveDataPath,
         preferredLocalPort: Int = AppSettings.defaultLocalPort,
         idleStopMinutes: Int = AppSettings.defaultIdleStopMinutes,
-        updateNodes: Bool = true,
+        updateNodes: Bool = false,
         installVideoNodes: Bool = true,
         useDriveBackup: Bool = true,
         enableOutputToInputSync: Bool = true,
+        installComfyReel: Bool = false,
         openMode: OpenMode = .externalBrowser,
         language: AppLanguage = .vi,
         extraArgs: String = "",
@@ -81,6 +84,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.installVideoNodes = installVideoNodes
         self.useDriveBackup = useDriveBackup
         self.enableOutputToInputSync = enableOutputToInputSync
+        self.installComfyReel = installComfyReel
         self.openMode = openMode
         self.language = language
         self.extraArgs = extraArgs
@@ -98,6 +102,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.installVideoNodes = try container.decodeIfPresent(Bool.self, forKey: .installVideoNodes) ?? defaults.installVideoNodes
         self.useDriveBackup = try container.decodeIfPresent(Bool.self, forKey: .useDriveBackup) ?? defaults.useDriveBackup
         self.enableOutputToInputSync = try container.decodeIfPresent(Bool.self, forKey: .enableOutputToInputSync) ?? defaults.enableOutputToInputSync
+        self.installComfyReel = try container.decodeIfPresent(Bool.self, forKey: .installComfyReel) ?? defaults.installComfyReel
         self.openMode = try container.decodeIfPresent(OpenMode.self, forKey: .openMode) ?? defaults.openMode
         self.language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? defaults.language
         self.extraArgs = try container.decodeIfPresent(String.self, forKey: .extraArgs) ?? defaults.extraArgs

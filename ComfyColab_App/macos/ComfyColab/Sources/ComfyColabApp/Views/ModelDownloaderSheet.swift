@@ -522,6 +522,7 @@ struct ModelDownloaderSheet: View {
                         if orchestrator.isDownloadingModel {
                             FLXProgressView()
                                 .controlSize(.mini)
+                                .preferredColorScheme(.light)
                         } else {
                             Image(systemName: "arrow.down.to.line.compact")
                         }

@@ -413,7 +413,9 @@ struct AccountSetupView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 if controller.isRepairingPreFlight {
-                                    FLXProgressView().controlSize(.mini)
+                                    FLXProgressView()
+                                        .controlSize(.mini)
+                                        .preferredColorScheme(.light)
                                 }
                                 Text(
                                     AppStrings.text(

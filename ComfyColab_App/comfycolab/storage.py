@@ -108,6 +108,22 @@ def _flatten_directory_safely(base_dir, excluded_prefixes=()):
         except Exception:
             pass
 
+def _has_non_excluded_subdirs(base_dir, excluded_prefixes=()):
+    """Kiểm tra nhanh mức 1 bằng scandir để bỏ qua os.walk khi thư mục đã phẳng."""
+    try:
+        with os.scandir(base_dir) as it:
+            for entry in it:
+                if entry.name.startswith("."):
+                    continue
+                if entry.is_dir():
+                    if excluded_prefixes and entry.name.startswith(excluded_prefixes):
+                        continue
+                    return True
+    except OSError:
+        return True
+    return False
+
+
 def migrate_and_flatten_storage(in_dir, out_dir):
     """
     Duy trì cấu trúc phẳng chuẩn cho thư mục Input & Output.
@@ -116,7 +132,7 @@ def migrate_and_flatten_storage(in_dir, out_dir):
     print("📁 Đang kiểm tra và duy trì cấu trúc phẳng chuẩn gốc cho Output & Input...")
     
     # 1. Gom tất cả tệp trong output về thẳng output/ một cách an toàn chống mất file
-    if os.path.exists(out_dir):
+    if os.path.exists(out_dir) and _has_non_excluded_subdirs(out_dir):
         _flatten_directory_safely(out_dir)
         # Dọn dẹp thư mục con cũ nếu đã rỗng
         for item in list(os.listdir(out_dir)):
@@ -130,7 +146,9 @@ def migrate_and_flatten_storage(in_dir, out_dir):
                     pass
 
     # 2. Gom tất cả tệp trong input về thẳng input/ (loại trừ các workflow đặc thù)
-    if os.path.exists(in_dir):
+    if os.path.exists(in_dir) and _has_non_excluded_subdirs(
+        in_dir, excluded_prefixes=('pixaroma', '3d', 'outputs')
+    ):
         _flatten_directory_safely(in_dir, excluded_prefixes=('pixaroma', '3d', 'outputs'))
         for item in ['images', 'videos', 'audio']:
             p = os.path.join(in_dir, item)

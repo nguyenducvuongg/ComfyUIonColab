@@ -307,6 +307,18 @@ public enum AppStringKey: CaseIterable, Sendable {
     case updateErrorNoDMGAsset
     case updateErrorInstallFailed
     case updateOpenedDMGHint
+
+    // ComfyReel Opt-In & Dual Workspace
+    case settingsInstallComfyReel
+    case settingsInstallComfyReelNote
+    case workspaceModeComfyUI
+    case workspaceModeComfyReel
+    case workspaceModeSplit
+    case workspacePopOutComfyReel
+    case workspaceComfyReelDisabledHint
+    case comfyReelPopoutWindowTitle
+    case comfyReelPopoutEmptyTitle
+    case comfyReelPopoutEmptyBody
 }
 
 /// Provides Vietnamese (primary) and English (secondary) copy for every UI string.
@@ -612,6 +624,17 @@ public enum AppStrings {
         case .updateErrorNoDMGAsset: return "Bản phát hành trên GitHub chưa đính kèm tệp cài đặt .dmg hợp lệ."
         case .updateErrorInstallFailed: return "Không thể thay thế tệp ứng dụng tự động."
         case .updateOpenedDMGHint: return "Đã tải và mở tệp .dmg đã kiểm chứng SHA-256. Kéo ComfyColab vào thư mục Applications để hoàn tất cập nhật."
+
+        case .settingsInstallComfyReel: return "Cài đặt ComfyReel (Studio Dựng Phim AI)"
+        case .settingsInstallComfyReelNote: return "Tắt mặc định để tối ưu khởi động nhanh. Khi bật, DB SQLite chạy trên NVMe /tmp và sao lưu an toàn sang Google Drive."
+        case .workspaceModeComfyUI: return "ComfyUI"
+        case .workspaceModeComfyReel: return "ComfyReel"
+        case .workspaceModeSplit: return "Chia đôi"
+        case .workspacePopOutComfyReel: return "Tách ComfyReel"
+        case .workspaceComfyReelDisabledHint: return "ComfyReel đang tắt trong Cài đặt. Hãy bật ComfyReel và khởi động lại phiên GPU để cài đặt Studio."
+        case .comfyReelPopoutWindowTitle: return "ComfyReel Studio"
+        case .comfyReelPopoutEmptyTitle: return "Chưa có phiên Colab sẵn sàng"
+        case .comfyReelPopoutEmptyBody: return "Hãy khởi chạy hoặc kết nối lại GPU Colab ở cửa sổ chính để mở ComfyReel."
         }
     }
 
@@ -907,6 +930,17 @@ public enum AppStrings {
         case .updateErrorNoDMGAsset: return "No valid .dmg installer asset was found in the GitHub release."
         case .updateErrorInstallFailed: return "Could not replace the installed application bundle automatically."
         case .updateOpenedDMGHint: return "Downloaded and opened the SHA-256 verified .dmg installer. Drag ComfyColab to Applications to finish updating."
+
+        case .settingsInstallComfyReel: return "Install ComfyReel (AI Video Studio)"
+        case .settingsInstallComfyReelNote: return "Off by default for fast boot. When enabled, its SQLite database runs on NVMe /tmp and safely syncs back to Google Drive."
+        case .workspaceModeComfyUI: return "ComfyUI"
+        case .workspaceModeComfyReel: return "ComfyReel"
+        case .workspaceModeSplit: return "Split"
+        case .workspacePopOutComfyReel: return "Pop Out"
+        case .workspaceComfyReelDisabledHint: return "ComfyReel is disabled in Settings. Enable ComfyReel and restart the GPU session to install the studio."
+        case .comfyReelPopoutWindowTitle: return "ComfyReel Studio"
+        case .comfyReelPopoutEmptyTitle: return "No Active Colab Session"
+        case .comfyReelPopoutEmptyBody: return "Start or re-attach a Colab GPU session in the main dashboard window to open ComfyReel."
         }
     }
 }

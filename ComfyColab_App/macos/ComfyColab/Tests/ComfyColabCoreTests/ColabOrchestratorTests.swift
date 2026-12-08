@@ -2653,6 +2653,68 @@ final class ColabOrchestratorTests: XCTestCase {
         XCTAssertNil(usage)
     }
 
+    func testBootstrapSkipsHealthProbesUntilLaunchingOrReattachedStage() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let recorder = LockedRecorder()
+        let healthProbe = MockHealthProbe { _ in true }
+        let ptyFactory = MockTunnelFactory(
+            recorder: recorder,
+            spawnHandler: { id, _, _, handle in
+                if id == 1 {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(5)) {
+                        handle.emitOutput("[colab] Session READY.\n")
+                        handle.finish(exitCode: 0)
+                    }
+                } else if id == 2 {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(5)) {
+                        handle.emitOutput("Mounted at /content/drive\n")
+                        handle.finish(exitCode: 0)
+                    }
+                } else if id == 3 {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(5)) {
+                        handle.emitOutput("[COMFYCOLAB_STAGE:REPO_SYNC]\n[COMFYCOLAB_STAGE:CUSTOM_NODES]\n")
+                    }
+                }
+            }
+        )
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: ptyFactory,
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            portProbe: MockPortProber(availablePorts: [8188]),
+            sessionDiscovery: MockSessionDiscovery(sessions: []),
+            healthProbe: healthProbe,
+            browserOpener: MockBrowserOpener(),
+            readinessPollIntervalSeconds: 0.01,
+            autoOpenBrowserOnReady: false
+        )
+
+        let startTask = Task { @MainActor in
+            await orchestrator.startSession(gpu: .default)
+        }
+
+        let reachedCustomNodes = await waitUntil(timeoutSeconds: 2.0) {
+            orchestrator.state == .bootstrapping(stage: .CUSTOM_NODES, progress: BootstrapStage.CUSTOM_NODES.progress)
+        }
+        XCTAssertTrue(reachedCustomNodes)
+
+        // Sleep longer than readinessPollIntervalSeconds to prove probe loop stays gated.
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertTrue(healthProbe.checkedURLs.isEmpty, "Health probes must stay gated before LAUNCHING/READY/REATTACHED")
+
+        let handles = ptyFactory.spawnedHandles
+        XCTAssertGreaterThanOrEqual(handles.count, 3)
+        handles[2].emitOutput("[COMFYCOLAB_STAGE:LAUNCHING]\n")
+
+        await startTask.value
+        let readyState = await orchestrator.state
+        XCTAssertEqual(readyState, .ready(localURL: URL(string: "http://127.0.0.1:8188")!))
+        XCTAssertFalse(healthProbe.checkedURLs.isEmpty)
+    }
+
     private func waitUntil(timeoutSeconds: TimeInterval, predicate: @escaping @MainActor () async -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeoutSeconds)
         while Date() < deadline {

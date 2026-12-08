@@ -300,6 +300,51 @@ private enum TunnelAttemptOutcome: Sendable {
     case exited(Int32)
 }
 
+private final class ReadinessProbeGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen: Bool
+    private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+
+    init(initiallyOpen: Bool) {
+        self.isOpen = initiallyOpen
+    }
+
+    func open() {
+        lock.lock()
+        let alreadyOpen = isOpen
+        isOpen = true
+        let pending = Array(waiters.values)
+        waiters.removeAll()
+        lock.unlock()
+        if !alreadyOpen {
+            for continuation in pending {
+                continuation.resume()
+            }
+        }
+    }
+
+    func waitUntilOpen() async {
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                lock.lock()
+                if isOpen || Task.isCancelled {
+                    lock.unlock()
+                    continuation.resume()
+                } else {
+                    waiters[id] = continuation
+                    lock.unlock()
+                }
+            }
+        } onCancel: {
+            lock.lock()
+            let continuation = waiters.removeValue(forKey: id)
+            lock.unlock()
+            continuation?.resume()
+        }
+    }
+}
+
 enum CommandTimeoutExecutor {
     static func run(
         commandRunner: any PreFlightCommandRunning,
@@ -1948,17 +1993,34 @@ public final class ColabOrchestrator: ObservableObject {
             var accumulatedOutput = ""
             var openedAuthURLs: Set<URL> = []
             var detectedError: AppError?
+            let probeGate = ReadinessProbeGate(initiallyOpen: initialForceSSH)
 
             let consumerTask = Task { @MainActor in
+                var probeOpened = initialForceSSH
+                var tailBuffer = ""
                 for await chunk in streamPair.stream {
                     guard isCurrentSessionGeneration(expectedGeneration) else { break }
                     appendLog(chunk)
                     accumulatedOutput.append(chunk)
+                    if !probeOpened {
+                        tailBuffer.append(chunk)
+                        if tailBuffer.count > 128 {
+                            tailBuffer = String(tailBuffer.suffix(64))
+                        }
+                        if tailBuffer.contains("[COMFYCOLAB_STAGE:REATTACHED]") {
+                            probeOpened = true
+                            probeGate.open()
+                        }
+                    }
                     let signals = parser.feed(chunk, phase: .bootstrapping)
                     for signal in signals {
                         guard isCurrentSessionGeneration(expectedGeneration) else { break }
                         switch signal {
                         case .bootstrapStage(let stage):
+                            if stage == .LAUNCHING || stage == .READY {
+                                probeOpened = true
+                                probeGate.open()
+                            }
                             if case .bootstrapping = state {
                                 state = .bootstrapping(stage: stage, progress: stage.progress)
                             } else if case .waitingForColabAuth = state {
@@ -1998,7 +2060,8 @@ public final class ColabOrchestrator: ObservableObject {
                 localURL: localURL,
                 probeInterval: probeInterval,
                 attemptTimeout: nil,
-                healthProbe: healthProbe
+                healthProbe: healthProbe,
+                probeGate: probeGate
             )
 
             if activeInteractiveHandleToken == handleToken {
@@ -2275,7 +2338,8 @@ public final class ColabOrchestrator: ObservableObject {
         localURL: URL,
         probeInterval: TimeInterval,
         attemptTimeout: TimeInterval?,
-        healthProbe: any LocalHealthProbing
+        healthProbe: any LocalHealthProbing,
+        probeGate: ReadinessProbeGate? = nil
     ) async -> TunnelAttemptOutcome {
         let coordinator = TunnelRaceCoordinator()
         activeRaceCoordinator = coordinator
@@ -2292,6 +2356,10 @@ public final class ColabOrchestrator: ObservableObject {
                     coordinator.resumeOnce(with: .exited(code))
                 }
                 let probeTask = Task.detached {
+                    if let probeGate {
+                        await probeGate.waitUntilOpen()
+                        if Task.isCancelled { return }
+                    }
                     let deadline = attemptTimeout.map { Date().addingTimeInterval($0) }
                     while !Task.isCancelled {
                         if let deadline, Date() >= deadline {

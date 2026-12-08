@@ -6,6 +6,7 @@ Tối ưu và nâng cấp toàn diện cho việc chạy ComfyUI và tải mô h
 import os
 import sys
 from .config import (
+    DEFAULT_COMFYREEL_LOCAL_DB_PATH,
     DEFAULT_COMFYUI_DIR,
     DEFAULT_DRIVE_DATA_DIR,
     DEFAULT_LOCAL_DATA_DIR,
@@ -36,11 +37,13 @@ from .custom_nodes import (
     setup_all_custom_nodes,
     ensure_pixaroma_latest,
     create_compact_nodes_backup,
+    install_comfyreel_if_enabled,
     install_custom_nodes_requirements
 )
 from .sync_daemon import (
     start_output_to_input_sync_daemon,
     start_custom_nodes_backup_daemon,
+    start_comfyreel_sqlite_sync_daemon,
     start_detached_sync_daemons,
 )
 from .tunnel import run_comfyui
@@ -65,6 +68,7 @@ def launch_setup(
     comfyui_dir=DEFAULT_COMFYUI_DIR,
     sync_output_input=True,
     start_sync_daemons_in_process=True,
+    install_comfyreel=False,
 ):
     """
     Hàm khởi chạy toàn bộ quy trình thiết lập môi trường, Google Drive,
@@ -79,12 +83,17 @@ def launch_setup(
     print("[COMFYCOLAB_STAGE:DRIVE_CHECK]", flush=True)
     ACTIVE_DATA_DIR = mount_google_drive(connect_drive, drive_path)
 
-    # 2. Clone / Cập nhật ComfyUI Core
+    # 2. Clone / Cập nhật ComfyUI Core song song với cài đặt công cụ hệ thống
     print("[COMFYCOLAB_STAGE:COMFY_CORE]", flush=True)
-    clone_or_update_comfyui(comfyui_dir)
+    from concurrent.futures import ThreadPoolExecutor
 
-    # 3. Cài đặt các công cụ hệ thống và requirements
-    install_system_dependencies()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        core_future = pool.submit(clone_or_update_comfyui, comfyui_dir)
+        sys_future = pool.submit(install_system_dependencies)
+        core_future.result()
+        sys_future.result()
+
+    # 3. Cài đặt requirements lõi của ComfyUI
     install_comfyui_requirements(comfyui_dir)
 
     # 4. Thiết lập Symlink thư mục Models trên Drive
@@ -129,6 +138,21 @@ def launch_setup(
     # Kích hoạt daemon Smart Live Backup cho Custom Nodes
     if use_backup and start_sync_daemons_in_process:
         start_custom_nodes_backup_daemon(custom_nodes_dir, backup_archive)
+
+    # Tùy chọn cài đặt ComfyReel (opt-in) kèm vá FUSE-Safe SQLite & đồng bộ về Drive
+    if install_comfyreel:
+        install_comfyreel_if_enabled(
+            comfyui_dir=comfyui_dir,
+            drive_data_dir=ACTIVE_DATA_DIR,
+            enabled=True,
+            update_nodes=update_nodes,
+            local_db_path=DEFAULT_COMFYREEL_LOCAL_DB_PATH,
+        )
+        if start_sync_daemons_in_process:
+            start_comfyreel_sqlite_sync_daemon(
+                local_db_path=DEFAULT_COMFYREEL_LOCAL_DB_PATH,
+                drive_db_path=os.path.join(ACTIVE_DATA_DIR, "comfyreel", "data.db"),
+            )
 
     # 8. Cài đặt dependencies cho Custom Nodes & SeedVR2
     install_custom_nodes_requirements(custom_nodes_dir)
@@ -201,6 +225,7 @@ def launch_and_run(
     local_only_bind=True,
     extra_args="--preview-method auto --enable-cors-header",
     comfyui_dir=DEFAULT_COMFYUI_DIR,
+    install_comfyreel=False,
 ):
     """Hàm 1-click gộp toàn bộ bước cài đặt môi trường và khởi chạy ComfyUI + đường truyền."""
     launch_setup(
@@ -211,6 +236,7 @@ def launch_and_run(
         install_video_nodes=install_video_nodes,
         force_reinstall=force_reinstall,
         comfyui_dir=comfyui_dir,
+        install_comfyreel=install_comfyreel,
     )
     start_comfyui_and_tunnel(
         method=method,
@@ -233,6 +259,7 @@ def launch_headless(
     install_video_nodes=True,
     force_reinstall=False,
     sync_output_input=True,
+    install_comfyreel=False,
     port=8188,
     detach=True,
     extra_args="--preview-method auto --enable-cors-header",
@@ -252,6 +279,7 @@ def launch_headless(
         comfyui_dir=comfyui_dir,
         sync_output_input=sync_output_input,
         start_sync_daemons_in_process=not detach,
+        install_comfyreel=install_comfyreel,
     )
     print("[COMFYCOLAB_STAGE:LAUNCHING]", flush=True)
     rc = start_comfyui_and_tunnel(
@@ -265,7 +293,7 @@ def launch_headless(
         log_file=log_file,
     )
     code = 0 if rc is None else int(rc)
-    if code == 0 and detach and (sync_output_input or use_backup):
+    if code == 0 and detach and (sync_output_input or use_backup or install_comfyreel):
         resolved_data_dir = (
             drive_path
             if os.path.exists(drive_path)
@@ -279,6 +307,7 @@ def launch_headless(
             log_file=log_file,
             sync_output_input=sync_output_input,
             use_backup=use_backup,
+            sync_comfyreel=install_comfyreel,
         )
     return code
 

@@ -26,6 +26,7 @@ except ImportError:
     HTML = None
 
 from .config import (
+    DEFAULT_COMFYREEL_LOCAL_DB_PATH,
     DEFAULT_COMFYUI_DIR,
     DEFAULT_DRIVE_DATA_DIR,
     DEFAULT_SERVER_PID_FILE,
@@ -501,6 +502,8 @@ def run_comfyui(
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+    if os.path.isdir(os.path.join(custom_nodes_dir, "ComfyReel")):
+        env.setdefault("COMFYREEL_LOCAL_DB_PATH", DEFAULT_COMFYREEL_LOCAL_DB_PATH)
 
     tm_path = find_tcmalloc_path()
     if tm_path:

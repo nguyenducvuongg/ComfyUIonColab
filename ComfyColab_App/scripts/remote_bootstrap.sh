@@ -13,6 +13,7 @@ UPDATE_NODES="1"
 INSTALL_VIDEO_NODES="1"
 USE_BACKUP="1"
 SYNC_OUTPUT_INPUT="1"
+INSTALL_COMFYREEL="0"
 EXTRA_ARGS="--preview-method auto --enable-cors-header"
 
 while [ "$#" -gt 0 ]; do
@@ -41,6 +42,10 @@ while [ "$#" -gt 0 ]; do
       if [ "$#" -ge 2 ] && [[ "$2" != --* ]]; then SYNC_OUTPUT_INPUT="$2"; shift 2; else SYNC_OUTPUT_INPUT="1"; shift; fi ;;
     --sync-output-input=*) SYNC_OUTPUT_INPUT="${1#*=}"; shift ;;
     --no-sync-output-input) SYNC_OUTPUT_INPUT="0"; shift ;;
+    --install-comfyreel)
+      if [ "$#" -ge 2 ] && [[ "$2" != --* ]]; then INSTALL_COMFYREEL="$2"; shift 2; else INSTALL_COMFYREEL="1"; shift; fi ;;
+    --install-comfyreel=*) INSTALL_COMFYREEL="${1#*=}"; shift ;;
+    --no-install-comfyreel) INSTALL_COMFYREEL="0"; shift ;;
     *)
       echo "Unknown argument: $1" >&2
       exit 2
@@ -107,6 +112,7 @@ PYTHONPATH="${ENGINE_DIR}" python3 -u -m comfycolab serve-headless \
   "$(to_bool_flag "${INSTALL_VIDEO_NODES}" "--install-video-nodes" "--no-install-video-nodes")" \
   "$(to_bool_flag "${USE_BACKUP}" "--use-backup" "--no-backup")" \
   "$(to_bool_flag "${SYNC_OUTPUT_INPUT}" "--sync-output-input" "--no-sync-output-input")" \
+  "$(to_bool_flag "${INSTALL_COMFYREEL}" "--install-comfyreel" "--no-install-comfyreel")" \
   --detach \
   --extra-args="${EXTRA_ARGS}"
 

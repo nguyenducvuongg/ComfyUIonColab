@@ -54,6 +54,7 @@ def run_serve_headless(parsed):
             update_nodes=parsed.update_nodes,
             install_video_nodes=parsed.install_video_nodes,
             sync_output_input=parsed.sync_output_input,
+            install_comfyreel=parsed.install_comfyreel,
             port=parsed.port,
             detach=parsed.detach,
             extra_args=parsed.extra_args,
@@ -75,6 +76,7 @@ def run_sync_daemons_cmd(parsed):
             sync_output_input=parsed.sync_output_input,
             use_backup=parsed.use_backup,
             poll_interval=parsed.poll_interval,
+            sync_comfyreel=parsed.sync_comfyreel,
         )
     )
 
@@ -141,6 +143,8 @@ def main(argv=None):
     serve_p.add_argument("--no-backup", action="store_false", dest="use_backup")
     serve_p.add_argument("--sync-output-input", action="store_true", dest="sync_output_input", default=True)
     serve_p.add_argument("--no-sync-output-input", action="store_false", dest="sync_output_input")
+    serve_p.add_argument("--install-comfyreel", action="store_true", dest="install_comfyreel", default=False)
+    serve_p.add_argument("--no-install-comfyreel", action="store_false", dest="install_comfyreel")
     serve_p.add_argument("--detach", action="store_true", dest="detach", default=False)
     serve_p.add_argument("--no-detach", action="store_false", dest="detach")
     serve_p.add_argument("--extra-args", default="--preview-method auto --enable-cors-header")
@@ -163,6 +167,8 @@ def main(argv=None):
     sync_p.add_argument("--no-sync-output-input", action="store_false", dest="sync_output_input")
     sync_p.add_argument("--use-backup", action="store_true", dest="use_backup", default=True)
     sync_p.add_argument("--no-use-backup", "--no-backup", action="store_false", dest="use_backup")
+    sync_p.add_argument("--sync-comfyreel", action="store_true", dest="sync_comfyreel", default=False)
+    sync_p.add_argument("--no-sync-comfyreel", action="store_false", dest="sync_comfyreel")
     sync_p.add_argument("--poll-interval", type=float, default=2.0)
 
     if argv is None:

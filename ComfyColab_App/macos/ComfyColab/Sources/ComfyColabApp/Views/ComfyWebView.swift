@@ -87,16 +87,78 @@ final class ComfyWebViewModel: ObservableObject {
     }
 }
 
-/// Embedded ComfyUI desktop workspace with Dark Liquid Glass toolbar, file dialogs, JS prompts, and downloads.
+enum WorkspaceViewMode: String, CaseIterable, Identifiable {
+    case comfyUI
+    case comfyReel
+    case split
+
+    var id: String { rawValue }
+
+    func title(language: AppLanguage) -> String {
+        switch self {
+        case .comfyUI:
+            return AppStrings.text(.workspaceModeComfyUI, language: language)
+        case .comfyReel:
+            return AppStrings.text(.workspaceModeComfyReel, language: language)
+        case .split:
+            return AppStrings.text(.workspaceModeSplit, language: language)
+        }
+    }
+}
+
+/// Embedded ComfyUI desktop workspace with persistent Dual-Pane ComfyUI + ComfyReel support, split slider, and pop-out.
 struct ComfyWebView: View {
     let url: URL
     let language: AppLanguage
     let accentColor: Color
     let isWorkspaceActive: Bool
+    let isComfyReelEnabled: Bool
     let reconnectAttempt: (attempt: Int, maxAttempts: Int)?
     let onOpenExternalBrowser: () -> Void
+    let onPopOutComfyReel: () -> Void
 
-    @StateObject private var viewModel = ComfyWebViewModel()
+    @StateObject private var comfyViewModel = ComfyWebViewModel()
+    @StateObject private var reelViewModel = ComfyWebViewModel()
+    @State private var workspaceMode: WorkspaceViewMode = .comfyUI
+    @State private var hasActivatedComfyReel: Bool = false
+    @State private var splitRatio: CGFloat = 0.56
+    @State private var dragStartRatio: CGFloat?
+
+    init(
+        url: URL,
+        language: AppLanguage,
+        accentColor: Color,
+        isWorkspaceActive: Bool,
+        isComfyReelEnabled: Bool = false,
+        reconnectAttempt: (attempt: Int, maxAttempts: Int)? = nil,
+        onOpenExternalBrowser: @escaping () -> Void,
+        onPopOutComfyReel: @escaping () -> Void = {}
+    ) {
+        self.url = url
+        self.language = language
+        self.accentColor = accentColor
+        self.isWorkspaceActive = isWorkspaceActive
+        self.isComfyReelEnabled = isComfyReelEnabled
+        self.reconnectAttempt = reconnectAttempt
+        self.onOpenExternalBrowser = onOpenExternalBrowser
+        self.onPopOutComfyReel = onPopOutComfyReel
+    }
+
+    private var activeViewModel: ComfyWebViewModel {
+        workspaceMode == .comfyReel ? reelViewModel : comfyViewModel
+    }
+
+    private var comfyPaneActive: Bool {
+        isWorkspaceActive && (workspaceMode == .comfyUI || workspaceMode == .split)
+    }
+
+    private var reelPaneActive: Bool {
+        isWorkspaceActive && hasActivatedComfyReel && (workspaceMode == .comfyReel || workspaceMode == .split)
+    }
+
+    private var comfyReelURL: URL {
+        WebViewNavigationHelper.comfyReelURL(from: url)
+    }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -104,28 +166,34 @@ struct ComfyWebView: View {
             webSurface
         }
         .padding(14)
+        .onChange(of: workspaceMode) { _, nextMode in
+            if nextMode == .comfyReel || nextMode == .split {
+                hasActivatedComfyReel = true
+            }
+        }
     }
 
     // MARK: - Dark Liquid Glass Toolbar
 
     private var glassToolbar: some View {
-        HStack(spacing: 10) {
+        let vm = activeViewModel
+        return HStack(spacing: 10) {
             LiquidGlassContainer(spacing: 6) {
                 HStack(spacing: 6) {
                     toolbarIconButton(
                         systemImage: "chevron.backward",
                         help: AppStrings.text(.webViewBack, language: language),
-                        disabled: !viewModel.canGoBack
+                        disabled: !vm.canGoBack
                     ) {
-                        viewModel.goBack()
+                        vm.goBack()
                     }
 
                     toolbarIconButton(
                         systemImage: "chevron.forward",
                         help: AppStrings.text(.webViewForward, language: language),
-                        disabled: !viewModel.canGoForward
+                        disabled: !vm.canGoForward
                     ) {
-                        viewModel.goForward()
+                        vm.goForward()
                     }
 
                     toolbarIconButton(
@@ -133,16 +201,36 @@ struct ComfyWebView: View {
                         help: AppStrings.text(.webViewReload, language: language),
                         disabled: false
                     ) {
-                        viewModel.reload()
+                        vm.reload()
                     }
 
-                    resetZoomButton
+                    resetZoomButton(for: vm)
                 }
             }
 
-            endpointPill
+            endpointPill(for: vm)
+                .layoutPriority(-1)
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
+
+            Picker("", selection: $workspaceMode) {
+                ForEach(WorkspaceViewMode.allCases) { mode in
+                    Text(mode.title(language: language))
+                        .tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 220)
+
+            FLXButton(
+                AppStrings.text(.workspacePopOutComfyReel, language: language),
+                systemImage: "arrow.up.forward.square",
+                variant: .secondary,
+                action: onPopOutComfyReel
+            )
+            .controlSize(.small)
+            .help(AppStrings.text(.workspacePopOutComfyReel, language: language))
 
             FLXButton(
                 AppStrings.text(.openExternalBrowserButton, language: language),
@@ -175,14 +263,14 @@ struct ComfyWebView: View {
     }
 
     @ViewBuilder
-    private var resetZoomButton: some View {
-        let baseButton = FLXButton(variant: abs(viewModel.pageZoom - 1.0) > 0.01 ? .primary : .secondary) {
-            viewModel.resetZoom()
+    private func resetZoomButton(for vm: ComfyWebViewModel) -> some View {
+        let baseButton = FLXButton(variant: abs(vm.pageZoom - 1.0) > 0.01 ? .primary : .secondary) {
+            vm.resetZoom()
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11, weight: .semibold))
-                Text(viewModel.zoomPercentageText)
+                Text(vm.zoomPercentageText)
                     .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
             }
         }
@@ -197,10 +285,11 @@ struct ComfyWebView: View {
         }
     }
 
-    private var endpointPill: some View {
-        let displayURL = viewModel.currentURL ?? url
+    private func endpointPill(for vm: ComfyWebViewModel) -> some View {
+        let fallback = workspaceMode == .comfyReel ? comfyReelURL : url
+        let displayURL = vm.currentURL ?? fallback
         return HStack(spacing: 7) {
-            if viewModel.isLoading {
+            if vm.isLoading {
                 ProgressView()
                     .controlSize(.mini)
             } else {
@@ -226,51 +315,137 @@ struct ComfyWebView: View {
 
     private var webSurface: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let activeVM = activeViewModel
 
         return ZStack(alignment: .top) {
-            ComfyWKWebViewRepresentable(
-                rootURL: url,
-                language: language,
-                isWorkspaceActive: isWorkspaceActive,
-                viewModel: viewModel
-            )
+            GeometryReader { proxy in
+                let totalWidth = max(1, proxy.size.width)
+                let dividerWidth: CGFloat = workspaceMode == .split ? 8 : 0
+                let available = max(1, totalWidth - dividerWidth)
+                let minPane: CGFloat = min(220, available * 0.28)
+                let clampedRatio = min(max(splitRatio, 0.25), 0.75)
+                let comfySplitWidth = min(max(available * clampedRatio, minPane), max(minPane, available - minPane))
+                let comfyWidth = workspaceMode == .split ? comfySplitWidth : totalWidth
+                let reelWidth = workspaceMode == .split ? max(minPane, available - comfySplitWidth) : totalWidth
+
+                ZStack(alignment: .leading) {
+                    ComfyWKWebViewRepresentable(
+                        rootURL: url,
+                        language: language,
+                        isWorkspaceActive: comfyPaneActive,
+                        viewModel: comfyViewModel
+                    )
+                    .frame(width: comfyWidth, height: proxy.size.height)
+                    .offset(x: 0)
+                    .opacity(workspaceMode == .comfyReel ? 0 : 1)
+                    .allowsHitTesting(workspaceMode != .comfyReel)
+
+                    if hasActivatedComfyReel {
+                        ComfyWKWebViewRepresentable(
+                            rootURL: comfyReelURL,
+                            language: language,
+                            isWorkspaceActive: reelPaneActive,
+                            viewModel: reelViewModel
+                        )
+                        .frame(width: reelWidth, height: proxy.size.height)
+                        .offset(x: workspaceMode == .split ? (comfyWidth + dividerWidth) : 0)
+                        .opacity(workspaceMode == .comfyUI ? 0 : 1)
+                        .allowsHitTesting(workspaceMode != .comfyUI)
+                    }
+
+                    if workspaceMode == .split {
+                        splitDividerHandle(availableWidth: available)
+                            .frame(width: dividerWidth, height: proxy.size.height)
+                            .offset(x: comfyWidth)
+                    }
+                }
+            }
             .clipShape(shape)
 
-            if viewModel.isLoading {
+            if activeVM.isLoading {
                 FLXProgressView(
-                    value: max(0.05, min(1.0, viewModel.estimatedProgress)),
+                    value: max(0.05, min(1.0, activeVM.estimatedProgress)),
                     variant: .primary
                 )
                 .padding(.horizontal, 2)
             }
 
-            if let reconnectAttempt {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.mini)
-                    Text(
-                        "\(AppStrings.text(.reconnectBannerText, language: language)) (\(reconnectAttempt.attempt)/\(reconnectAttempt.maxAttempts))"
-                    )
-                    .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(LiquidGlassPalette.orangeAccent)
+            VStack(spacing: 6) {
+                if let reconnectAttempt {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text(
+                            "\(AppStrings.text(.reconnectBannerText, language: language)) (\(reconnectAttempt.attempt)/\(reconnectAttempt.maxAttempts))"
+                        )
+                        .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(LiquidGlassPalette.orangeAccent)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .liquidGlassPill(tint: LiquidGlassPalette.orangeAccent)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .liquidGlassPill(tint: LiquidGlassPalette.orangeAccent)
-                .padding(.top, 12)
+
+                if !isComfyReelEnabled && (workspaceMode == .comfyReel || workspaceMode == .split) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "info.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(LiquidGlassPalette.cyanAccent)
+                        Text(AppStrings.text(.workspaceComfyReelDisabledHint, language: language))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(LiquidGlassPalette.textPrimary)
+                            .lineLimit(2)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .liquidGlassPill(tint: LiquidGlassPalette.cyanAccent)
+                }
             }
+            .padding(.top, 12)
         }
         .overlay(alignment: .bottomTrailing) {
-            if let banner = viewModel.downloadBanner {
-                downloadBannerPill(banner)
+            if let banner = activeVM.downloadBanner {
+                downloadBannerPill(banner, viewModel: activeVM)
                     .padding(14)
             }
         }
-        .background(LiquidGlassPalette.obsidianTop)
+        .background(LiquidGlassPalette.obsidianTop, in: shape)
+    }
+
+    private func splitDividerHandle(availableWidth: CGFloat) -> some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.06))
+            .overlay {
+                Capsule()
+                    .fill(LiquidGlassPalette.cyanAccent.opacity(0.70))
+                    .frame(width: 2.5, height: 34)
+            }
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                if hovering {
+                    NSCursor.resizeLeftRight.push()
+                } else {
+                    NSCursor.pop()
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 2)
+                    .onChanged { value in
+                        let base = dragStartRatio ?? splitRatio
+                        if dragStartRatio == nil {
+                            dragStartRatio = base
+                        }
+                        let nextRatio = base + (value.translation.width / max(1, availableWidth))
+                        splitRatio = min(max(nextRatio, 0.25), 0.75)
+                    }
+                    .onEnded { _ in
+                        dragStartRatio = nil
+                    }
+            )
     }
 
     @ViewBuilder
-    private func downloadBannerPill(_ banner: ComfyWebViewModel.DownloadBannerState) -> some View {
+    private func downloadBannerPill(_ banner: ComfyWebViewModel.DownloadBannerState, viewModel: ComfyWebViewModel) -> some View {
         switch banner {
         case .downloading(let filename):
             HStack(spacing: 8) {
@@ -381,7 +556,7 @@ private struct ComfyWKWebViewRepresentable: NSViewRepresentable {
 
         let webView = ComfyHostingWKWebView(frame: .zero, configuration: configuration)
         webView.appearance = NSAppearance(named: .darkAqua)
-        webView.underPageBackgroundColor = NSColor(red: 0.035, green: 0.043, blue: 0.063, alpha: 1.0)
+        webView.underPageBackgroundColor = NSColor.black
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
         webView.isHidden = !isWorkspaceActive
@@ -767,4 +942,131 @@ private struct ComfyWKWebViewRepresentable: NSViewRepresentable {
             }
         }
     }
+}
+
+/// Standalone pop-out window rendering ComfyReel (`/comfyreel/`) over the active local SSH tunnel.
+struct ComfyReelPopoutView: View {
+    @ObservedObject var orchestrator: ColabOrchestrator
+    @StateObject private var viewModel = ComfyWebViewModel()
+
+    private var language: AppLanguage {
+        orchestrator.settings.language
+    }
+
+    var body: some View {
+        ZStack {
+            LiquidGlassCanvasBackdrop(accentColor: LiquidGlassPalette.cyanAccent)
+
+            if let localURL = orchestrator.activeLocalURL {
+                let reelURL = WebViewNavigationHelper.comfyReelURL(from: localURL)
+                VStack(spacing: 10) {
+                    HStack(spacing: 10) {
+                        FLXButton(variant: .secondary) {
+                            viewModel.reload()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .controlSize(.small)
+                        .help(AppStrings.text(.webViewReload, language: language))
+
+                        HStack(spacing: 7) {
+                            Circle()
+                                .fill(LiquidGlassPalette.cyanAccent)
+                                .frame(width: 7, height: 7)
+                            Text((viewModel.currentURL ?? reelURL).absoluteString)
+                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(LiquidGlassPalette.textSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .liquidGlassPill(tint: LiquidGlassPalette.cyanAccent)
+
+                        Spacer()
+
+                        FLXButton(
+                            AppStrings.text(.openExternalBrowserButton, language: language),
+                            systemImage: "safari",
+                            variant: .outline
+                        ) {
+                            NSWorkspace.shared.open(reelURL)
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .liquidGlassChrome(cornerRadius: 16, tint: LiquidGlassPalette.cyanAccent)
+
+                    ZStack(alignment: .top) {
+                        ComfyWKWebViewRepresentable(
+                            rootURL: reelURL,
+                            language: language,
+                            isWorkspaceActive: true,
+                            viewModel: viewModel
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                        if viewModel.isLoading {
+                            FLXProgressView(
+                                value: max(0.05, min(1.0, viewModel.estimatedProgress)),
+                                variant: .primary
+                            )
+                            .padding(.horizontal, 2)
+                        }
+
+                        if !orchestrator.settings.installComfyReel {
+                            HStack(spacing: 7) {
+                                Image(systemName: "info.circle.fill")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(LiquidGlassPalette.cyanAccent)
+                                Text(AppStrings.text(.workspaceComfyReelDisabledHint, language: language))
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+                                    .lineLimit(2)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .liquidGlassPill(tint: LiquidGlassPalette.cyanAccent)
+                            .padding(.top, 12)
+                        }
+                    }
+                }
+                .padding(14)
+            } else {
+                FLXCard {
+                    FLXEmpty {
+                        FLXEmptyHeader {
+                            FLXEmptyMedia(variant: .icon) {
+                                Image(systemName: "film.stack")
+                                    .font(.system(size: 28))
+                                    .foregroundStyle(LiquidGlassPalette.cyanAccent)
+                            }
+                            FLXEmptyTitle(AppStrings.text(.comfyReelPopoutEmptyTitle, language: language))
+                            FLXEmptyDescription(AppStrings.text(.comfyReelPopoutEmptyBody, language: language))
+                        }
+                    }
+                }
+                .flxCardStyle(FLXComfyCardStyle(tint: LiquidGlassPalette.cyanAccent, padding: 24))
+                .frame(maxWidth: 460)
+                .padding(32)
+            }
+        }
+    }
+}
+
+#Preview("ComfyWebView") {
+    ComfyWebView(
+        url: URL(string: "http://127.0.0.1:8188")!,
+        language: .vi,
+        accentColor: LiquidGlassPalette.cyanAccent,
+        isWorkspaceActive: true,
+        isComfyReelEnabled: true,
+        onOpenExternalBrowser: {},
+        onPopOutComfyReel: {}
+    )
+    .frame(width: 960, height: 640)
+    .flxTheme(.comfyColab)
+    .preferredColorScheme(.dark)
 }

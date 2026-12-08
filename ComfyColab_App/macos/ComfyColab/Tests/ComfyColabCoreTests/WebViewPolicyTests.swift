@@ -253,4 +253,19 @@ final class WebViewPolicyTests: XCTestCase {
             "my workflow v2.json"
         )
     }
+
+    func testComfyReelURLResolutionAndNavigationPolicy() {
+        let baseURL = URL(string: "http://127.0.0.1:8188")!
+        let reelURL = WebViewNavigationHelper.comfyReelURL(from: baseURL)
+        XCTAssertEqual(reelURL.absoluteString, "http://127.0.0.1:8188/comfyreel/")
+
+        let dirtyBaseURL = URL(string: "http://localhost:8189/?view=workflows#top")!
+        let cleanedReelURL = WebViewNavigationHelper.comfyReelURL(from: dirtyBaseURL)
+        XCTAssertEqual(cleanedReelURL.absoluteString, "http://localhost:8189/comfyreel/")
+
+        XCTAssertEqual(
+            WebViewNavigationHelper.navigationDecision(for: reelURL, shouldPerformDownload: false),
+            .allow
+        )
+    }
 }

@@ -82,41 +82,56 @@ def patch_universal_multimedia_hook(comfyui_dir=DEFAULT_COMFYUI_DIR):
                 master_patch = '''
 # --- UNIVERSAL DYNAMIC MODEL & MULTI-MEDIA MASTER HOOK ---
 import time as _universal_time
-_universal_media_cache = {"ts": 0.0, "files": []}
+_universal_media_cache = {"ts": 0.0, "mtimes": None, "files": None}
 _orig_get_filename_list = get_filename_list
 def _universal_get_filename_list(folder_name):
     file_list = _orig_get_filename_list(folder_name)
     if folder_name in ["input", "video", "image", "audio"]:
         now = _universal_time.monotonic()
-        if now - _universal_media_cache["ts"] < 2.0 and _universal_media_cache["files"]:
+        in_d = get_input_directory()
+        scan_dirs = []
+        current_mtimes = []
+        if in_d and os.path.exists(in_d):
+            candidates = [(in_d, "")]
+            for sub in ("pixaroma", "3d", "outputs"):
+                sp = os.path.join(in_d, sub)
+                if os.path.isdir(sp):
+                    candidates.append((sp, sub))
+            for sd, prefix in candidates:
+                try:
+                    st_mtime = os.stat(sd).st_mtime
+                except OSError:
+                    st_mtime = 0.0
+                scan_dirs.append((sd, prefix))
+                current_mtimes.append((sd, st_mtime))
+        mtime_sig = tuple(current_mtimes)
+        if (
+            now - _universal_media_cache["ts"] < 10.0
+            and _universal_media_cache["mtimes"] == mtime_sig
+            and _universal_media_cache["files"] is not None
+        ):
             merged = set(file_list)
             merged.update(_universal_media_cache["files"])
             return sorted(merged)
-        in_d = get_input_directory()
         media_exts = {
             '.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tiff',
             '.mp4', '.mkv', '.mov', '.avi', '.webm', '.gif',
             '.wav', '.mp3', '.flac', '.ogg', '.m4a', '.aac'
         }
         discovered = []
-        if in_d and os.path.exists(in_d):
-            scan_dirs = [(in_d, "")]
-            for sub in ("pixaroma", "3d", "outputs"):
-                sp = os.path.join(in_d, sub)
-                if os.path.isdir(sp):
-                    scan_dirs.append((sp, sub))
-            for sd, prefix in scan_dirs:
-                try:
-                    with os.scandir(sd) as it:
-                        for entry in it:
-                            if not entry.name.startswith('.') and entry.is_file():
-                                ext = os.path.splitext(entry.name)[1].lower()
-                                if ext in media_exts:
-                                    rel = f"{prefix}/{entry.name}" if prefix else entry.name
-                                    discovered.append(rel)
-                except OSError:
-                    pass
+        for sd, prefix in scan_dirs:
+            try:
+                with os.scandir(sd) as it:
+                    for entry in it:
+                        if not entry.name.startswith('.') and entry.is_file():
+                            ext = os.path.splitext(entry.name)[1].lower()
+                            if ext in media_exts:
+                                rel = f"{prefix}/{entry.name}" if prefix else entry.name
+                                discovered.append(rel)
+            except OSError:
+                pass
         _universal_media_cache["ts"] = now
+        _universal_media_cache["mtimes"] = mtime_sig
         _universal_media_cache["files"] = discovered
         file_list = list(set(file_list) | set(discovered))
     return sorted(file_list)
@@ -209,9 +224,55 @@ def patch_vhs_loadvideo(custom_nodes_dir):
         except Exception as e:
             print(f"⚠️ Ghi chú VHS_LoadVideo patch: {e}")
 
+def patch_comfyreel_sqlite(comfyui_dir=DEFAULT_COMFYUI_DIR):
+    """Vá ComfyReel api/db.py để ưu tiên biến môi trường COMFYREEL_LOCAL_DB_PATH (tránh lỗi WAL trên Drive FUSE)."""
+    db_py = os.path.join(comfyui_dir, "custom_nodes", "ComfyReel", "api", "db.py")
+    if not os.path.isfile(db_py):
+        return False
+
+    try:
+        with open(db_py, "r", encoding="utf-8") as f:
+            content = f.read()
+        if "_comfycolab_comfyreel_sqlite_patch" in content:
+            return False
+        if "sqlite3.connect(" not in content:
+            print("⚠️ ComfyReel api/db.py không khớp mẫu sqlite3.connect(), bỏ qua patch.")
+            return False
+
+        helper = (
+            "\n# _comfycolab_comfyreel_sqlite_patch\n"
+            "import os as _cc_os\n"
+            "import sqlite3 as _cc_sqlite3\n"
+            "def _comfycolab_sqlite_connect(database, *args, **kwargs):\n"
+            "    override = _cc_os.environ.get('COMFYREEL_LOCAL_DB_PATH', '').strip()\n"
+            "    if override:\n"
+            "        _cc_parent = _cc_os.path.dirname(_cc_os.path.abspath(override))\n"
+            "        if _cc_parent:\n"
+            "            _cc_os.makedirs(_cc_parent, exist_ok=True)\n"
+            "        database = override\n"
+            "    return _cc_sqlite3.connect(database, *args, **kwargs)\n"
+        )
+        patched = content.replace("sqlite3.connect(", "_comfycolab_sqlite_connect(")
+        if "import sqlite3\n" in patched:
+            patched = patched.replace("import sqlite3\n", f"import sqlite3\n{helper}", 1)
+        elif "import sqlite3" in patched:
+            patched = patched.replace("import sqlite3", f"import sqlite3\n{helper}", 1)
+        else:
+            patched = helper + "\n" + patched
+
+        with open(db_py, "w", encoding="utf-8") as f:
+            f.write(patched)
+        print("✅ Đã kích hoạt bản vá FUSE-Safe SQLite cho ComfyReel!")
+        return True
+    except Exception as e:
+        print(f"⚠️ Ghi chú ComfyReel SQLite patch: {e}")
+        return False
+
+
 def apply_all_patches(comfyui_dir=DEFAULT_COMFYUI_DIR, custom_nodes_dir=None):
     """Áp dụng toàn bộ các bản vá tối ưu."""
     patch_user_manager(comfyui_dir)
     patch_universal_multimedia_hook(comfyui_dir)
     if custom_nodes_dir:
         patch_vhs_loadvideo(custom_nodes_dir)
+    patch_comfyreel_sqlite(comfyui_dir)

@@ -1366,6 +1366,226 @@ class TestHeadlessAndPreMountDrive(unittest.TestCase):
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
+    def test_fast_boot_sageattention_binary_only_and_no_compile_bytecode(self):
+        from comfycolab.custom_nodes import install_custom_nodes_requirements
+        from comfycolab.environment import install_comfyui_requirements
+
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        tmp_dir = tempfile.mkdtemp(prefix="fast_boot_env_")
+        try:
+            custom_nodes_dir = os.path.join(tmp_dir, "custom_nodes")
+            node_dir = os.path.join(custom_nodes_dir, "node_a")
+            os.makedirs(node_dir, exist_ok=True)
+            with open(os.path.join(node_dir, "requirements.txt"), "w", encoding="utf-8") as f:
+                f.write("einops>=0.7.0\n")
+
+            with patch("comfycolab.environment.importlib.util.find_spec", side_effect=lambda name: None if name == "sageattention" else object()), \
+                 patch("comfycolab.environment._get_gpu_compute_capability", return_value=(8, 0)), \
+                 patch("comfycolab.environment.subprocess.run", side_effect=fake_run), \
+                 patch("comfycolab.custom_nodes.subprocess.run", side_effect=fake_run):
+                install_comfyui_requirements(tmp_dir)
+                install_custom_nodes_requirements(custom_nodes_dir)
+
+            sage_calls = [c for c in calls if "sageattention" in c]
+            self.assertEqual(len(sage_calls), 1)
+            self.assertIn("--only-binary=:all:", sage_calls[0])
+
+            node_calls = [c for c in calls if "rotary-embedding-torch>=0.5.3" in c]
+            self.assertEqual(len(node_calls), 1)
+            self.assertIn("-r", node_calls[0])
+            self.assertNotIn("--compile-bytecode", node_calls[0])
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_migrate_and_flatten_storage_skips_walk_when_already_flat(self):
+        from comfycolab.storage import migrate_and_flatten_storage
+
+        tmp_dir = tempfile.mkdtemp(prefix="fast_boot_flat_")
+        try:
+            in_dir = os.path.join(tmp_dir, "input")
+            out_dir = os.path.join(tmp_dir, "output")
+            os.makedirs(os.path.join(in_dir, "pixaroma", "sub"), exist_ok=True)
+            os.makedirs(out_dir, exist_ok=True)
+            with open(os.path.join(out_dir, "flat.png"), "w", encoding="utf-8") as f:
+                f.write("ok")
+
+            with patch("comfycolab.storage._flatten_directory_safely") as mock_flatten:
+                migrate_and_flatten_storage(in_dir, out_dir)
+                self.assertEqual(mock_flatten.call_count, 0)
+
+                os.makedirs(os.path.join(in_dir, "nested_batch"), exist_ok=True)
+                migrate_and_flatten_storage(in_dir, out_dir)
+                self.assertEqual(mock_flatten.call_count, 1)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_universal_media_hook_caches_10s_and_invalidates_on_mtime(self):
+        tmp_dir = tempfile.mkdtemp(prefix="fast_boot_patch_")
+        try:
+            in_dir = os.path.join(tmp_dir, "input")
+            os.makedirs(in_dir, exist_ok=True)
+            with open(os.path.join(in_dir, "a.png"), "w", encoding="utf-8") as f:
+                f.write("1")
+
+            fp_path = os.path.join(tmp_dir, "folder_paths.py")
+            with open(fp_path, "w", encoding="utf-8") as f:
+                f.write(
+                    f"""
+import os
+def get_input_directory():
+    return {in_dir!r}
+def get_filename_list(folder_name):
+    return []
+def get_annotated_filepath(name, default_dir=None):
+    return os.path.join(default_dir or get_input_directory(), name)
+"""
+                )
+
+            patch_universal_multimedia_hook(tmp_dir)
+            ns = {}
+            with open(fp_path, "r", encoding="utf-8") as f:
+                exec(compile(f.read(), fp_path, "exec"), ns)
+
+            real_scandir = os.scandir
+            scan_count = 0
+
+            def counting_scandir(path="."):
+                nonlocal scan_count
+                scan_count += 1
+                return real_scandir(path)
+
+            now_box = [100.0]
+            with patch("os.scandir", side_effect=counting_scandir), \
+                 patch.object(ns["_universal_time"], "monotonic", side_effect=lambda: now_box[0]):
+                first = ns["get_filename_list"]("input")
+                self.assertEqual(first, ["a.png"])
+                self.assertEqual(scan_count, 1)
+
+                now_box[0] = 105.0  # < 10s & same mtime -> cache hit
+                second = ns["get_filename_list"]("input")
+                self.assertEqual(second, ["a.png"])
+                self.assertEqual(scan_count, 1)
+
+                with open(os.path.join(in_dir, "b.mp4"), "w", encoding="utf-8") as f:
+                    f.write("2")
+                stat_res = os.stat(in_dir)
+                os.utime(in_dir, (stat_res.st_atime + 2, stat_res.st_mtime + 2))
+                third = ns["get_filename_list"]("input")
+                self.assertEqual(third, ["a.png", "b.mp4"])
+                self.assertEqual(scan_count, 2)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_comfyreel_excluded_from_backup_sqlite_patched_and_synced(self):
+        import sqlite3
+        from comfycolab.custom_nodes import COMFYREEL_PINNED_COMMIT, install_comfyreel_if_enabled
+        from comfycolab.patches import patch_comfyreel_sqlite
+        from comfycolab.sync_daemon import (
+            start_comfyreel_sqlite_sync_daemon,
+            stop_sync_daemons,
+            sync_comfyreel_sqlite_once,
+        )
+
+        self.assertTrue(COMFYREEL_PINNED_COMMIT.startswith("58c4d78"))
+        tmp_dir = tempfile.mkdtemp(prefix="comfyreel_test_")
+        try:
+            comfy_dir = os.path.join(tmp_dir, "ComfyUI")
+            custom_nodes_dir = os.path.join(comfy_dir, "custom_nodes")
+            drive_dir = os.path.join(tmp_dir, "DriveData")
+            keep_dir = os.path.join(custom_nodes_dir, "SomeNormalNode")
+            reel_api_dir = os.path.join(custom_nodes_dir, "ComfyReel", "api")
+            os.makedirs(keep_dir, exist_ok=True)
+            os.makedirs(reel_api_dir, exist_ok=True)
+            os.makedirs(drive_dir, exist_ok=True)
+
+            with open(os.path.join(keep_dir, "node.py"), "w", encoding="utf-8") as f:
+                f.write("print('ok')\n")
+            with open(os.path.join(custom_nodes_dir, "ComfyReel", "bundle.js"), "w", encoding="utf-8") as f:
+                f.write("heavy-static")
+
+            # 1) Opt-out default does not clone or modify anything
+            self.assertFalse(install_comfyreel_if_enabled(comfy_dir, drive_dir, enabled=False))
+
+            # 2) Backup excludes ComfyReel folder completely
+            rel_files = [rel for _, rel in _iter_backup_files(custom_nodes_dir)]
+            self.assertIn("SomeNormalNode/node.py", rel_files)
+            self.assertFalse(any(rel.startswith("ComfyReel") for rel in rel_files), rel_files)
+
+            # 3) SQLite FUSE-safe patch redirects sqlite3.connect to COMFYREEL_LOCAL_DB_PATH and is idempotent
+            db_py = os.path.join(reel_api_dir, "db.py")
+            fuse_db = os.path.join(tmp_dir, "drive_fuse_should_not_be_opened.db")
+            local_db = os.path.join(tmp_dir, "local_nvme", "data.db")
+            drive_db = os.path.join(drive_dir, "comfyreel", "data.db")
+            with open(db_py, "w", encoding="utf-8") as f:
+                f.write(
+                    f"import sqlite3\n"
+                    f"def open_db():\n"
+                    f"    conn = sqlite3.connect({fuse_db!r}, check_same_thread=False)\n"
+                    f"    conn.execute('CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT)')\n"
+                    f"    conn.execute(\"INSERT INTO projects (name) VALUES ('demo')\")\n"
+                    f"    conn.commit()\n"
+                    f"    return conn\n"
+                )
+
+            self.assertTrue(patch_comfyreel_sqlite(comfy_dir))
+            self.assertFalse(patch_comfyreel_sqlite(comfy_dir))
+
+            ns = {}
+            with open(db_py, "r", encoding="utf-8") as f:
+                exec(compile(f.read(), db_py, "exec"), ns)
+            with patch.dict(os.environ, {"COMFYREEL_LOCAL_DB_PATH": local_db}):
+                c = ns["open_db"]()
+                c.close()
+
+            self.assertFalse(os.path.exists(fuse_db))
+            self.assertTrue(os.path.isfile(local_db))
+
+            # 4) sqlite3.backup() sync copies committed rows atomically to Drive & daemon skips unchanged mtime
+            self.assertTrue(sync_comfyreel_sqlite_once(local_db, drive_db))
+            self.assertTrue(os.path.isfile(drive_db))
+            check_conn = sqlite3.connect(drive_db)
+            rows = check_conn.execute("SELECT name FROM projects").fetchall()
+            check_conn.close()
+            self.assertEqual(rows, [("demo",)])
+
+            # Add row to local_db and run daemon brief cycle -> flush on stop
+            wconn = sqlite3.connect(local_db)
+            wconn.execute("INSERT INTO projects (name) VALUES ('demo2')")
+            wconn.commit()
+            wconn.close()
+            start_comfyreel_sqlite_sync_daemon(local_db, drive_db, interval=0.05)
+            time.sleep(0.12)
+            stop_sync_daemons(join_timeout=1.0)
+            check_conn2 = sqlite3.connect(drive_db)
+            rows2 = check_conn2.execute("SELECT name FROM projects ORDER BY id").fetchall()
+            check_conn2.close()
+            self.assertEqual(rows2, [("demo",), ("demo2",)])
+
+            # 5) CLI flags opt-in plumbing
+            with patch("comfycolab.launch_headless", return_value=0) as mock_headless:
+                rc = cli.main(["serve-headless", "--install-comfyreel"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(mock_headless.call_args.kwargs["install_comfyreel"])
+            with patch("comfycolab.launch_headless", return_value=0) as mock_headless_default:
+                rc_def = cli.main(["serve-headless"])
+            self.assertEqual(rc_def, 0)
+            self.assertFalse(mock_headless_default.call_args.kwargs["install_comfyreel"])
+
+            # 6) remote_bootstrap.sh --install-comfyreel 1 forwarding
+            script_path = os.path.join(REPO_ROOT, "scripts", "remote_bootstrap.sh")
+            with open(script_path, "r", encoding="utf-8") as f:
+                script_text = f.read()
+            self.assertIn("--install-comfyreel", script_text)
+            self.assertIn("--no-install-comfyreel", script_text)
+        finally:
+            stop_sync_daemons(join_timeout=1.0)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

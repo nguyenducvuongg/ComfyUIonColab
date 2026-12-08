@@ -185,6 +185,17 @@ struct SettingsView: View {
                         AppStrings.text(.settingsOutputToInputSync, language: language),
                         isOn: $draftSettings.enableOutputToInputSync
                     )
+                    VStack(alignment: .leading, spacing: 3) {
+                        FLXToggle(
+                            AppStrings.text(.settingsInstallComfyReel, language: language),
+                            isOn: $draftSettings.installComfyReel
+                        )
+                        Text(AppStrings.text(.settingsInstallComfyReelNote, language: language))
+                            .font(.system(size: 11))
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+                            .padding(.leading, 20)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

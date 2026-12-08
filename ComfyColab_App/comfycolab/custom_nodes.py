@@ -16,20 +16,23 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from .config import (
     CONFIG_DIR,
+    DEFAULT_COMFYREEL_LOCAL_DB_PATH,
     DEFAULT_COMFYUI_DIR,
     DEFAULT_DRIVE_DATA_DIR,
     PROTECTED_PACKAGES,
 )
 from .environment import get_pytorch_cuda_index_url
-from .patches import patch_vhs_loadvideo
+from .patches import patch_comfyreel_sqlite, patch_vhs_loadvideo
 from .storage import cleanup_duplicate_encoded_files
 
 _PRINT_LOCK = threading.Lock()
 _EXCLUDED_BACKUP_DIRS = {
     ".git", "__pycache__", ".pytest_cache", ".venv", "venv",
-    "node_modules", ".mypy_cache", ".ruff_cache",
+    "node_modules", ".mypy_cache", ".ruff_cache", "ComfyReel",
 }
 _MAX_BACKUP_FILE_BYTES = 50 * 1024 * 1024  # 50 MB: tránh nhầm model weights vào backup code
+COMFYREEL_REPO_URL = "https://github.com/jtydhr88/ComfyReel.git"
+COMFYREEL_PINNED_COMMIT = "58c4d78b9ae4ed40f511bb00b0fb9d6a453b90fe"
 
 
 def load_default_nodes():
@@ -499,6 +502,76 @@ def export_custom_nodes_manifest(custom_nodes_dir, manifest_path):
     return manifest
 
 
+def install_comfyreel_if_enabled(
+    comfyui_dir=DEFAULT_COMFYUI_DIR,
+    drive_data_dir=DEFAULT_DRIVE_DATA_DIR,
+    enabled=False,
+    update_nodes=False,
+    local_db_path=DEFAULT_COMFYREEL_LOCAL_DB_PATH,
+):
+    """Cài đặt tùy chọn ComfyReel (pinned commit), vá SQLite /tmp và seed DB từ Google Drive."""
+    if not enabled:
+        return False
+
+    custom_nodes_dir = os.path.join(comfyui_dir, "custom_nodes")
+    os.makedirs(custom_nodes_dir, exist_ok=True)
+    target_dir = os.path.join(custom_nodes_dir, "ComfyReel")
+    repo_exists = os.path.isdir(os.path.join(target_dir, ".git"))
+
+    if not repo_exists:
+        print("🎬 [ComfyReel] Đang tải studio ComfyReel (pinned commit 58c4d78)...")
+        res = subprocess.run(
+            ["git", "clone", "--depth", "1", COMFYREEL_REPO_URL, target_dir],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout or "clone failed").strip().splitlines()[-1:] or ["clone failed"]
+            print(f"⚠️ [ComfyReel] Không thể clone ComfyReel: {err[0][:160]}")
+            return False
+
+    current_head = _get_git_head(target_dir)
+    if current_head != COMFYREEL_PINNED_COMMIT and (not repo_exists or update_nodes):
+        fetch_res = subprocess.run(
+            ["git", "-C", target_dir, "fetch", "--depth", "1", "origin", COMFYREEL_PINNED_COMMIT],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if fetch_res.returncode == 0:
+            subprocess.run(
+                ["git", "-C", target_dir, "checkout", "--detach", COMFYREEL_PINNED_COMMIT],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+    local_parent = os.path.dirname(os.path.abspath(local_db_path))
+    if local_parent:
+        os.makedirs(local_parent, exist_ok=True)
+    drive_db_path = os.path.join(drive_data_dir, "comfyreel", "data.db")
+    if os.path.isfile(drive_db_path):
+        should_seed = (not os.path.isfile(local_db_path)) or (
+            os.path.getmtime(drive_db_path) > os.path.getmtime(local_db_path)
+        )
+        if should_seed:
+            tmp_seed = f"{local_db_path}.seed"
+            try:
+                shutil.copy2(drive_db_path, tmp_seed)
+                os.replace(tmp_seed, local_db_path)
+                print("💾 [ComfyReel] Đã nạp dữ liệu dự án từ Google Drive vào NVMe /tmp.")
+            except OSError:
+                if os.path.exists(tmp_seed):
+                    try:
+                        os.remove(tmp_seed)
+                    except OSError:
+                        pass
+
+    patch_comfyreel_sqlite(comfyui_dir)
+    return True
+
+
 def _iter_backup_files(custom_nodes_dir):
     """Duyệt file hợp lệ cần sao lưu, loại trừ .git, .venv, node_modules và file nặng > 50MB."""
     for root, dirs, files in os.walk(custom_nodes_dir):
@@ -634,28 +707,22 @@ def install_custom_nodes_requirements(custom_nodes_dir):
         except Exception:
             pass
 
-    subprocess.run(
-        [
-            "uv", "pip", "install", "--system",
-            "--extra-index-url", cuda_index,
-            "rotary-embedding-torch>=0.5.3",
-            "omegaconf>=2.3.0",
-            "einops",
-            "gguf",
-            "diffusers>=0.33.1",
-            "peft>=0.17.0",
-            "piexif",
-            "segment-anything",
-            "scikit-image",
-            "kornia",
-            "ultralytics",
-            "transparent-background",
-            "imageio-ffmpeg",
-            "torchsde",
-        ],
-        capture_output=True,
-        check=False,
-    )
+    core_node_pkgs = [
+        "rotary-embedding-torch>=0.5.3",
+        "omegaconf>=2.3.0",
+        "einops",
+        "gguf",
+        "diffusers>=0.33.1",
+        "peft>=0.17.0",
+        "piexif",
+        "segment-anything",
+        "scikit-image",
+        "kornia",
+        "ultralytics",
+        "transparent-background",
+        "imageio-ffmpeg",
+        "torchsde",
+    ]
 
     tmp_req_dir = tempfile.mkdtemp(prefix="comfycolab_reqs_")
     temp_req_files = []
@@ -678,25 +745,35 @@ def install_custom_nodes_requirements(custom_nodes_dir):
                 except Exception:
                     pass
 
+        batch_args = []
+        for _, tp in temp_req_files:
+            batch_args.extend(["-r", tp])
+
         if temp_req_files:
             print(f"  📦 Đang đồng bộ dependencies từ {len(temp_req_files)} requirements.txt của các node...")
-            batch_args = []
-            for _, tp in temp_req_files:
-                batch_args.extend(["-r", tp])
-
-            batch_res = subprocess.run(
-                ["uv", "pip", "install", "--compile-bytecode", "--system", "--extra-index-url", cuda_index] + batch_args,
+        batch_res = subprocess.run(
+            ["uv", "pip", "install", "--system", "--extra-index-url", cuda_index]
+            + core_node_pkgs
+            + batch_args,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if batch_res.returncode == 0:
+            if temp_req_files:
+                print("  ✅ Đã cài đặt hoàn tất mọi thư viện bổ trợ cho Custom Nodes.")
+        else:
+            subprocess.run(
+                ["uv", "pip", "install", "--system", "--extra-index-url", cuda_index] + core_node_pkgs,
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            if batch_res.returncode == 0:
-                print("  ✅ Đã cài đặt hoàn tất mọi thư viện bổ trợ cho Custom Nodes.")
-            else:
+            if temp_req_files:
                 print("  ⚠️ Phát hiện xung đột khi cài gộp, chuyển sang chế độ cài tách từng node để cô lập lỗi...")
                 for node_label, tp in temp_req_files:
                     single_res = subprocess.run(
-                        ["uv", "pip", "install", "--compile-bytecode", "--system", "--extra-index-url", cuda_index, "-r", tp],
+                        ["uv", "pip", "install", "--system", "--extra-index-url", cuda_index, "-r", tp],
                         capture_output=True,
                         text=True,
                         check=False,
@@ -705,8 +782,6 @@ def install_custom_nodes_requirements(custom_nodes_dir):
                         err_msg = (single_res.stderr or "").strip().splitlines()[-1:] or ["unknown error"]
                         print(f"    ⚠️ [{node_label}] Bỏ qua gói lỗi: {err_msg[0][:140]}")
                 print("  ✅ Đã hoàn tất đồng bộ dependencies cho các node hợp lệ.")
-        else:
-            print("  ✅ Tất cả Custom Nodes đã sẵn sàng thư viện.")
     finally:
         shutil.rmtree(tmp_req_dir, ignore_errors=True)
 
