@@ -49,7 +49,11 @@ public enum SSHCommandBuilder {
         options: [.caseInsensitive]
     )
     private static let envSecretPrefixRegex = try? NSRegularExpression(
-        pattern: #"\b(CIVITAI_API_KEY|HF_TOKEN)="#,
+        pattern: #"\b(CIVITAI_API_KEY|HF_TOKEN|TAILSCALE_AUTHKEY|TS_AUTHKEY)="#,
+        options: []
+    )
+    private static let tskeyTokenRegex = try? NSRegularExpression(
+        pattern: #"\btskey-[A-Za-z0-9_-]+"#,
         options: []
     )
     private static let bearerHeaderRegex = try? NSRegularExpression(
@@ -198,6 +202,7 @@ public enum SSHCommandBuilder {
         settings: AppSettings,
         remotePort: Int = defaultRemotePort,
         extraArgs: String? = nil,
+        tailscaleAuthKey: String? = nil,
         bootstrapScriptURL: String = defaultBootstrapScriptURL
     ) -> String {
         var flags: [String] = [
@@ -207,8 +212,15 @@ public enum SSHCommandBuilder {
             "--install-video-nodes", settings.installVideoNodes ? "1" : "0",
             "--use-backup", settings.useDriveBackup ? "1" : "0",
             "--sync-output-input", settings.enableOutputToInputSync ? "1" : "0",
-            "--install-comfyreel", settings.installComfyReel ? "1" : "0"
+            "--install-comfyreel", settings.installComfyReel ? "1" : "0",
+            "--enable-tailscale", settings.enableTailscaleHybrid ? "1" : "0"
         ]
+
+        let resolvedHostname = settings.tailscaleHostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        if settings.enableTailscaleHybrid {
+            let safeHostname = resolvedHostname.isEmpty ? AppSettings.defaultTailscaleHostname : resolvedHostname
+            flags.append(contentsOf: ["--tailscale-hostname", shellSingleQuote(safeHostname)])
+        }
 
         let resolvedExtraArgs = (extraArgs ?? settings.extraArgs)
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -216,8 +228,15 @@ public enum SSHCommandBuilder {
             flags.append(contentsOf: ["--extra-args", shellSingleQuote(resolvedExtraArgs)])
         }
 
+        var envPrefix = ""
+        if settings.enableTailscaleHybrid,
+           let trimmedKey = tailscaleAuthKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !trimmedKey.isEmpty {
+            envPrefix = "TAILSCALE_AUTHKEY=\(shellSingleQuote(trimmedKey)) "
+        }
+
         let innerCommand =
-            "set -o pipefail; curl -fsSL \(shellSingleQuote(bootstrapScriptURL)) | bash -s -- \(flags.joined(separator: " "))"
+            "set -o pipefail; curl -fsSL \(shellSingleQuote(bootstrapScriptURL)) | \(envPrefix)bash -s -- \(flags.joined(separator: " "))"
         return "bash -lc \(shellSingleQuote(innerCommand))"
     }
 
@@ -334,6 +353,11 @@ public enum SSHCommandBuilder {
 
         result = redactEnvAssignments(in: result)
         result = redactQueryTokens(in: result)
+        result = replaceMatches(
+            regex: tskeyTokenRegex,
+            in: result,
+            template: redactedReplacement
+        )
         result = replaceMatches(
             regex: bearerHeaderRegex,
             in: result,

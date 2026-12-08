@@ -9,6 +9,8 @@ struct SettingsView: View {
     @State private var draftSettings: AppSettings
     @State private var portText: String
     @State private var idleMinutesText: String
+    @State private var tailscaleAuthKeyInput: String = ""
+    @State private var tailscaleKeyError: String?
     @State private var showSavedToast: Bool = false
 
     init(controller: AppController, orchestrator: ColabOrchestrator, updateService: AppUpdateService) {
@@ -51,8 +53,13 @@ struct SettingsView: View {
         return AppSettings.isValidIdleStopMinutes(parsedIdleMinutes)
     }
 
+    private var isTailscaleHostnameValid: Bool {
+        let trimmed = draftSettings.tailscaleHostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        return AppSettings.isValidTailscaleHostname(trimmed)
+    }
+
     private var isFormValid: Bool {
-        isSessionNameValid && isDrivePathValid && isPortValid && isIdleMinutesValid
+        isSessionNameValid && isDrivePathValid && isPortValid && isIdleMinutesValid && isTailscaleHostnameValid
     }
 
     var body: some View {
@@ -65,6 +72,7 @@ struct SettingsView: View {
                         disclosureCard
                         colabSectionCard
                         syncSectionCard
+                        tailscaleSectionCard
                         appAndSafetySectionCard
                         updatesSectionCard
                     }
@@ -201,6 +209,85 @@ struct SettingsView: View {
             }
         }
         .flxCardStyle(FLXComfyCardStyle(padding: 16))
+    }
+
+    private var tailscaleSectionCard: some View {
+        FLXCard {
+            FLXCardHeader {
+                HStack {
+                    FLXCardTitle(AppStrings.text(.settingsTailscaleSectionTitle, language: language))
+                    Spacer()
+                    if orchestrator.hasTailscaleAuthKey {
+                        FLXBadge(AppStrings.text(.settingsTailscaleKeySavedBadge, language: language), variant: .secondary)
+                    }
+                }
+            }
+
+            FLXCardContent {
+                VStack(alignment: .leading, spacing: FLXSpacing.md) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        FLXToggle(
+                            AppStrings.text(.settingsTailscaleEnable, language: language),
+                            isOn: $draftSettings.enableTailscaleHybrid
+                        )
+                        Text(AppStrings.text(.settingsTailscaleEnableNote, language: language))
+                            .font(.system(size: 11))
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+                            .padding(.leading, 20)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    FLXFormField {
+                        FLXFieldLabel(AppStrings.text(.settingsTailscaleHostname, language: language)) {
+                            FLXTextField(AppSettings.defaultTailscaleHostname, text: $draftSettings.tailscaleHostname)
+                        }
+                        if !isTailscaleHostnameValid {
+                            FLXFormFieldError(AppStrings.text(.settingsTailscaleHostnameValidation, language: language))
+                        }
+                    }
+
+                    FLXFormField {
+                        FLXFieldLabel(AppStrings.text(.settingsTailscaleAuthKey, language: language)) {
+                            HStack(spacing: 8) {
+                                FLXSecureField(
+                                    AppStrings.text(.settingsTailscaleAuthKeyPlaceholder, language: language),
+                                    text: $tailscaleAuthKeyInput
+                                )
+                                if orchestrator.hasTailscaleAuthKey {
+                                    FLXButton(
+                                        AppStrings.text(.settingsTailscaleClearKeyButton, language: language),
+                                        variant: .outline
+                                    ) {
+                                        do {
+                                            try orchestrator.clearTailscaleAuthKey()
+                                            tailscaleAuthKeyInput = ""
+                                            tailscaleKeyError = nil
+                                        } catch {
+                                            tailscaleKeyError = error.localizedDescription
+                                        }
+                                    }
+                                    .controlSize(.small)
+                                }
+                            }
+                        }
+                        Text(AppStrings.text(.settingsTailscaleAuthKeyNote, language: language))
+                            .font(.system(size: 11))
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let tailscaleKeyError {
+                            FLXFormFieldError(tailscaleKeyError)
+                        }
+                    }
+
+                    FLXToggle(
+                        AppStrings.text(.settingsPreferTailscaleURL, language: language),
+                        isOn: $draftSettings.preferTailscaleWorkspaceURL
+                    )
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .flxCardStyle(FLXComfyCardStyle(tint: LiquidGlassPalette.cyanAccent, padding: 16))
     }
 
     private var appAndSafetySectionCard: some View {
@@ -354,7 +441,19 @@ struct SettingsView: View {
         normalized.driveDataPath = draftSettings.driveDataPath.trimmingCharacters(in: .whitespacesAndNewlines)
         normalized.preferredLocalPort = parsedPort
         normalized.idleStopMinutes = parsedIdleMinutes
+        normalized.tailscaleHostname = draftSettings.tailscaleHostname.trimmingCharacters(in: .whitespacesAndNewlines)
         normalized.extraArgs = draftSettings.extraArgs.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let pendingKey = tailscaleAuthKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !pendingKey.isEmpty {
+            do {
+                try orchestrator.saveTailscaleAuthKey(pendingKey)
+                tailscaleAuthKeyInput = ""
+                tailscaleKeyError = nil
+            } catch {
+                tailscaleKeyError = error.localizedDescription
+            }
+        }
 
         draftSettings = normalized
         controller.persistSettings(normalized)
@@ -366,6 +465,8 @@ struct SettingsView: View {
         draftSettings = defaults
         portText = String(defaults.preferredLocalPort)
         idleMinutesText = String(defaults.idleStopMinutes)
+        tailscaleAuthKeyInput = ""
+        tailscaleKeyError = nil
         controller.persistSettings(defaults)
         flashSavedToast()
     }

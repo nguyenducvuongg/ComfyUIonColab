@@ -13,6 +13,7 @@ public enum PTYSignal: Equatable, Hashable, Sendable {
     case driveAuthRequired(URL?, DrivePromptKind)
     case driveAuthPropagated
     case bootstrapStage(BootstrapStage)
+    case tailscaleURLDetected(URL)
     case errorDetected(AppError)
 }
 
@@ -20,6 +21,7 @@ public enum PTYSignal: Equatable, Hashable, Sendable {
 public struct PTYOutputParser: Sendable {
     private static let oauthURLRegex = compileRegex(#"https://accounts\.google\.com/o/oauth2/[^\s\)\]>\"']+"#)
     private static let stageMarkerRegex = compileRegex(#"\[COMFYCOLAB_STAGE:([A-Z0-9_]+)\]"#)
+    private static let tailscaleURLRegex = compileRegex(#"\[COMFYCOLAB_TAILSCALE_URL:([^\]]+)\]"#)
     private static let sessionLineRegex = compileRegex(#"^\[([^\]]+)\]\s+([^|]+?)\s*\|\s*(.+)$"#)
     private static let httpStatusRegex = compileRegex(#"\bHTTP\s+(502|503|504)\b"#)
     private static let http429Regex = compileRegex(#"\bHTTP\s+429\b"#)
@@ -30,6 +32,7 @@ public struct PTYOutputParser: Sendable {
     private var pendingEscapeSequence = ""
     private var currentLine = ""
     private var currentLineStageCursor = 0
+    private var currentLineTailscaleCursor = 0
     private var currentLineMatchedColabHeader = false
     private var currentLineMatchedDriveHeader = false
     private var currentLineEmittedDrivePropagated = false
@@ -155,6 +158,7 @@ public struct PTYOutputParser: Sendable {
     private mutating func resetCurrentLineState() {
         currentLine = ""
         currentLineStageCursor = 0
+        currentLineTailscaleCursor = 0
         currentLineMatchedColabHeader = false
         currentLineMatchedDriveHeader = false
         currentLineEmittedDrivePropagated = false
@@ -167,6 +171,7 @@ public struct PTYOutputParser: Sendable {
         var signals: [PTYSignal] = []
 
         signals.append(contentsOf: extractNewStageMarkers())
+        signals.append(contentsOf: extractNewTailscaleURLs())
 
         if currentLine.contains("To authorize colab-cli"), !currentLineMatchedColabHeader {
             currentLineMatchedColabHeader = true
@@ -267,6 +272,33 @@ public struct PTYOutputParser: Sendable {
             if let rawRange = Range(match.range(at: 1), in: currentLine),
                let stage = BootstrapStage(rawValue: String(currentLine[rawRange])) {
                 emitted.append(.bootstrapStage(stage))
+            }
+        }
+
+        return emitted
+    }
+
+    private mutating func extractNewTailscaleURLs() -> [PTYSignal] {
+        guard let regex = Self.tailscaleURLRegex else {
+            return []
+        }
+        let nsRange = NSRange(currentLine.startIndex..<currentLine.endIndex, in: currentLine)
+        let matches = regex.matches(in: currentLine, range: nsRange)
+        var emitted: [PTYSignal] = []
+
+        for match in matches {
+            let matchEnd = match.range.location + match.range.length
+            guard matchEnd > currentLineTailscaleCursor else { continue }
+            currentLineTailscaleCursor = matchEnd
+
+            if let urlRange = Range(match.range(at: 1), in: currentLine) {
+                let raw = String(currentLine[urlRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if let url = URL(string: raw),
+                   let scheme = url.scheme?.lowercased(),
+                   (scheme == "https" || scheme == "http"),
+                   WebViewNavigationHelper.isTailscaleHost(url.host) {
+                    emitted.append(.tailscaleURLDetected(url))
+                }
             }
         }
 

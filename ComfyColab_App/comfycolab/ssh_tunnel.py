@@ -17,7 +17,14 @@ import tempfile
 import threading
 import time
 
-from .config import DEFAULT_COMFYUI_DIR, DEFAULT_DRIVE_DATA_DIR, DEFAULT_SSH_PORT, DEFAULT_TAILSCALE_HOSTNAME
+from .config import (
+    DEFAULT_COMFYUI_DIR,
+    DEFAULT_DRIVE_DATA_DIR,
+    DEFAULT_SSH_PORT,
+    DEFAULT_TAILSCALE_HOSTNAME,
+    DEFAULT_TAILSCALE_PID_FILE,
+    DEFAULT_TAILSCALE_URL_FILE,
+)
 from .environment import get_colab_secret
 
 _SSH_PROCESSES = []
@@ -441,18 +448,34 @@ def _start_sshd_process(sshd_bin, config_path):
     return proc
 
 
-def _start_tailscaled_process(state_dir, socket_path):
+def _start_tailscaled_process(state_dir, socket_path, detached=False, pid_file=None):
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
     log_path = os.path.join(tempfile.gettempdir(), "comfycolab_tailscaled.log")
     log_f = open(log_path, "ab")
+    popen_kwargs = {
+        "stdout": log_f,
+        "stderr": subprocess.STDOUT,
+    }
+    if detached:
+        popen_kwargs.update({
+            "stdin": subprocess.DEVNULL,
+            "start_new_session": True,
+            "close_fds": True,
+        })
     proc = subprocess.Popen(
         build_tailscaled_command(state_dir, socket_path),
-        stdout=log_f,
-        stderr=subprocess.STDOUT,
+        **popen_kwargs,
     )
     log_f.close()
-    with _SSH_LOCK:
-        _SSH_PROCESSES.append(proc)
+    if pid_file:
+        pid_parent = os.path.dirname(os.path.abspath(pid_file))
+        if pid_parent:
+            os.makedirs(pid_parent, exist_ok=True)
+        with open(pid_file, "w", encoding="utf-8") as f:
+            f.write(f"{proc.pid}\n")
+    if not detached:
+        with _SSH_LOCK:
+            _SSH_PROCESSES.append(proc)
     return proc
 
 
@@ -672,4 +695,143 @@ def start_tailscale_ssh_tunnel(
 
     threading.Thread(target=_watchdog, daemon=True).start()
     print(f"  💾 Đã ghi cấu hình kết nối vào Drive: {endpoint_path}")
+    return payload
+
+
+def _stop_tailscaled_pid_file(pid_file):
+    if not pid_file or not os.path.isfile(pid_file):
+        return
+    try:
+        with open(pid_file, "r", encoding="utf-8") as f:
+            pid = int((f.read() or "").strip())
+    except (OSError, ValueError):
+        pid = None
+    if pid and pid > 0:
+        for sig in (15, 9):
+            try:
+                os.kill(pid, sig)
+                time.sleep(0.2)
+            except ProcessLookupError:
+                break
+            except OSError:
+                break
+    try:
+        os.remove(pid_file)
+    except OSError:
+        pass
+
+
+def start_tailscale_serve_only(
+    data_dir=DEFAULT_DRIVE_DATA_DIR,
+    comfy_port=8188,
+    tailscale_auth_key="",
+    tailscale_hostname=DEFAULT_TAILSCALE_HOSTNAME,
+    detach=True,
+    pid_file=DEFAULT_TAILSCALE_PID_FILE,
+    url_file=DEFAULT_TAILSCALE_URL_FILE,
+):
+    """
+    Khởi chạy tailscaled (userspace-networking) + `tailscale serve` ở chế độ Hybrid song song SSH:
+    - Không mở sshd (vì colab ssh --proxy-mode đã đảm nhận điều khiển & port forward).
+    - Xuất URL Tailscale Serve về stdout (`[COMFYCOLAB_TAILSCALE_URL:<url>]`) và ghi ra url_file.
+    """
+    auth_key = resolve_tailscale_auth_key(data_dir, tailscale_auth_key)
+    if not auth_key:
+        raise ValueError("Thiếu Tailscale Auth Key (TAILSCALE_AUTHKEY / Keychain / tokens.json).")
+
+    if not ensure_tailscale_installed():
+        raise RuntimeError("Không thể cài đặt Tailscale trên Colab runtime.")
+
+    _stop_tailscaled_pid_file(pid_file)
+    if url_file and os.path.exists(url_file):
+        try:
+            os.remove(url_file)
+        except OSError:
+            pass
+
+    ts_dir = os.path.join(tempfile.gettempdir(), "comfycolab_tailscale")
+    ts_state = os.path.join(ts_dir, "state")
+    ts_sock = os.path.join(ts_dir, "tailscaled.sock")
+    if os.path.exists(ts_sock):
+        try:
+            os.remove(ts_sock)
+        except OSError:
+            pass
+
+    _start_tailscaled_process(
+        ts_state,
+        ts_sock,
+        detached=detach,
+        pid_file=pid_file,
+    )
+    if not _wait_file(ts_sock, timeout=15.0):
+        raise RuntimeError("tailscaled không khởi tạo được Unix socket.")
+
+    resolved_hostname = (tailscale_hostname or DEFAULT_TAILSCALE_HOSTNAME).strip() or DEFAULT_TAILSCALE_HOSTNAME
+    up_res = subprocess.run(
+        build_tailscale_up_command(ts_sock, auth_key, hostname=resolved_hostname, enable_ts_ssh=False),
+        capture_output=True,
+        text=True,
+        timeout=35,
+        check=False,
+    )
+    if up_res.returncode != 0:
+        err_msg = (up_res.stderr or up_res.stdout or "tailscale up failed").strip()
+        raise RuntimeError(f"Kết nối Tailscale thất bại: {err_msg[:240]}")
+
+    ip_res = subprocess.run(
+        ["tailscale", f"--socket={ts_sock}", "ip", "-4"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    tailscale_ip = ip_res.stdout.strip().splitlines()[0].strip() if ip_res.returncode == 0 and ip_res.stdout.strip() else ""
+
+    magic_dns = ""
+    st_res = subprocess.run(
+        ["tailscale", f"--socket={ts_sock}", "status", "--json"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if st_res.returncode == 0 and st_res.stdout.strip():
+        try:
+            st_data = json.loads(st_res.stdout)
+            dns_raw = (st_data.get("Self") or {}).get("DNSName", "")
+            magic_dns = dns_raw.rstrip(".")
+        except Exception:
+            pass
+
+    direct_url, serve_mode = configure_tailscale_serve(
+        ts_sock,
+        comfy_port=comfy_port,
+        magic_dns=magic_dns,
+        tailscale_ip=tailscale_ip,
+    )
+
+    if url_file:
+        url_parent = os.path.dirname(os.path.abspath(url_file))
+        if url_parent:
+            os.makedirs(url_parent, exist_ok=True)
+        tmp_url = url_file + ".tmp"
+        with open(tmp_url, "w", encoding="utf-8") as f:
+            f.write(direct_url + "\n")
+        os.replace(tmp_url, url_file)
+
+    _, payload = write_ssh_endpoint_info(
+        data_dir=data_dir,
+        tailscale_ip=tailscale_ip,
+        magic_dns=magic_dns,
+        hostname=resolved_hostname,
+        ssh_port=DEFAULT_SSH_PORT,
+        comfy_port=comfy_port,
+        ssh_user=getpass.getuser() or "root",
+        key_hint="",
+        direct_url=direct_url,
+        serve_mode=serve_mode,
+    )
+    print(f"🌐 [Tailscale Hybrid] Đã mở luồng trực tiếp ({serve_mode.upper()}): {direct_url}", flush=True)
+    print(f"[COMFYCOLAB_TAILSCALE_URL:{direct_url}]", flush=True)
     return payload

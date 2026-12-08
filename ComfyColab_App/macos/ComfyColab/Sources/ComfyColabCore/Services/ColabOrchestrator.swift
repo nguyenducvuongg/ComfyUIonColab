@@ -439,6 +439,8 @@ public final class ColabOrchestrator: ObservableObject {
     @Published public private(set) var hasActiveRemoteRuntime: Bool = false
     @Published public private(set) var activeLocalPort: Int?
     @Published public private(set) var activeLocalURL: URL?
+    @Published public private(set) var tailscaleURL: URL?
+    @Published public private(set) var hasTailscaleAuthKey: Bool = false
     @Published public private(set) var preFlightReport: PreFlightReport?
     @Published public private(set) var isDownloadingModel: Bool = false
     @Published public private(set) var modelDownloadStatus: String?
@@ -458,6 +460,7 @@ public final class ColabOrchestrator: ObservableObject {
     private let authService: any ColabAuthServicing
     private let accountVault: any ColabAccountVaulting
     private let accountStore: any SavedAccountStoring
+    private let tailscaleKeyStore: any TailscaleAuthKeyStoring
     private let healthProbe: any LocalHealthProbing
     private let browserOpener: any BrowserOpening
     private var telemetryMonitor: (any TelemetryMonitoring)?
@@ -524,6 +527,7 @@ public final class ColabOrchestrator: ObservableObject {
         maxLogEntries: Int = 2000,
         accountVault: (any ColabAccountVaulting)? = nil,
         accountStore: (any SavedAccountStoring)? = nil,
+        tailscaleKeyStore: any TailscaleAuthKeyStoring = KeychainTailscaleAuthKeyStore(),
         usagePollIntervalSeconds: TimeInterval = 60.0
     ) {
         self.settings = settings
@@ -537,6 +541,7 @@ public final class ColabOrchestrator: ObservableObject {
         let resolvedAccountStore = accountStore ?? UserDefaultsSavedAccountStore()
         self.accountVault = resolvedAccountVault
         self.accountStore = resolvedAccountStore
+        self.tailscaleKeyStore = tailscaleKeyStore
         self.healthProbe = healthProbe
         self.browserOpener = browserOpener
         self.telemetryMonitor = telemetryMonitor
@@ -552,6 +557,33 @@ public final class ColabOrchestrator: ObservableObject {
         self.maxLogEntries = max(100, maxLogEntries)
         self.usagePollIntervalSeconds = max(1.0, usagePollIntervalSeconds)
         self.savedAccounts = resolvedAccountStore.loadAccounts()
+        self.hasTailscaleAuthKey = tailscaleKeyStore.hasAuthKey()
+    }
+
+    /// Preferred browser/workspace URL (uses Tailscale Direct when enabled and active, falling back to SSH loopback).
+    public var preferredWorkspaceURL: URL? {
+        if settings.preferTailscaleWorkspaceURL, let tailscaleURL {
+            return tailscaleURL
+        }
+        return activeLocalURL
+    }
+
+    public func refreshTailscaleAuthKeyStatus() {
+        hasTailscaleAuthKey = tailscaleKeyStore.hasAuthKey()
+    }
+
+    public func loadTailscaleAuthKey() -> String {
+        tailscaleKeyStore.loadAuthKey() ?? ""
+    }
+
+    public func saveTailscaleAuthKey(_ rawKey: String) throws {
+        try tailscaleKeyStore.saveAuthKey(rawKey)
+        hasTailscaleAuthKey = tailscaleKeyStore.hasAuthKey()
+    }
+
+    public func clearTailscaleAuthKey() throws {
+        try tailscaleKeyStore.deleteAuthKey()
+        hasTailscaleAuthKey = false
     }
 
     public func refreshPreFlight() {
@@ -567,8 +599,8 @@ public final class ColabOrchestrator: ObservableObject {
     }
 
     public func openComfyUIInBrowser() {
-        guard let activeLocalURL else { return }
-        _ = browserOpener.open(activeLocalURL)
+        guard let targetURL = preferredWorkspaceURL ?? activeLocalURL else { return }
+        _ = browserOpener.open(targetURL)
     }
 
     /// Refreshes Google Colab CLI authentication status via Keychain metadata and `colab whoami`.
@@ -1051,6 +1083,7 @@ public final class ColabOrchestrator: ObservableObject {
 
         activeGPUConfig = config
         authReturnState = nil
+        tailscaleURL = nil
         let targetSessionName = validatedSessionName()
 
         state = .preFlight
@@ -1151,6 +1184,7 @@ public final class ColabOrchestrator: ObservableObject {
 
         hasActiveRemoteRuntime = true
         activeSessionName = record.id
+        tailscaleURL = nil
         activeGPUConfig = GPUConfig(gpuType: resolvedGPUType, highMem: false)
 
         await establishTunnelAndBootstrap(
@@ -1557,6 +1591,7 @@ public final class ColabOrchestrator: ObservableObject {
         activeSessionName = nil
         activeLocalPort = nil
         activeLocalURL = nil
+        tailscaleURL = nil
         telemetry = nil
         existingSessions.removeAll { $0.id == sessionToStop }
         state = .idle
@@ -1953,7 +1988,11 @@ public final class ColabOrchestrator: ObservableObject {
             let localURL = URL(string: "http://127.0.0.1:\(localPort)")!
             let controlPath = SSHCommandBuilder.defaultControlPath(sessionName: sessionName)
             SSHCommandBuilder.removeStaleControlSocket(at: controlPath)
-            let remoteCommand = SSHCommandBuilder.buildRemoteBootstrapShellCommand(settings: settings)
+            let authKey = settings.enableTailscaleHybrid ? tailscaleKeyStore.loadAuthKey() : nil
+            let remoteCommand = SSHCommandBuilder.buildRemoteBootstrapShellCommand(
+                settings: settings,
+                tailscaleAuthKey: authKey
+            )
             let sshArgs = SSHCommandBuilder.buildTunnelArguments(
                 colabBinaryPath: colabBinaryURL.path,
                 sessionName: sessionName,
@@ -2046,6 +2085,11 @@ public final class ColabOrchestrator: ObservableObject {
                             if err == .sshConcurrencyLimit429 {
                                 await handle.terminateGracefully(timeout: 3.0)
                             }
+                        case .tailscaleURLDetected(let detectedURL):
+                            if tailscaleURL != detectedURL {
+                                tailscaleURL = detectedURL
+                                appendLog("[ColabOrchestrator] Tailscale Direct URL ready: \(detectedURL.absoluteString)")
+                            }
                         default:
                             break
                         }
@@ -2082,7 +2126,7 @@ public final class ColabOrchestrator: ObservableObject {
                 activeLocalURL = localURL
                 state = .ready(localURL: localURL)
                 if autoOpenBrowserOnReady && settings.openMode == .externalBrowser {
-                    _ = browserOpener.open(localURL)
+                    _ = browserOpener.open(preferredWorkspaceURL ?? localURL)
                 }
                 startSteadyStateMonitoring(
                     handle: handle,
@@ -2246,7 +2290,11 @@ public final class ColabOrchestrator: ObservableObject {
             let localURL = URL(string: "http://127.0.0.1:\(localPort)")!
             let controlPath = SSHCommandBuilder.defaultControlPath(sessionName: sessionName)
             SSHCommandBuilder.removeStaleControlSocket(at: controlPath)
-            let remoteCommand = SSHCommandBuilder.buildRemoteBootstrapShellCommand(settings: settings)
+            let authKey = settings.enableTailscaleHybrid ? tailscaleKeyStore.loadAuthKey() : nil
+            let remoteCommand = SSHCommandBuilder.buildRemoteBootstrapShellCommand(
+                settings: settings,
+                tailscaleAuthKey: authKey
+            )
             let sshArgs = SSHCommandBuilder.buildTunnelArguments(
                 colabBinaryPath: colabURL.path,
                 sessionName: sessionName,
@@ -2283,7 +2331,14 @@ public final class ColabOrchestrator: ObservableObject {
                 for await chunk in streamPair.stream {
                     guard isCurrentSessionGeneration(expectedGeneration) else { break }
                     appendLog(chunk)
-                    _ = parser.feed(chunk, phase: .bootstrapping)
+                    let signals = parser.feed(chunk, phase: .bootstrapping)
+                    for signal in signals {
+                        if case .tailscaleURLDetected(let detectedURL) = signal,
+                           tailscaleURL != detectedURL {
+                            tailscaleURL = detectedURL
+                            appendLog("[ColabOrchestrator] Tailscale Direct URL ready: \(detectedURL.absoluteString)")
+                        }
+                    }
                 }
             }
 

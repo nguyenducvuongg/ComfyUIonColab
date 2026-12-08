@@ -282,7 +282,7 @@ public final class AppUpdateService: ObservableObject {
                 return trimmed
             }
         }
-        return "2.3.0"
+        return "2.4.0"
     }
 
     public nonisolated static func isTrustedGitHubDownloadURL(_ url: URL) -> Bool {

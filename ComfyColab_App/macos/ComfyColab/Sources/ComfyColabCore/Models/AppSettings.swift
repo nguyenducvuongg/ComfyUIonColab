@@ -28,6 +28,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public static let defaultDriveDataPath = "/content/drive/MyDrive/ComfyUI_Data"
     public static let defaultLocalPort = 8188
     public static let defaultIdleStopMinutes = 20
+    public static let defaultTailscaleHostname = "colab-comfy"
 
     public var sessionName: String
     public var driveDataPath: String
@@ -38,6 +39,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var useDriveBackup: Bool
     public var enableOutputToInputSync: Bool
     public var installComfyReel: Bool
+    public var enableTailscaleHybrid: Bool
+    public var tailscaleHostname: String
+    public var preferTailscaleWorkspaceURL: Bool
     public var openMode: OpenMode
     public var language: AppLanguage
     public var extraArgs: String
@@ -55,6 +59,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case useDriveBackup
         case enableOutputToInputSync
         case installComfyReel
+        case enableTailscaleHybrid
+        case tailscaleHostname
+        case preferTailscaleWorkspaceURL
         case openMode
         case language
         case extraArgs
@@ -71,6 +78,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         useDriveBackup: Bool = true,
         enableOutputToInputSync: Bool = true,
         installComfyReel: Bool = false,
+        enableTailscaleHybrid: Bool = false,
+        tailscaleHostname: String = AppSettings.defaultTailscaleHostname,
+        preferTailscaleWorkspaceURL: Bool = true,
         openMode: OpenMode = .externalBrowser,
         language: AppLanguage = .vi,
         extraArgs: String = "",
@@ -85,6 +95,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.useDriveBackup = useDriveBackup
         self.enableOutputToInputSync = enableOutputToInputSync
         self.installComfyReel = installComfyReel
+        self.enableTailscaleHybrid = enableTailscaleHybrid
+        self.tailscaleHostname = tailscaleHostname
+        self.preferTailscaleWorkspaceURL = preferTailscaleWorkspaceURL
         self.openMode = openMode
         self.language = language
         self.extraArgs = extraArgs
@@ -103,6 +116,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.useDriveBackup = try container.decodeIfPresent(Bool.self, forKey: .useDriveBackup) ?? defaults.useDriveBackup
         self.enableOutputToInputSync = try container.decodeIfPresent(Bool.self, forKey: .enableOutputToInputSync) ?? defaults.enableOutputToInputSync
         self.installComfyReel = try container.decodeIfPresent(Bool.self, forKey: .installComfyReel) ?? defaults.installComfyReel
+        self.enableTailscaleHybrid = try container.decodeIfPresent(Bool.self, forKey: .enableTailscaleHybrid) ?? defaults.enableTailscaleHybrid
+        self.tailscaleHostname = try container.decodeIfPresent(String.self, forKey: .tailscaleHostname) ?? defaults.tailscaleHostname
+        self.preferTailscaleWorkspaceURL = try container.decodeIfPresent(Bool.self, forKey: .preferTailscaleWorkspaceURL) ?? defaults.preferTailscaleWorkspaceURL
         self.openMode = try container.decodeIfPresent(OpenMode.self, forKey: .openMode) ?? defaults.openMode
         self.language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? defaults.language
         self.extraArgs = try container.decodeIfPresent(String.self, forKey: .extraArgs) ?? defaults.extraArgs
@@ -118,6 +134,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     public static func isValidSessionName(_ name: String) -> Bool {
         name.range(of: "\\A[a-z0-9][a-z0-9-]{1,31}\\z", options: .regularExpression) != nil
+    }
+
+    public static func isValidTailscaleHostname(_ name: String) -> Bool {
+        isValidSessionName(name)
     }
 
     public static func isValidDriveDataPath(_ path: String) -> Bool {

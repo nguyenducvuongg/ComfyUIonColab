@@ -124,12 +124,38 @@ public enum WebViewNavigationHelper {
             || normalized == "::1"
     }
 
+    /// Returns `true` when `host` is a valid Tailscale MagicDNS (`*.ts.net`) hostname or CGNAT IP (`100.64.0.0/10`).
+    public static func isTailscaleHost(_ host: String?) -> Bool {
+        guard let rawHost = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !rawHost.isEmpty else {
+            return false
+        }
+        let normalized = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if normalized.hasSuffix(".ts.net") {
+            let prefix = String(normalized.dropLast(".ts.net".count))
+            return !prefix.isEmpty
+                && !prefix.hasPrefix(".")
+                && !prefix.hasSuffix(".")
+                && !prefix.contains("..")
+        }
+
+        let octets = normalized.split(separator: ".", omittingEmptySubsequences: false)
+        guard octets.count == 4 else { return false }
+        let nums = octets.compactMap { Int($0) }
+        guard nums.count == 4 else { return false }
+        return nums[0] == 100
+            && (64...127).contains(nums[1])
+            && (0...255).contains(nums[2])
+            && (0...255).contains(nums[3])
+    }
+
     /// Determines whether a navigation action stays inside the embedded `WKWebView`, downloads, opens externally, or cancels.
     public static func navigationDecision(
         for url: URL?,
         shouldPerformDownload: Bool,
         isMainFrame: Bool = true,
-        isLinkActivated: Bool = false
+        isLinkActivated: Bool = false,
+        allowedHost: String? = nil
     ) -> WebViewNavigationDecision {
         if shouldDownload(shouldPerformDownload: shouldPerformDownload, scheme: url?.scheme) {
             return .download
@@ -146,6 +172,12 @@ public enum WebViewNavigationHelper {
             return .allow
         case "http", "https":
             if isLoopbackHost(url.host) {
+                return .allow
+            }
+            if let allowedHost,
+               isTailscaleHost(allowedHost),
+               let urlHost = url.host?.trimmingCharacters(in: .whitespacesAndNewlines),
+               urlHost.caseInsensitiveCompare(allowedHost.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame {
                 return .allow
             }
             if isMainFrame || isLinkActivated {

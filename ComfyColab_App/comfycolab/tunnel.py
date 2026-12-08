@@ -33,6 +33,8 @@ from .config import (
     DEFAULT_SSH_PORT,
     DEFAULT_SYNC_PID_FILE,
     DEFAULT_TAILSCALE_HOSTNAME,
+    DEFAULT_TAILSCALE_PID_FILE,
+    DEFAULT_TAILSCALE_URL_FILE,
 )
 from .custom_nodes import ensure_pixaroma_latest
 from .environment import find_tcmalloc_path, get_pytorch_cuda_index_url
@@ -276,6 +278,12 @@ def kill_existing_processes(comfyui_dir=DEFAULT_COMFYUI_DIR, sync_pid_file=DEFAU
     """Tắt sạch và an toàn các tiến trình ComfyUI / tunnel / sync-daemons cũ (SIGTERM trước, SIGKILL sau)."""
     stop_ssh_tunnel_processes()
     _stop_pid_file(sync_pid_file)
+    _stop_pid_file(DEFAULT_TAILSCALE_PID_FILE)
+    if os.path.exists(DEFAULT_TAILSCALE_URL_FILE):
+        try:
+            os.remove(DEFAULT_TAILSCALE_URL_FILE)
+        except OSError:
+            pass
 
     with _PROCESS_LOCK:
         procs = list(_MANAGED_PROCESSES)

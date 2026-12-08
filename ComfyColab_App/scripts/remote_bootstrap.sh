@@ -5,6 +5,7 @@ REPO_URL="${COMFYCOLAB_REPO_URL:-https://github.com/nguyenducvuongg/ComfyUIonCol
 REPO_DIR="${COMFYCOLAB_REPO_DIR:-/content/ComfyUIonColab}"
 PID_FILE="${COMFYCOLAB_PID_FILE:-/tmp/comfycolab_server.pid}"
 LOG_FILE="${COMFYCOLAB_LOG_FILE:-/tmp/comfyui.log}"
+TAILSCALE_URL_FILE="${COMFYCOLAB_TAILSCALE_URL_FILE:-/tmp/comfycolab_tailscale_url.txt}"
 
 DRIVE_PATH="/content/drive/MyDrive/ComfyUI_Data"
 COMFYUI_DIR="/content/ComfyUI"
@@ -14,6 +15,8 @@ INSTALL_VIDEO_NODES="1"
 USE_BACKUP="1"
 SYNC_OUTPUT_INPUT="1"
 INSTALL_COMFYREEL="0"
+ENABLE_TAILSCALE="0"
+TAILSCALE_HOSTNAME="colab-comfy"
 EXTRA_ARGS="--preview-method auto --enable-cors-header"
 
 while [ "$#" -gt 0 ]; do
@@ -46,6 +49,12 @@ while [ "$#" -gt 0 ]; do
       if [ "$#" -ge 2 ] && [[ "$2" != --* ]]; then INSTALL_COMFYREEL="$2"; shift 2; else INSTALL_COMFYREEL="1"; shift; fi ;;
     --install-comfyreel=*) INSTALL_COMFYREEL="${1#*=}"; shift ;;
     --no-install-comfyreel) INSTALL_COMFYREEL="0"; shift ;;
+    --enable-tailscale)
+      if [ "$#" -ge 2 ] && [[ "$2" != --* ]]; then ENABLE_TAILSCALE="$2"; shift 2; else ENABLE_TAILSCALE="1"; shift; fi ;;
+    --enable-tailscale=*) ENABLE_TAILSCALE="${1#*=}"; shift ;;
+    --no-enable-tailscale) ENABLE_TAILSCALE="0"; shift ;;
+    --tailscale-hostname) TAILSCALE_HOSTNAME="$2"; shift 2 ;;
+    --tailscale-hostname=*) TAILSCALE_HOSTNAME="${1#*=}"; shift ;;
     *)
       echo "Unknown argument: $1" >&2
       exit 2
@@ -98,6 +107,12 @@ if [ -f "${PID_FILE}" ]; then
   SERVER_PID="$(tr -d '[:space:]' < "${PID_FILE}" || true)"
   if [ -n "${SERVER_PID}" ] && kill -0 "${SERVER_PID}" 2>/dev/null && server_healthy; then
     echo "[COMFYCOLAB_STAGE:REATTACHED]"
+    if [ -s "${TAILSCALE_URL_FILE}" ]; then
+      TS_URL="$(tr -d '\r\n' < "${TAILSCALE_URL_FILE}" || true)"
+      if [ -n "${TS_URL}" ]; then
+        echo "[COMFYCOLAB_TAILSCALE_URL:${TS_URL}]"
+      fi
+    fi
     echo "[COMFYCOLAB_STAGE:READY]"
     touch "${LOG_FILE}"
     exec tail -n 100 -F "${LOG_FILE}"
@@ -113,6 +128,8 @@ PYTHONPATH="${ENGINE_DIR}" python3 -u -m comfycolab serve-headless \
   "$(to_bool_flag "${USE_BACKUP}" "--use-backup" "--no-backup")" \
   "$(to_bool_flag "${SYNC_OUTPUT_INPUT}" "--sync-output-input" "--no-sync-output-input")" \
   "$(to_bool_flag "${INSTALL_COMFYREEL}" "--install-comfyreel" "--no-install-comfyreel")" \
+  "$(to_bool_flag "${ENABLE_TAILSCALE}" "--enable-tailscale" "--no-enable-tailscale")" \
+  --tailscale-hostname "${TAILSCALE_HOSTNAME}" \
   --detach \
   --extra-args="${EXTRA_ARGS}"
 

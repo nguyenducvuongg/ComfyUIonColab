@@ -268,4 +268,50 @@ final class WebViewPolicyTests: XCTestCase {
             .allow
         )
     }
+
+    func testTailscaleHostValidationAndAllowedHostNavigationPolicy() {
+        XCTAssertTrue(WebViewNavigationHelper.isTailscaleHost("colab-comfy.tail1234.ts.net"))
+        XCTAssertTrue(WebViewNavigationHelper.isTailscaleHost("100.64.0.1"))
+        XCTAssertTrue(WebViewNavigationHelper.isTailscaleHost("100.127.255.254"))
+
+        XCTAssertFalse(WebViewNavigationHelper.isTailscaleHost("ts.net"))
+        XCTAssertFalse(WebViewNavigationHelper.isTailscaleHost(".ts.net"))
+        XCTAssertFalse(WebViewNavigationHelper.isTailscaleHost("evil.ts.net.attacker.com"))
+        XCTAssertFalse(WebViewNavigationHelper.isTailscaleHost("100.63.255.255"))
+        XCTAssertFalse(WebViewNavigationHelper.isTailscaleHost("100.128.0.1"))
+        XCTAssertFalse(WebViewNavigationHelper.isTailscaleHost("192.168.1.10"))
+
+        let tsRoot = URL(string: "https://colab-comfy.tail1234.ts.net/")!
+        let tsReel = URL(string: "https://colab-comfy.tail1234.ts.net/comfyreel/")!
+        let unrelated = URL(string: "https://other.tail9999.ts.net/")!
+
+        XCTAssertEqual(
+            WebViewNavigationHelper.navigationDecision(for: tsRoot, shouldPerformDownload: false),
+            .openExternally
+        )
+        XCTAssertEqual(
+            WebViewNavigationHelper.navigationDecision(
+                for: tsRoot,
+                shouldPerformDownload: false,
+                allowedHost: "colab-comfy.tail1234.ts.net"
+            ),
+            .allow
+        )
+        XCTAssertEqual(
+            WebViewNavigationHelper.navigationDecision(
+                for: tsReel,
+                shouldPerformDownload: false,
+                allowedHost: "COLAB-COMFY.tail1234.ts.net"
+            ),
+            .allow
+        )
+        XCTAssertEqual(
+            WebViewNavigationHelper.navigationDecision(
+                for: unrelated,
+                shouldPerformDownload: false,
+                allowedHost: "colab-comfy.tail1234.ts.net"
+            ),
+            .openExternally
+        )
+    }
 }

@@ -2715,6 +2715,73 @@ final class ColabOrchestratorTests: XCTestCase {
         XCTAssertFalse(healthProbe.checkedURLs.isEmpty)
     }
 
+    func testTailscaleHybridCapturesDirectURLAndClearsOnStop() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let keyStore = InMemoryTailscaleAuthKeyStore(initialKey: "tskey-auth-keychain-secret")
+        let ptyFactory = MockTunnelFactory(
+            spawnHandler: { id, _, _, handle in
+                if id == 1 {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(5)) {
+                        handle.emitOutput("[colab] Session READY.\n")
+                        handle.finish(exitCode: 0)
+                    }
+                } else if id == 2 {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(5)) {
+                        handle.emitOutput("Mounted at /content/drive\n")
+                        handle.finish(exitCode: 0)
+                    }
+                } else if id == 3 {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(5)) {
+                        handle.emitOutput(
+                            "[COMFYCOLAB_STAGE:LAUNCHING]\n[COMFYCOLAB_TAILSCALE_URL:https://colab-comfy.tail999.ts.net]\n[COMFYCOLAB_STAGE:READY]\n"
+                        )
+                    }
+                }
+            }
+        )
+
+        var settings = AppSettings.default
+        settings.enableTailscaleHybrid = true
+        settings.tailscaleHostname = "colab-comfy"
+        settings.preferTailscaleWorkspaceURL = true
+
+        let orchestrator = await ColabOrchestrator(
+            settings: settings,
+            preFlightService: fixture.preFlightService,
+            ptyRunner: ptyFactory,
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            portProbe: MockPortProber(availablePorts: [8188]),
+            sessionDiscovery: MockSessionDiscovery(sessions: []),
+            healthProbe: MockHealthProbe { _ in true },
+            browserOpener: MockBrowserOpener(),
+            readinessPollIntervalSeconds: 0.01,
+            autoOpenBrowserOnReady: false,
+            tailscaleKeyStore: keyStore
+        )
+
+        let hasKey = await orchestrator.hasTailscaleAuthKey
+        XCTAssertTrue(hasKey)
+
+        await orchestrator.startSession(gpu: .default)
+
+        let capturedURL = await orchestrator.tailscaleURL
+        let preferredURL = await orchestrator.preferredWorkspaceURL
+        XCTAssertEqual(capturedURL, URL(string: "https://colab-comfy.tail999.ts.net")!)
+        XCTAssertEqual(preferredURL, URL(string: "https://colab-comfy.tail999.ts.net")!)
+
+        let spawnedBootstrapArgs = ptyFactory.recorder.spawnedCommands.last?.arguments.joined(separator: " ") ?? ""
+        XCTAssertTrue(spawnedBootstrapArgs.contains("--enable-tailscale 1"))
+        XCTAssertTrue(spawnedBootstrapArgs.contains("TAILSCALE_AUTHKEY="))
+
+        await orchestrator.stopSession()
+        let clearedURL = await orchestrator.tailscaleURL
+        let clearedPreferred = await orchestrator.preferredWorkspaceURL
+        XCTAssertNil(clearedURL)
+        XCTAssertNil(clearedPreferred)
+    }
+
     private func waitUntil(timeoutSeconds: TimeInterval, predicate: @escaping @MainActor () async -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeoutSeconds)
         while Date() < deadline {

@@ -260,6 +260,8 @@ def launch_headless(
     force_reinstall=False,
     sync_output_input=True,
     install_comfyreel=False,
+    enable_tailscale=False,
+    tailscale_hostname=DEFAULT_TAILSCALE_HOSTNAME,
     port=8188,
     detach=True,
     extra_args="--preview-method auto --enable-cors-header",
@@ -293,22 +295,35 @@ def launch_headless(
         log_file=log_file,
     )
     code = 0 if rc is None else int(rc)
-    if code == 0 and detach and (sync_output_input or use_backup or install_comfyreel):
+    if code == 0 and (sync_output_input or use_backup or install_comfyreel or enable_tailscale):
         resolved_data_dir = (
             drive_path
             if os.path.exists(drive_path)
             else (ACTIVE_DATA_DIR if (ACTIVE_DATA_DIR and os.path.exists(ACTIVE_DATA_DIR)) else drive_path)
         )
-        start_detached_sync_daemons(
-            drive_path=resolved_data_dir,
-            comfyui_dir=comfyui_dir,
-            pid_file=pid_file,
-            sync_pid_file=sync_pid_file,
-            log_file=log_file,
-            sync_output_input=sync_output_input,
-            use_backup=use_backup,
-            sync_comfyreel=install_comfyreel,
-        )
+        if enable_tailscale:
+            try:
+                from .ssh_tunnel import start_tailscale_serve_only
+
+                start_tailscale_serve_only(
+                    data_dir=resolved_data_dir,
+                    comfy_port=port,
+                    tailscale_hostname=tailscale_hostname,
+                    detach=detach,
+                )
+            except Exception as exc:
+                print(f"⚠️ [Tailscale Hybrid] Không thể bật Tailscale Serve ({exc}); tiếp tục dùng đường hầm SSH.", flush=True)
+        if detach and (sync_output_input or use_backup or install_comfyreel):
+            start_detached_sync_daemons(
+                drive_path=resolved_data_dir,
+                comfyui_dir=comfyui_dir,
+                pid_file=pid_file,
+                sync_pid_file=sync_pid_file,
+                log_file=log_file,
+                sync_output_input=sync_output_input,
+                use_backup=use_backup,
+                sync_comfyreel=install_comfyreel,
+            )
     return code
 
 def setup_downloader_env(drive_path=DEFAULT_DRIVE_DATA_DIR):

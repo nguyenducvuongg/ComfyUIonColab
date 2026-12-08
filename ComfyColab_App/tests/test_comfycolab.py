@@ -1586,6 +1586,153 @@ def get_annotated_filepath(name, default_dir=None):
             stop_sync_daemons(join_timeout=1.0)
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
+    def test_tailscale_serve_only_hybrid_fallback_cli_and_reattach_replay(self):
+        from comfycolab.ssh_tunnel import start_tailscale_serve_only
+
+        tmp_dir = tempfile.mkdtemp(prefix="tailscale_hybrid_")
+        try:
+            drive_dir = os.path.join(tmp_dir, "drive")
+            os.makedirs(drive_dir, exist_ok=True)
+            pid_file = os.path.join(tmp_dir, "ts.pid")
+            url_file = os.path.join(tmp_dir, "ts_url.txt")
+
+            class _DummyProc:
+                pid = 42424
+
+            ts_commands = []
+
+            def fake_run(cmd, **kwargs):
+                cmd_list = list(cmd) if not isinstance(cmd, str) else [cmd]
+                ts_commands.append(cmd_list)
+                if "ip" in cmd_list:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="100.64.12.34\n", stderr="")
+                if "status" in cmd_list:
+                    return subprocess.CompletedProcess(
+                        cmd,
+                        0,
+                        stdout=json.dumps({"Self": {"DNSName": "my-colab.tailnet-abc.ts.net."}}),
+                        stderr="",
+                    )
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            def fake_popen(cmd, **kwargs):
+                ts_commands.append(list(cmd))
+                return _DummyProc()
+
+            out_buf = io.StringIO()
+            with patch("comfycolab.ssh_tunnel.ensure_tailscale_installed", return_value=True), \
+                 patch("comfycolab.ssh_tunnel._wait_file", return_value=True), \
+                 patch("comfycolab.ssh_tunnel.subprocess.Popen", side_effect=fake_popen), \
+                 patch("comfycolab.ssh_tunnel.subprocess.run", side_effect=fake_run), \
+                 redirect_stdout(out_buf):
+                payload = start_tailscale_serve_only(
+                    data_dir=drive_dir,
+                    comfy_port=8188,
+                    tailscale_auth_key="tskey-auth-test-token",
+                    tailscale_hostname="my-colab",
+                    detach=True,
+                    pid_file=pid_file,
+                    url_file=url_file,
+                )
+
+            stdout_str = out_buf.getvalue()
+            self.assertIn("[COMFYCOLAB_TAILSCALE_URL:https://my-colab.tailnet-abc.ts.net]", stdout_str)
+            self.assertEqual(payload["direct_url"], "https://my-colab.tailnet-abc.ts.net")
+            self.assertTrue(os.path.isfile(pid_file))
+            with open(pid_file, "r", encoding="utf-8") as f:
+                self.assertEqual(f.read().strip(), "42424")
+            with open(url_file, "r", encoding="utf-8") as f:
+                self.assertEqual(f.read().strip(), "https://my-colab.tailnet-abc.ts.net")
+            self.assertFalse(any("sshd" in " ".join(c) for c in ts_commands))
+
+            # Fallback to SSH when Tailscale raises an error inside launch_headless
+            from comfycolab import launch_headless
+            err_buf = io.StringIO()
+            with patch("comfycolab.launch_setup"), \
+                 patch("comfycolab.start_comfyui_and_tunnel", return_value=0), \
+                 patch("comfycolab.start_detached_sync_daemons"), \
+                 patch("comfycolab.ssh_tunnel.start_tailscale_serve_only", side_effect=RuntimeError("no tailnet")), \
+                 redirect_stdout(err_buf):
+                code = launch_headless(
+                    drive_path=drive_dir,
+                    detach=True,
+                    sync_output_input=False,
+                    use_backup=False,
+                    enable_tailscale=True,
+                    tailscale_hostname="my-colab",
+                )
+            self.assertEqual(code, 0)
+            self.assertIn("Tailscale Hybrid", err_buf.getvalue())
+
+            # CLI flags plumbing
+            with patch("comfycolab.launch_headless", return_value=0) as mock_headless:
+                rc = cli.main(["serve-headless", "--enable-tailscale", "--tailscale-hostname", "my-colab"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(mock_headless.call_args.kwargs["enable_tailscale"])
+            self.assertEqual(mock_headless.call_args.kwargs["tailscale_hostname"], "my-colab")
+
+            with patch("comfycolab.launch_headless", return_value=0) as mock_headless_default:
+                cli.main(["serve-headless"])
+            self.assertFalse(mock_headless_default.call_args.kwargs["enable_tailscale"])
+
+            # remote_bootstrap.sh flag forwarding & re-attach replay
+            bin_dir = os.path.join(tmp_dir, "bin")
+            repo_dir = os.path.join(tmp_dir, "repo")
+            os.makedirs(bin_dir, exist_ok=True)
+            os.makedirs(os.path.join(repo_dir, ".git"), exist_ok=True)
+            os.makedirs(os.path.join(repo_dir, "ComfyColab_App", "comfycolab"), exist_ok=True)
+            py_record = os.path.join(tmp_dir, "py_calls.txt")
+            bs_pid = os.path.join(tmp_dir, "bs_server.pid")
+            bs_log = os.path.join(tmp_dir, "bs.log")
+
+            for exe, body in (
+                ("git", "#!/usr/bin/env bash\nexit 0\n"),
+                ("python3", f"#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> '{py_record}'\nexit 0\n"),
+                ("tail", "#!/usr/bin/env bash\nexit 0\n"),
+                ("curl", "#!/usr/bin/env bash\nexit 1\n"),
+            ):
+                p = os.path.join(bin_dir, exe)
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(body)
+                os.chmod(p, 0o755)
+
+            env = os.environ.copy()
+            env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+            env["COMFYCOLAB_REPO_DIR"] = repo_dir
+            env["COMFYCOLAB_PID_FILE"] = bs_pid
+            env["COMFYCOLAB_LOG_FILE"] = bs_log
+            env["COMFYCOLAB_TAILSCALE_URL_FILE"] = url_file
+
+            script_path = os.path.join(REPO_ROOT, "scripts", "remote_bootstrap.sh")
+            res1 = subprocess.run(
+                [
+                    "bash", script_path,
+                    "--enable-tailscale", "1",
+                    "--tailscale-hostname", "my-colab",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res1.returncode, 0, res1.stderr)
+            with open(py_record, "r", encoding="utf-8") as f:
+                py_line = f.read()
+            self.assertIn("--enable-tailscale", py_line)
+            self.assertIn("--tailscale-hostname my-colab", py_line)
+
+            # Re-attach with URL file present -> replays [COMFYCOLAB_TAILSCALE_URL:...]
+            with open(os.path.join(bin_dir, "curl"), "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env bash\nexit 0\n")
+            os.chmod(os.path.join(bin_dir, "curl"), 0o755)
+            with open(bs_pid, "w", encoding="utf-8") as f:
+                f.write(str(os.getpid()))
+            res2 = subprocess.run(["bash", script_path], env=env, capture_output=True, text=True)
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertIn("[COMFYCOLAB_STAGE:REATTACHED]", res2.stdout)
+            self.assertIn("[COMFYCOLAB_TAILSCALE_URL:https://my-colab.tailnet-abc.ts.net]", res2.stdout)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

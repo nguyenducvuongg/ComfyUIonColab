@@ -14,6 +14,8 @@ DEFAULT_SSH_PORT = 2222
 DEFAULT_TAILSCALE_HOSTNAME = "colab-comfy"
 DEFAULT_SERVER_PID_FILE = "/tmp/comfycolab_server.pid"
 DEFAULT_SYNC_PID_FILE = "/tmp/comfycolab_sync.pid"
+DEFAULT_TAILSCALE_PID_FILE = "/tmp/comfycolab_tailscaled.pid"
+DEFAULT_TAILSCALE_URL_FILE = "/tmp/comfycolab_tailscale_url.txt"
 
 # Thư mục gốc chứa package comfycolab
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))

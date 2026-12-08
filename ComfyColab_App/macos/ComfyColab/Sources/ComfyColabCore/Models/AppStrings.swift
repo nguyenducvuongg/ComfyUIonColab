@@ -319,6 +319,34 @@ public enum AppStringKey: CaseIterable, Sendable {
     case comfyReelPopoutWindowTitle
     case comfyReelPopoutEmptyTitle
     case comfyReelPopoutEmptyBody
+
+    // Tailscale Hybrid & Phone VCam QR
+    case settingsTailscaleSectionTitle
+    case settingsTailscaleEnable
+    case settingsTailscaleEnableNote
+    case settingsTailscaleHostname
+    case settingsTailscaleHostnameValidation
+    case settingsTailscaleAuthKey
+    case settingsTailscaleAuthKeyPlaceholder
+    case settingsTailscaleKeySavedBadge
+    case settingsTailscaleClearKeyButton
+    case settingsTailscaleAuthKeyNote
+    case settingsPreferTailscaleURL
+    case workspaceRouteSSH
+    case workspaceRouteTailscale
+    case workspaceRouteTooltip
+    case phoneVCamButton
+    case phoneVCamSheetTitle
+    case phoneVCamSheetSubtitle
+    case phoneVCamTargetLabel
+    case phoneVCamTargetComfyReel
+    case phoneVCamTargetComfyUI
+    case phoneVCamHttpsBadge
+    case phoneVCamHttpWarning
+    case phoneVCamCopyURLButton
+    case phoneVCamCopiedToast
+    case phoneVCamOpenBrowserButton
+    case phoneVCamSetupGuide
 }
 
 /// Provides Vietnamese (primary) and English (secondary) copy for every UI string.
@@ -635,6 +663,33 @@ public enum AppStrings {
         case .comfyReelPopoutWindowTitle: return "ComfyReel Studio"
         case .comfyReelPopoutEmptyTitle: return "Chưa có phiên Colab sẵn sàng"
         case .comfyReelPopoutEmptyBody: return "Hãy khởi chạy hoặc kết nối lại GPU Colab ở cửa sổ chính để mở ComfyReel."
+
+        case .settingsTailscaleSectionTitle: return "Tailscale Hybrid & Phone VCam"
+        case .settingsTailscaleEnable: return "Bật Tailscale Direct song song SSH"
+        case .settingsTailscaleEnableNote: return "Giữ đường hầm SSH làm kênh điều khiển ổn định và mở thêm luồng HTTPS Tailscale Serve tốc độ cao cho Web UI & Phone VCam."
+        case .settingsTailscaleHostname: return "Tên máy trên Tailnet (Hostname)"
+        case .settingsTailscaleHostnameValidation: return "Tên máy chỉ gồm chữ thường a-z, số 0-9 hoặc dấu '-' (2–32 ký tự)."
+        case .settingsTailscaleAuthKey: return "Tailscale Auth Key (macOS Keychain)"
+        case .settingsTailscaleAuthKeyPlaceholder: return "tskey-auth-... (để trống nếu dùng Colab Secret TAILSCALE_AUTHKEY)"
+        case .settingsTailscaleKeySavedBadge: return "Đã lưu trong Keychain"
+        case .settingsTailscaleClearKeyButton: return "Xóa khóa"
+        case .settingsTailscaleAuthKeyNote: return "Khóa được mã hóa an toàn trong macOS Keychain, không lưu vào UserDefaults và tự che khỏi nhật ký."
+        case .settingsPreferTailscaleURL: return "Ưu tiên dùng Tailscale Direct trong Workspace & Trình duyệt"
+        case .workspaceRouteSSH: return "SSH"
+        case .workspaceRouteTailscale: return "Tailscale"
+        case .workspaceRouteTooltip: return "Chuyển nhanh giữa SSH Tunnel cục bộ và Tailscale Direct"
+        case .phoneVCamButton: return "Phone VCam QR"
+        case .phoneVCamSheetTitle: return "Kết nối Phone VCam qua Tailscale"
+        case .phoneVCamSheetSubtitle: return "Quét mã QR bằng điện thoại cùng mạng Tailnet để stream camera hoặc mở studio trực tiếp tới GPU Colab."
+        case .phoneVCamTargetLabel: return "Đích mở"
+        case .phoneVCamTargetComfyReel: return "ComfyReel VCam (/comfyreel/)"
+        case .phoneVCamTargetComfyUI: return "ComfyUI (/)"
+        case .phoneVCamHttpsBadge: return "HTTPS Secure Context sẵn sàng (hỗ trợ Camera API trên điện thoại)"
+        case .phoneVCamHttpWarning: return "Đang dùng HTTP không mã hóa — trình duyệt di động thường yêu cầu HTTPS Serve trên Tailnet để cấp quyền Camera."
+        case .phoneVCamCopyURLButton: return "Sao chép URL"
+        case .phoneVCamCopiedToast: return "Đã sao chép"
+        case .phoneVCamOpenBrowserButton: return "Mở trên Mac"
+        case .phoneVCamSetupGuide: return "1. Cài app Tailscale trên iPhone/Android và đăng nhập cùng Tailnet.\n2. Bật MagicDNS + HTTPS trong mục DNS của Tailscale Admin, sau đó quét mã QR trên."
         }
     }
 
@@ -941,6 +996,33 @@ public enum AppStrings {
         case .comfyReelPopoutWindowTitle: return "ComfyReel Studio"
         case .comfyReelPopoutEmptyTitle: return "No Active Colab Session"
         case .comfyReelPopoutEmptyBody: return "Start or re-attach a Colab GPU session in the main dashboard window to open ComfyReel."
+
+        case .settingsTailscaleSectionTitle: return "Tailscale Hybrid & Phone VCam"
+        case .settingsTailscaleEnable: return "Enable Tailscale Direct alongside SSH"
+        case .settingsTailscaleEnableNote: return "Keeps SSH as a reliable control channel while exposing a high-throughput Tailscale Serve HTTPS endpoint for Web UI & Phone VCam."
+        case .settingsTailscaleHostname: return "Tailnet Hostname"
+        case .settingsTailscaleHostnameValidation: return "Hostname must use 2–32 lowercase a-z, 0-9, or '-' characters."
+        case .settingsTailscaleAuthKey: return "Tailscale Auth Key (macOS Keychain)"
+        case .settingsTailscaleAuthKeyPlaceholder: return "tskey-auth-... (leave blank to use Colab Secret TAILSCALE_AUTHKEY)"
+        case .settingsTailscaleKeySavedBadge: return "Saved in Keychain"
+        case .settingsTailscaleClearKeyButton: return "Clear Key"
+        case .settingsTailscaleAuthKeyNote: return "Stored encrypted in macOS Keychain (never UserDefaults) and redacted from logs automatically."
+        case .settingsPreferTailscaleURL: return "Prefer Tailscale Direct URL in Workspace & Browser"
+        case .workspaceRouteSSH: return "SSH"
+        case .workspaceRouteTailscale: return "Tailscale"
+        case .workspaceRouteTooltip: return "Switch quickly between local SSH Tunnel and Tailscale Direct"
+        case .phoneVCamButton: return "Phone VCam QR"
+        case .phoneVCamSheetTitle: return "Connect Phone VCam via Tailscale"
+        case .phoneVCamSheetSubtitle: return "Scan this QR code from a phone on your Tailnet to stream camera frames or open the studio directly."
+        case .phoneVCamTargetLabel: return "Target"
+        case .phoneVCamTargetComfyReel: return "ComfyReel VCam (/comfyreel/)"
+        case .phoneVCamTargetComfyUI: return "ComfyUI (/)"
+        case .phoneVCamHttpsBadge: return "HTTPS Secure Context active (Mobile Camera API ready)"
+        case .phoneVCamHttpWarning: return "HTTP detected — mobile browsers typically require Tailscale HTTPS Serve for WebRTC/Camera permissions."
+        case .phoneVCamCopyURLButton: return "Copy URL"
+        case .phoneVCamCopiedToast: return "Copied"
+        case .phoneVCamOpenBrowserButton: return "Open on Mac"
+        case .phoneVCamSetupGuide: return "1. Install Tailscale on iPhone/Android and sign into the same Tailnet.\n2. Enable MagicDNS + HTTPS in Tailscale Admin DNS settings, then scan the QR code above."
         }
     }
 }

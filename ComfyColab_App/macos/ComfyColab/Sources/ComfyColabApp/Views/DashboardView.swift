@@ -11,6 +11,7 @@ struct DashboardView: View {
     @State private var selectedConfig: GPUConfig = .default
     @State private var activeAuthPrompt: AuthPromptPresentation?
     @State private var isShowingModelDownloader: Bool = false
+    @State private var isShowingPhoneVCamQR: Bool = false
     @State private var isCheckingSessions: Bool = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
@@ -88,6 +89,15 @@ struct DashboardView: View {
         }
         .sheet(isPresented: $isShowingModelDownloader) {
             ModelDownloaderSheet(orchestrator: orchestrator)
+        }
+        .sheet(isPresented: $isShowingPhoneVCamQR) {
+            if let tsURL = orchestrator.tailscaleURL {
+                PhoneVCamQRSheet(
+                    tailscaleURL: tsURL,
+                    language: language,
+                    isComfyReelEnabled: orchestrator.settings.installComfyReel
+                )
+            }
         }
         .sheet(isPresented: $controller.isShowingUpdateSheet) {
             UpdateSheet(
@@ -532,12 +542,17 @@ struct DashboardView: View {
                     accentColor: orchestrator.state.accentColor,
                     isWorkspaceActive: controller.selectedSection == .workspace,
                     isComfyReelEnabled: orchestrator.settings.installComfyReel,
+                    tailscaleURL: orchestrator.tailscaleURL,
+                    preferTailscaleDirect: orchestrator.settings.preferTailscaleWorkspaceURL,
                     reconnectAttempt: activeReconnectAttempt,
                     onOpenExternalBrowser: {
                         orchestrator.openComfyUIInBrowser()
                     },
                     onPopOutComfyReel: {
                         openWindow(id: "comfyreel")
+                    },
+                    onShowPhoneVCamQR: orchestrator.tailscaleURL == nil ? nil : {
+                        isShowingPhoneVCamQR = true
                     }
                 )
                 .opacity(controller.selectedSection == .workspace ? 1 : 0)
@@ -743,6 +758,16 @@ struct DashboardView: View {
                         variant: .secondary
                     ) {
                         isShowingModelDownloader = true
+                    }
+
+                    if orchestrator.tailscaleURL != nil {
+                        FLXButton(
+                            AppStrings.text(.phoneVCamButton, language: language),
+                            systemImage: "qrcode",
+                            variant: .secondary
+                        ) {
+                            isShowingPhoneVCamQR = true
+                        }
                     }
                 }
 

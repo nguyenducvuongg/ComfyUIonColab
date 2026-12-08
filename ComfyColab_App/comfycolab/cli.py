@@ -17,6 +17,7 @@ from .config import (
     DEFAULT_DRIVE_DATA_DIR,
     DEFAULT_SERVER_PID_FILE,
     DEFAULT_SYNC_PID_FILE,
+    DEFAULT_TAILSCALE_HOSTNAME,
 )
 from .environment import find_tcmalloc_path, get_pytorch_cuda_index_url
 
@@ -55,6 +56,8 @@ def run_serve_headless(parsed):
             install_video_nodes=parsed.install_video_nodes,
             sync_output_input=parsed.sync_output_input,
             install_comfyreel=parsed.install_comfyreel,
+            enable_tailscale=parsed.enable_tailscale,
+            tailscale_hostname=parsed.tailscale_hostname,
             port=parsed.port,
             detach=parsed.detach,
             extra_args=parsed.extra_args,
@@ -145,6 +148,9 @@ def main(argv=None):
     serve_p.add_argument("--no-sync-output-input", action="store_false", dest="sync_output_input")
     serve_p.add_argument("--install-comfyreel", action="store_true", dest="install_comfyreel", default=False)
     serve_p.add_argument("--no-install-comfyreel", action="store_false", dest="install_comfyreel")
+    serve_p.add_argument("--enable-tailscale", action="store_true", dest="enable_tailscale", default=False)
+    serve_p.add_argument("--no-enable-tailscale", action="store_false", dest="enable_tailscale")
+    serve_p.add_argument("--tailscale-hostname", default=DEFAULT_TAILSCALE_HOSTNAME)
     serve_p.add_argument("--detach", action="store_true", dest="detach", default=False)
     serve_p.add_argument("--no-detach", action="store_false", dest="detach")
     serve_p.add_argument("--extra-args", default="--preview-method auto --enable-cors-header")

@@ -331,4 +331,37 @@ final class SSHCommandBuilderTests: XCTestCase {
         XCTAssertTrue(args.contains("IPQoS=throughput"))
         XCTAssertTrue(args.contains("ServerAliveInterval=30"))
     }
+
+    func testBuildRemoteBootstrapShellCommandWithTailscaleHybridAndSecretRedaction() {
+        var settings = AppSettings.default
+        let disabledCmd = SSHCommandBuilder.buildRemoteBootstrapShellCommand(
+            settings: settings,
+            tailscaleAuthKey: "tskey-auth-should-not-appear"
+        )
+        XCTAssertTrue(disabledCmd.contains("--enable-tailscale 0"))
+        XCTAssertFalse(disabledCmd.contains("TAILSCALE_AUTHKEY"))
+        XCTAssertFalse(disabledCmd.contains("tskey-auth"))
+
+        settings.enableTailscaleHybrid = true
+        settings.tailscaleHostname = "studio-gpu-01"
+        let trickyAuthKey = "tskey-auth-abc'secret-xyz"
+        let enabledCmd = SSHCommandBuilder.buildRemoteBootstrapShellCommand(
+            settings: settings,
+            tailscaleAuthKey: trickyAuthKey
+        )
+        XCTAssertTrue(enabledCmd.contains("--enable-tailscale 1"))
+        XCTAssertTrue(enabledCmd.contains("--tailscale-hostname"))
+        XCTAssertTrue(enabledCmd.contains("studio-gpu-01"))
+        XCTAssertTrue(enabledCmd.contains("TAILSCALE_AUTHKEY="))
+
+        let redacted = SSHCommandBuilder.redactedLogPreview(enabledCmd, secrets: [trickyAuthKey])
+        XCTAssertFalse(redacted.contains("tskey-auth"))
+        XCTAssertFalse(redacted.contains("secret-xyz"))
+        XCTAssertTrue(redacted.contains("TAILSCALE_AUTHKEY=***"))
+
+        let rawTskeyLine = "DEBUG key tskey-auth-99999abcdef leaked"
+        let redactedTskey = SSHCommandBuilder.redactedLogPreview(rawTskeyLine)
+        XCTAssertFalse(redactedTskey.contains("tskey-auth-99999abcdef"))
+        XCTAssertTrue(redactedTskey.contains("DEBUG key *** leaked"))
+    }
 }

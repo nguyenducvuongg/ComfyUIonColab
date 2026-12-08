@@ -362,6 +362,18 @@ final class PTYOutputParserTests: XCTestCase {
         XCTAssertEqual(signals4, [])
     }
 
+    func testTailscaleURLMarkerParsingAndHostValidation() {
+        var parser = PTYOutputParser()
+        let signals1 = parser.feed("[COMFYCOLAB_TAILSCALE_URL:https://colab-comfy.tail12", phase: .bootstrapping)
+        XCTAssertEqual(signals1, [])
+
+        let signals2 = parser.feed("3.ts.net]\n[COMFYCOLAB_TAILSCALE_URL:https://evil.example.com]\n", phase: .bootstrapping)
+        XCTAssertEqual(
+            signals2,
+            [.tailscaleURLDetected(URL(string: "https://colab-comfy.tail123.ts.net")!)]
+        )
+    }
+
     func testANSIAndOSCStrippingAcrossChunks() {
         let raw = "\u{1B}]0;colab-cli\u{07}\u{1B}[1;32m[COMFYCOLAB_STAGE:LAUNCHING]\u{1B}[0m\r\n\u{1B}]8;;https://example.com\u{07}link\u{1B}]8;;\u{1B}\\\r\n"
         let cleaned = PTYOutputParser.stripANSI(raw)

@@ -8,9 +8,9 @@ cd "${PACKAGE_DIR}"
 APP_NAME="ComfyColab"
 PLIST_PATH="${PACKAGE_DIR}/Sources/ComfyColabApp/Resources/Info.plist"
 if [[ -x "/usr/libexec/PlistBuddy" && -f "${PLIST_PATH}" ]]; then
-  VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${PLIST_PATH}" 2>/dev/null || echo "2.3.0")"
+  VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${PLIST_PATH}" 2>/dev/null || echo "2.4.0")"
 else
-  VERSION="2.3.0"
+  VERSION="2.4.0"
 fi
 APP_BUNDLE="${PACKAGE_DIR}/build/${APP_NAME}.app"
 DMG_PATH="${PACKAGE_DIR}/build/${APP_NAME}-${VERSION}-macOS.dmg"

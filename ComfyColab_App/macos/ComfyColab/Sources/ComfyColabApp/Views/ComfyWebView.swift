@@ -113,14 +113,18 @@ struct ComfyWebView: View {
     let accentColor: Color
     let isWorkspaceActive: Bool
     let isComfyReelEnabled: Bool
+    let tailscaleURL: URL?
+    let preferTailscaleDirect: Bool
     let reconnectAttempt: (attempt: Int, maxAttempts: Int)?
     let onOpenExternalBrowser: () -> Void
     let onPopOutComfyReel: () -> Void
+    let onShowPhoneVCamQR: (() -> Void)?
 
     @StateObject private var comfyViewModel = ComfyWebViewModel()
     @StateObject private var reelViewModel = ComfyWebViewModel()
     @State private var workspaceMode: WorkspaceViewMode = .comfyUI
     @State private var hasActivatedComfyReel: Bool = false
+    @State private var useTailscaleRoute: Bool
     @State private var splitRatio: CGFloat = 0.56
     @State private var dragStartRatio: CGFloat?
 
@@ -130,18 +134,25 @@ struct ComfyWebView: View {
         accentColor: Color,
         isWorkspaceActive: Bool,
         isComfyReelEnabled: Bool = false,
+        tailscaleURL: URL? = nil,
+        preferTailscaleDirect: Bool = true,
         reconnectAttempt: (attempt: Int, maxAttempts: Int)? = nil,
         onOpenExternalBrowser: @escaping () -> Void,
-        onPopOutComfyReel: @escaping () -> Void = {}
+        onPopOutComfyReel: @escaping () -> Void = {},
+        onShowPhoneVCamQR: (() -> Void)? = nil
     ) {
         self.url = url
         self.language = language
         self.accentColor = accentColor
         self.isWorkspaceActive = isWorkspaceActive
         self.isComfyReelEnabled = isComfyReelEnabled
+        self.tailscaleURL = tailscaleURL
+        self.preferTailscaleDirect = preferTailscaleDirect
         self.reconnectAttempt = reconnectAttempt
         self.onOpenExternalBrowser = onOpenExternalBrowser
         self.onPopOutComfyReel = onPopOutComfyReel
+        self.onShowPhoneVCamQR = onShowPhoneVCamQR
+        _useTailscaleRoute = State(initialValue: preferTailscaleDirect)
     }
 
     private var activeViewModel: ComfyWebViewModel {
@@ -156,8 +167,16 @@ struct ComfyWebView: View {
         isWorkspaceActive && hasActivatedComfyReel && (workspaceMode == .comfyReel || workspaceMode == .split)
     }
 
+    private var isTailscaleRouteActive: Bool {
+        useTailscaleRoute && tailscaleURL != nil
+    }
+
+    private var effectiveRootURL: URL {
+        (useTailscaleRoute ? tailscaleURL : nil) ?? url
+    }
+
     private var comfyReelURL: URL {
-        WebViewNavigationHelper.comfyReelURL(from: url)
+        WebViewNavigationHelper.comfyReelURL(from: effectiveRootURL)
     }
 
     var body: some View {
@@ -171,13 +190,26 @@ struct ComfyWebView: View {
                 hasActivatedComfyReel = true
             }
         }
+        .onChange(of: preferTailscaleDirect) { _, nextValue in
+            useTailscaleRoute = nextValue
+        }
     }
 
     // MARK: - Dark Liquid Glass Toolbar
 
     private var glassToolbar: some View {
         let vm = activeViewModel
-        return HStack(spacing: 10) {
+        return ViewThatFits(in: .horizontal) {
+            toolbarRow(for: vm, compactExternalButton: false)
+            toolbarRow(for: vm, compactExternalButton: true)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .liquidGlassChrome(cornerRadius: 16, tint: accentColor)
+    }
+
+    private func toolbarRow(for vm: ComfyWebViewModel, compactExternalButton: Bool) -> some View {
+        HStack(spacing: 8) {
             LiquidGlassContainer(spacing: 6) {
                 HStack(spacing: 6) {
                     toolbarIconButton(
@@ -207,11 +239,11 @@ struct ComfyWebView: View {
                     resetZoomButton(for: vm)
                 }
             }
+            .fixedSize(horizontal: true, vertical: false)
 
             endpointPill(for: vm)
+                .frame(minWidth: 64, idealWidth: compactExternalButton ? 120 : 150, maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(-1)
-
-            Spacer(minLength: 6)
 
             Picker("", selection: $workspaceMode) {
                 ForEach(WorkspaceViewMode.allCases) { mode in
@@ -221,7 +253,31 @@ struct ComfyWebView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(maxWidth: 220)
+            .fixedSize(horizontal: true, vertical: false)
+
+            if tailscaleURL != nil {
+                FLXButton(
+                    AppStrings.text(isTailscaleRouteActive ? .workspaceRouteTailscale : .workspaceRouteSSH, language: language),
+                    systemImage: isTailscaleRouteActive ? "bolt.horizontal.fill" : "terminal",
+                    variant: isTailscaleRouteActive ? .primary : .secondary
+                ) {
+                    useTailscaleRoute.toggle()
+                }
+                .controlSize(.small)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .help(AppStrings.text(.workspaceRouteTooltip, language: language))
+
+                if let onShowPhoneVCamQR {
+                    toolbarIconButton(
+                        systemImage: "qrcode",
+                        help: AppStrings.text(.phoneVCamButton, language: language),
+                        disabled: false,
+                        action: onShowPhoneVCamQR
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+            }
 
             FLXButton(
                 AppStrings.text(.workspacePopOutComfyReel, language: language),
@@ -230,19 +286,30 @@ struct ComfyWebView: View {
                 action: onPopOutComfyReel
             )
             .controlSize(.small)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .help(AppStrings.text(.workspacePopOutComfyReel, language: language))
 
-            FLXButton(
-                AppStrings.text(.openExternalBrowserButton, language: language),
-                systemImage: "safari",
-                variant: .outline,
-                action: onOpenExternalBrowser
-            )
-            .controlSize(.small)
+            if compactExternalButton {
+                toolbarIconButton(
+                    systemImage: "safari",
+                    help: AppStrings.text(.openExternalBrowserButton, language: language),
+                    disabled: false,
+                    action: onOpenExternalBrowser
+                )
+                .fixedSize(horizontal: true, vertical: false)
+            } else {
+                FLXButton(
+                    AppStrings.text(.openExternalBrowserButton, language: language),
+                    systemImage: "safari",
+                    variant: .outline,
+                    action: onOpenExternalBrowser
+                )
+                .controlSize(.small)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .liquidGlassChrome(cornerRadius: 16, tint: accentColor)
     }
 
     private func toolbarIconButton(
@@ -286,7 +353,7 @@ struct ComfyWebView: View {
     }
 
     private func endpointPill(for vm: ComfyWebViewModel) -> some View {
-        let fallback = workspaceMode == .comfyReel ? comfyReelURL : url
+        let fallback = workspaceMode == .comfyReel ? comfyReelURL : effectiveRootURL
         let displayURL = vm.currentURL ?? fallback
         return HStack(spacing: 7) {
             if vm.isLoading {
@@ -294,7 +361,7 @@ struct ComfyWebView: View {
                     .controlSize(.mini)
             } else {
                 Circle()
-                    .fill(reconnectAttempt == nil ? LiquidGlassPalette.emeraldAccent : LiquidGlassPalette.orangeAccent)
+                    .fill(reconnectAttempt != nil ? LiquidGlassPalette.orangeAccent : (isTailscaleRouteActive ? LiquidGlassPalette.cyanAccent : LiquidGlassPalette.emeraldAccent))
                     .frame(width: 7, height: 7)
             }
 
@@ -307,7 +374,7 @@ struct ComfyWebView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .liquidGlassPill(
-            tint: reconnectAttempt == nil ? LiquidGlassPalette.emeraldAccent : LiquidGlassPalette.orangeAccent
+            tint: reconnectAttempt != nil ? LiquidGlassPalette.orangeAccent : (isTailscaleRouteActive ? LiquidGlassPalette.cyanAccent : LiquidGlassPalette.emeraldAccent)
         )
     }
 
@@ -330,7 +397,8 @@ struct ComfyWebView: View {
 
                 ZStack(alignment: .leading) {
                     ComfyWKWebViewRepresentable(
-                        rootURL: url,
+                        rootURL: effectiveRootURL,
+                        allowedHost: tailscaleURL?.host,
                         language: language,
                         isWorkspaceActive: comfyPaneActive,
                         viewModel: comfyViewModel
@@ -343,6 +411,7 @@ struct ComfyWebView: View {
                     if hasActivatedComfyReel {
                         ComfyWKWebViewRepresentable(
                             rootURL: comfyReelURL,
+                            allowedHost: tailscaleURL?.host,
                             language: language,
                             isWorkspaceActive: reelPaneActive,
                             viewModel: reelViewModel
@@ -539,12 +608,27 @@ private final class ComfyHostingWKWebView: WKWebView {
 
 private struct ComfyWKWebViewRepresentable: NSViewRepresentable {
     let rootURL: URL
+    let allowedHost: String?
     let language: AppLanguage
     let isWorkspaceActive: Bool
     let viewModel: ComfyWebViewModel
 
+    init(
+        rootURL: URL,
+        allowedHost: String? = nil,
+        language: AppLanguage,
+        isWorkspaceActive: Bool,
+        viewModel: ComfyWebViewModel
+    ) {
+        self.rootURL = rootURL
+        self.allowedHost = allowedHost
+        self.language = language
+        self.isWorkspaceActive = isWorkspaceActive
+        self.viewModel = viewModel
+    }
+
     func makeCoordinator() -> Coordinator {
-        Coordinator(viewModel: viewModel, language: language)
+        Coordinator(viewModel: viewModel, language: language, allowedHost: allowedHost)
     }
 
     func makeNSView(context: Context) -> WKWebView {
@@ -570,6 +654,7 @@ private struct ComfyWKWebViewRepresentable: NSViewRepresentable {
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.language = language
+        context.coordinator.allowedHost = allowedHost
         webView.isHidden = !isWorkspaceActive
         if !isWorkspaceActive,
            let window = webView.window,
@@ -588,13 +673,15 @@ private struct ComfyWKWebViewRepresentable: NSViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKDownloadDelegate, WKUIDelegate {
         private let viewModel: ComfyWebViewModel
         var language: AppLanguage
+        var allowedHost: String?
         private var loadedRootURL: URL?
         private var observations: [NSKeyValueObservation] = []
         private var activeDownloads: [ObjectIdentifier: URL] = [:]
 
-        init(viewModel: ComfyWebViewModel, language: AppLanguage) {
+        init(viewModel: ComfyWebViewModel, language: AppLanguage, allowedHost: String?) {
             self.viewModel = viewModel
             self.language = language
+            self.allowedHost = allowedHost
         }
 
         func attach(webView: WKWebView) {
@@ -633,12 +720,17 @@ private struct ComfyWKWebViewRepresentable: NSViewRepresentable {
                 webView.observe(\.url, options: [.initial, .new]) { [weak self] view, _ in
                     Task { @MainActor [weak self, weak view] in
                         guard let self, let view else { return }
-                        if let current = view.url, WebViewNavigationHelper.isLoopbackHost(current.host) {
+                        if let current = view.url, self.isAllowedWorkspaceURL(current) {
                             self.viewModel.currentURL = current
                         }
                     }
                 }
             ]
+        }
+
+        private func isAllowedWorkspaceURL(_ url: URL) -> Bool {
+            WebViewNavigationHelper.isLoopbackHost(url.host)
+                || (allowedHost.map { url.host?.caseInsensitiveCompare($0) == .orderedSame } ?? false)
         }
 
         func detach(webView: WKWebView) {
@@ -671,7 +763,8 @@ private struct ComfyWKWebViewRepresentable: NSViewRepresentable {
                 for: navigationAction.request.url,
                 shouldPerformDownload: navigationAction.shouldPerformDownload,
                 isMainFrame: isMainFrame,
-                isLinkActivated: isLinkActivated
+                isLinkActivated: isLinkActivated,
+                allowedHost: allowedHost
             )
 
             switch decision {
@@ -723,7 +816,7 @@ private struct ComfyWKWebViewRepresentable: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             viewModel.pageZoom = webView.pageZoom
-            if let current = webView.url, WebViewNavigationHelper.isLoopbackHost(current.host) {
+            if let current = webView.url, isAllowedWorkspaceURL(current) {
                 viewModel.currentURL = current
             }
         }
@@ -944,10 +1037,11 @@ private struct ComfyWKWebViewRepresentable: NSViewRepresentable {
     }
 }
 
-/// Standalone pop-out window rendering ComfyReel (`/comfyreel/`) over the active local SSH tunnel.
+/// Standalone pop-out window rendering ComfyReel (`/comfyreel/`) over Tailscale Direct or active SSH tunnel.
 struct ComfyReelPopoutView: View {
     @ObservedObject var orchestrator: ColabOrchestrator
     @StateObject private var viewModel = ComfyWebViewModel()
+    @State private var isShowingPhoneVCamQR: Bool = false
 
     private var language: AppLanguage {
         orchestrator.settings.language
@@ -957,8 +1051,8 @@ struct ComfyReelPopoutView: View {
         ZStack {
             LiquidGlassCanvasBackdrop(accentColor: LiquidGlassPalette.cyanAccent)
 
-            if let localURL = orchestrator.activeLocalURL {
-                let reelURL = WebViewNavigationHelper.comfyReelURL(from: localURL)
+            if let baseURL = orchestrator.preferredWorkspaceURL ?? orchestrator.activeLocalURL {
+                let reelURL = WebViewNavigationHelper.comfyReelURL(from: baseURL)
                 VStack(spacing: 10) {
                     HStack(spacing: 10) {
                         FLXButton(variant: .secondary) {
@@ -986,6 +1080,19 @@ struct ComfyReelPopoutView: View {
 
                         Spacer()
 
+                        if orchestrator.tailscaleURL != nil {
+                            FLXButton(
+                                AppStrings.text(.phoneVCamButton, language: language),
+                                systemImage: "qrcode",
+                                variant: .secondary
+                            ) {
+                                isShowingPhoneVCamQR = true
+                            }
+                            .controlSize(.small)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+
                         FLXButton(
                             AppStrings.text(.openExternalBrowserButton, language: language),
                             systemImage: "safari",
@@ -994,6 +1101,8 @@ struct ComfyReelPopoutView: View {
                             NSWorkspace.shared.open(reelURL)
                         }
                         .controlSize(.small)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
@@ -1002,6 +1111,7 @@ struct ComfyReelPopoutView: View {
                     ZStack(alignment: .top) {
                         ComfyWKWebViewRepresentable(
                             rootURL: reelURL,
+                            allowedHost: orchestrator.tailscaleURL?.host,
                             language: language,
                             isWorkspaceActive: true,
                             viewModel: viewModel
@@ -1053,6 +1163,15 @@ struct ComfyReelPopoutView: View {
                 .padding(32)
             }
         }
+        .sheet(isPresented: $isShowingPhoneVCamQR) {
+            if let tsURL = orchestrator.tailscaleURL {
+                PhoneVCamQRSheet(
+                    tailscaleURL: tsURL,
+                    language: language,
+                    isComfyReelEnabled: orchestrator.settings.installComfyReel
+                )
+            }
+        }
     }
 }
 
@@ -1063,8 +1182,10 @@ struct ComfyReelPopoutView: View {
         accentColor: LiquidGlassPalette.cyanAccent,
         isWorkspaceActive: true,
         isComfyReelEnabled: true,
+        tailscaleURL: URL(string: "https://colab-comfy.tail1234.ts.net")!,
         onOpenExternalBrowser: {},
-        onPopOutComfyReel: {}
+        onPopOutComfyReel: {},
+        onShowPhoneVCamQR: {}
     )
     .frame(width: 960, height: 640)
     .flxTheme(.comfyColab)
