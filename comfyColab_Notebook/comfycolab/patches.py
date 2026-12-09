@@ -209,9 +209,55 @@ def patch_vhs_loadvideo(custom_nodes_dir):
         except Exception as e:
             print(f"⚠️ Ghi chú VHS_LoadVideo patch: {e}")
 
+def patch_comfyreel_sqlite(comfyui_dir=DEFAULT_COMFYUI_DIR):
+    """Vá ComfyReel api/db.py để ưu tiên biến môi trường COMFYREEL_LOCAL_DB_PATH (tránh lỗi WAL trên Drive FUSE)."""
+    db_py = os.path.join(comfyui_dir, "custom_nodes", "ComfyReel", "api", "db.py")
+    if not os.path.isfile(db_py):
+        return False
+
+    try:
+        with open(db_py, "r", encoding="utf-8") as f:
+            content = f.read()
+        if "_comfycolab_comfyreel_sqlite_patch" in content:
+            return False
+        if "sqlite3.connect(" not in content:
+            print("⚠️ ComfyReel api/db.py không khớp mẫu sqlite3.connect(), bỏ qua patch.")
+            return False
+
+        helper = (
+            "\n# _comfycolab_comfyreel_sqlite_patch\n"
+            "import os as _cc_os\n"
+            "import sqlite3 as _cc_sqlite3\n"
+            "def _comfycolab_sqlite_connect(database, *args, **kwargs):\n"
+            "    override = _cc_os.environ.get('COMFYREEL_LOCAL_DB_PATH', '').strip()\n"
+            "    if override:\n"
+            "        _cc_parent = _cc_os.path.dirname(_cc_os.path.abspath(override))\n"
+            "        if _cc_parent:\n"
+            "            _cc_os.makedirs(_cc_parent, exist_ok=True)\n"
+            "        database = override\n"
+            "    return _cc_sqlite3.connect(database, *args, **kwargs)\n"
+        )
+        patched = content.replace("sqlite3.connect(", "_comfycolab_sqlite_connect(")
+        if "import sqlite3\n" in patched:
+            patched = patched.replace("import sqlite3\n", f"import sqlite3\n{helper}", 1)
+        elif "import sqlite3" in patched:
+            patched = patched.replace("import sqlite3", f"import sqlite3\n{helper}", 1)
+        else:
+            patched = helper + "\n" + patched
+
+        with open(db_py, "w", encoding="utf-8") as f:
+            f.write(patched)
+        print("✅ Đã kích hoạt bản vá FUSE-Safe SQLite cho ComfyReel!")
+        return True
+    except Exception as e:
+        print(f"⚠️ Ghi chú ComfyReel SQLite patch: {e}")
+        return False
+
+
 def apply_all_patches(comfyui_dir=DEFAULT_COMFYUI_DIR, custom_nodes_dir=None):
     """Áp dụng toàn bộ các bản vá tối ưu."""
     patch_user_manager(comfyui_dir)
     patch_universal_multimedia_hook(comfyui_dir)
     if custom_nodes_dir:
         patch_vhs_loadvideo(custom_nodes_dir)
+    patch_comfyreel_sqlite(comfyui_dir)

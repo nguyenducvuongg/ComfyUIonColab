@@ -283,6 +283,21 @@ struct SettingsView: View {
                         AppStrings.text(.settingsPreferTailscaleURL, language: language),
                         isOn: $draftSettings.preferTailscaleWorkspaceURL
                     )
+
+                    if orchestrator.hasTailscaleAuthKey && !draftSettings.enableTailscaleHybrid {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(LiquidGlassPalette.amberAccent)
+                            Text(AppStrings.text(.settingsTailscaleSavedButDisabledHint, language: language))
+                                .font(.system(size: 11))
+                                .foregroundStyle(LiquidGlassPalette.amberAccent)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(LiquidGlassPalette.amberAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -448,6 +463,7 @@ struct SettingsView: View {
         if !pendingKey.isEmpty {
             do {
                 try orchestrator.saveTailscaleAuthKey(pendingKey)
+                normalized.enableTailscaleHybrid = true
                 tailscaleAuthKeyInput = ""
                 tailscaleKeyError = nil
             } catch {

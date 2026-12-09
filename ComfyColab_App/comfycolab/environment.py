@@ -3,6 +3,7 @@ Quản lý môi trường, hệ thống, GPU CUDA, Google Drive và cài đặt 
 """
 
 import glob
+import hashlib
 import importlib.metadata
 import importlib.util
 import json
@@ -227,19 +228,42 @@ def filter_torch_requirements(lines):
 
 
 def install_comfyui_requirements(comfyui_dir=DEFAULT_COMFYUI_DIR):
-    """Cài đặt requirements.txt của ComfyUI bằng uv (lọc bỏ torch để bảo vệ CUDA build)."""
+    """Cài đặt requirements.txt của ComfyUI bằng uv (lọc torch & cache SHA-256 tránh cài lại trùng)."""
     req_file = os.path.join(comfyui_dir, "requirements.txt")
     cuda_index = get_pytorch_cuda_index_url()
     if os.path.exists(req_file):
-        print("  📥 Đang đồng bộ các thư viện lõi của ComfyUI...")
+        stamp_path = os.path.join(comfyui_dir, ".comfycolab_core_reqs.sha256")
         tmp_req = os.path.join(comfyui_dir, "temp_safe_requirements.txt")
+        safe_payload = None
         try:
             with open(req_file, "r", encoding="utf-8") as f:
                 safe_lines = filter_torch_requirements([line.strip() for line in f])
-            with open(tmp_req, "w", encoding="utf-8") as f:
-                f.write("\n".join(safe_lines) + "\n")
-            target_req = tmp_req
+            safe_payload = "\n".join(safe_lines) + "\n"
         except Exception:
+            safe_payload = None
+
+        stamp_value = ""
+        if safe_payload is not None:
+            digest = hashlib.sha256(f"{cuda_index}\n{safe_payload}".encode("utf-8")).hexdigest()
+            stamp_value = digest
+            if os.path.exists(stamp_path) and importlib.util.find_spec("torchsde") is not None:
+                try:
+                    with open(stamp_path, "r", encoding="utf-8") as sf:
+                        if sf.read().strip() == stamp_value:
+                            print("  ⚡ Thư viện lõi ComfyUI (requirements.txt) không thay đổi, bỏ qua cài lại.")
+                            return
+                except Exception:
+                    pass
+
+        print("  📥 Đang đồng bộ các thư viện lõi của ComfyUI...")
+        if safe_payload is not None:
+            try:
+                with open(tmp_req, "w", encoding="utf-8") as f:
+                    f.write(safe_payload)
+                target_req = tmp_req
+            except Exception:
+                target_req = req_file
+        else:
             target_req = req_file
 
         res = subprocess.run(
@@ -256,6 +280,12 @@ def install_comfyui_requirements(comfyui_dir=DEFAULT_COMFYUI_DIR):
                 pass
 
         if res.returncode == 0:
+            if stamp_value:
+                try:
+                    with open(stamp_path, "w", encoding="utf-8") as sf:
+                        sf.write(stamp_value + "\n")
+                except Exception:
+                    pass
             print("  ✅ Đã cài đặt xong thư viện lõi ComfyUI.")
         else:
             print(f"  ⚠️ Lưu ý requirements: {res.stderr[:200] if res.stderr else 'OK'}")

@@ -73,7 +73,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         driveDataPath: String = AppSettings.defaultDriveDataPath,
         preferredLocalPort: Int = AppSettings.defaultLocalPort,
         idleStopMinutes: Int = AppSettings.defaultIdleStopMinutes,
-        updateNodes: Bool = false,
+        updateNodes: Bool = true,
         installVideoNodes: Bool = true,
         useDriveBackup: Bool = true,
         enableOutputToInputSync: Bool = true,

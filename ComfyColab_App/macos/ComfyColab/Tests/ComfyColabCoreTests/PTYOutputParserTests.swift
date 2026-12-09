@@ -399,9 +399,9 @@ final class PTYOutputParserTests: XCTestCase {
         XCTAssertEqual(
             parsed,
             [
-                ColabSessionRecord(id: "comfy-app", gpu: "T4", status: "running", source: .cli),
-                ColabSessionRecord(id: "custom-a100", gpu: "A100", status: "active", source: .cli),
-                ColabSessionRecord(id: "cpu-box", gpu: nil, status: "running", source: .cli)
+                ColabSessionRecord(id: "comfy-app", endpoint: "https://colab-1.example", gpu: "T4", status: "running", source: .cli),
+                ColabSessionRecord(id: "custom-a100", endpoint: "https://colab-2.example", gpu: "A100", status: "active", source: .cli),
+                ColabSessionRecord(id: "cpu-box", endpoint: "https://colab-3.example", gpu: nil, status: "running", source: .cli)
             ]
         )
 
@@ -537,5 +537,37 @@ final class PTYOutputParserTests: XCTestCase {
             try await Task.sleep(nanoseconds: 50_000_000)
         }
         XCTAssertTrue(reaped, "Expected abandoned PTY child PID \(pid) to terminate and be reaped on handle deinit")
+    }
+
+    func testParseSessionsListCapturesEndpointsAndOrphanedServerAssignments() {
+        let output = """
+        [comfy-app] m-s-abc123def | Hardware: T4 | Shape: Standard | Variant: GPU
+        [?] m-s-orphan999 | Hardware: A100 | Shape: High Memory | Variant: GPU
+        [cpu-only] m-s-cpu777 | Hardware: CPU | Shape: Standard | Variant: DEFAULT | Status: IDLE
+        [colab] Ignored diagnostic header without hardware
+        """
+
+        let parsed = PTYOutputParser.parseSessionsList(output)
+        XCTAssertEqual(parsed.count, 3)
+
+        XCTAssertEqual(parsed[0].id, "comfy-app")
+        XCTAssertEqual(parsed[0].endpoint, "m-s-abc123def")
+        XCTAssertEqual(parsed[0].gpu, "T4")
+        XCTAssertFalse(parsed[0].isOrphaned)
+        XCTAssertTrue(parsed[0].canReattach)
+        XCTAssertEqual(parsed[0].stopIdentifier, "comfy-app")
+
+        XCTAssertEqual(parsed[1].id, "m-s-orphan999")
+        XCTAssertEqual(parsed[1].endpoint, "m-s-orphan999")
+        XCTAssertEqual(parsed[1].gpu, "A100")
+        XCTAssertTrue(parsed[1].isOrphaned)
+        XCTAssertFalse(parsed[1].canReattach)
+        XCTAssertEqual(parsed[1].stopIdentifier, "m-s-orphan999")
+
+        XCTAssertEqual(parsed[2].id, "cpu-only")
+        XCTAssertEqual(parsed[2].endpoint, "m-s-cpu777")
+        XCTAssertEqual(parsed[2].gpu, "CPU")
+        XCTAssertEqual(parsed[2].status, "IDLE")
+        XCTAssertFalse(parsed[2].isOrphaned)
     }
 }

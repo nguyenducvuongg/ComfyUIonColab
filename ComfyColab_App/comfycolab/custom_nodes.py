@@ -32,7 +32,39 @@ _EXCLUDED_BACKUP_DIRS = {
 }
 _MAX_BACKUP_FILE_BYTES = 50 * 1024 * 1024  # 50 MB: tránh nhầm model weights vào backup code
 COMFYREEL_REPO_URL = "https://github.com/jtydhr88/ComfyReel.git"
-COMFYREEL_PINNED_COMMIT = "58c4d78b9ae4ed40f511bb00b0fb9d6a453b90fe"
+COMFYREEL_FALLBACK_COMMIT = "58c4d78b9ae4ed40f511bb00b0fb9d6a453b90fe"
+COMFYREEL_PINNED_COMMIT = COMFYREEL_FALLBACK_COMMIT  # Alias tương thích ngược; mặc định luôn cập nhật origin/HEAD
+
+
+def load_custom_nodes_manifest(manifest_path):
+    """Đọc file custom_nodes_manifest.json (url + commit), trả về dict rỗng nếu thiếu hoặc lỗi."""
+    if not manifest_path or not os.path.exists(manifest_path):
+        return {}
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _resolve_remote_head(git_url):
+    """Truy vấn commit HEAD mới nhất trên remote qua git ls-remote (không tải object)."""
+    if not git_url:
+        return ""
+    res = subprocess.run(
+        ["git", "ls-remote", git_url, "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return ""
+    for line in res.stdout.splitlines():
+        parts = line.strip().split()
+        if parts:
+            return parts[0]
+    return ""
 
 
 def load_default_nodes():
@@ -230,11 +262,27 @@ def _fetch_default_head(repo_path, fallback_url=None):
     return False
 
 
-def ensure_pixaroma_latest(custom_nodes_dir, drive_default_workflows=None):
+def _restore_git_tracking_and_pull(repo_path, git_url, fallback_url=None):
+    """Khôi phục .git cho thư mục node từ backup rồi đồng bộ về FETCH_HEAD."""
+    subprocess.run(["git", "-C", repo_path, "init", "-q"], capture_output=True, check=False)
+    subprocess.run(["git", "-C", repo_path, "remote", "add", "origin", git_url], capture_output=True, check=False)
+    if not _fetch_default_head(repo_path, fallback_url=fallback_url):
+        return False, ""
+    reset_res = subprocess.run(
+        ["git", "-C", repo_path, "reset", "--hard", "FETCH_HEAD", "-q"],
+        capture_output=True,
+        check=False,
+    )
+    if reset_res.returncode != 0:
+        return False, ""
+    return True, _get_git_head(repo_path)
+
+
+def ensure_pixaroma_latest(custom_nodes_dir, drive_default_workflows=None, known_commit=""):
     """
     Đảm bảo ComfyUI-Pixaroma luôn ở phiên bản mới nhất và đầy đủ nhất:
-    1. Tự động cập nhật / clone từ upstream chính thức (ưu tiên GitHub, fallback GitLab).
-    2. Khôi phục Git tracking nếu node được phục hồi từ backup không có .git.
+    1. Dùng git ls-remote kiểm tra nhanh HEAD trước khi fetch/reset để bỏ qua node đã mới nhất.
+    2. Khôi phục Git tracking khi commit thay đổi hoặc thiếu thông tin commit trên node từ backup.
     3. Chỉ báo has_changed=True khi cài mới hoặc HEAD thay đổi thực sự.
     4. Đồng bộ an toàn workflow mẫu vào workflows/Pixaroma/ với SHA256 deduplication.
     """
@@ -265,39 +313,38 @@ def ensure_pixaroma_latest(custom_nodes_dir, drive_default_workflows=None):
             print("  ⚠️ [Pixaroma] Không thể kết nối để clone Pixaroma.")
             return False
 
-    elif not os.path.exists(git_dir):
-        print("  🔄 [Pixaroma] Khôi phục Git tracking để tự động đồng bộ bản mới nhất...")
-        try:
-            subprocess.run(["git", "-C", pixaroma_dir, "init", "-q"], capture_output=True, check=False)
-            subprocess.run(["git", "-C", pixaroma_dir, "remote", "add", "origin", github_url], capture_output=True, check=False)
-            if _fetch_default_head(pixaroma_dir, fallback_url=gitlab_url):
-                reset_res = subprocess.run(
-                    ["git", "-C", pixaroma_dir, "reset", "--hard", "FETCH_HEAD", "-q"],
-                    capture_output=True,
-                    check=False,
-                )
-                if reset_res.returncode == 0:
+    else:
+        has_git = os.path.exists(git_dir)
+        local_commit = _get_git_head(pixaroma_dir) if has_git else (known_commit or "")
+        remote_commit = (_resolve_remote_head(github_url) or _resolve_remote_head(gitlab_url)) if local_commit else ""
+
+        if local_commit and remote_commit and local_commit == remote_commit:
+            print(f"  ⚡ [Pixaroma] Đã ở commit mới nhất ({local_commit[:7]}), bỏ qua tải lại.")
+        elif not has_git:
+            print("  🔄 [Pixaroma] Khôi phục Git tracking để tự động đồng bộ bản mới nhất...")
+            try:
+                ok, new_head = _restore_git_tracking_and_pull(pixaroma_dir, github_url, fallback_url=gitlab_url)
+                if ok and (not local_commit or (new_head and new_head != local_commit)):
                     has_changed = True
                     print("  ✅ [Pixaroma] Đã khôi phục tracking và cập nhật lên commit mới nhất thành công!")
-        except Exception as e:
-            print(f"  ⚠️ [Pixaroma] Ghi chú cập nhật git: {e}")
-
-    else:
-        try:
-            old_head = _get_git_head(pixaroma_dir)
-            if _fetch_default_head(pixaroma_dir, fallback_url=gitlab_url):
-                reset_res = subprocess.run(
-                    ["git", "-C", pixaroma_dir, "reset", "--hard", "FETCH_HEAD", "-q"],
-                    capture_output=True,
-                    check=False,
-                )
-                if reset_res.returncode == 0:
-                    new_head = _get_git_head(pixaroma_dir)
-                    if not old_head or (new_head and new_head != old_head):
-                        has_changed = True
-                        print("  ✅ [Pixaroma] Đã đồng bộ phiên bản mới nhất từ upstream.")
-        except Exception as e:
-            print(f"  ⚠️ [Pixaroma] Ghi chú cập nhật: {e}")
+            except Exception as e:
+                print(f"  ⚠️ [Pixaroma] Ghi chú cập nhật git: {e}")
+        else:
+            try:
+                old_head = local_commit
+                if _fetch_default_head(pixaroma_dir, fallback_url=gitlab_url):
+                    reset_res = subprocess.run(
+                        ["git", "-C", pixaroma_dir, "reset", "--hard", "FETCH_HEAD", "-q"],
+                        capture_output=True,
+                        check=False,
+                    )
+                    if reset_res.returncode == 0:
+                        new_head = _get_git_head(pixaroma_dir)
+                        if not old_head or (new_head and new_head != old_head):
+                            has_changed = True
+                            print("  ✅ [Pixaroma] Đã đồng bộ phiên bản mới nhất từ upstream.")
+            except Exception as e:
+                print(f"  ⚠️ [Pixaroma] Ghi chú cập nhật: {e}")
 
     if drive_default_workflows:
         os.makedirs(drive_default_workflows, exist_ok=True)
@@ -368,16 +415,26 @@ def ensure_pixaroma_latest(custom_nodes_dir, drive_default_workflows=None):
     return has_changed
 
 
-def install_or_update_node(name, git_url, custom_nodes_dir, update_nodes=True, index=1, total=1):
-    """Cài đặt hoặc cập nhật một Custom Node từ upstream chính thống."""
+def install_or_update_node(
+    name,
+    git_url,
+    custom_nodes_dir,
+    update_nodes=True,
+    index=1,
+    total=1,
+    known_commit="",
+):
+    """Cài đặt hoặc cập nhật một Custom Node từ upstream chính thống (Fast Manifest Diff)."""
     if name == "ComfyUI-Pixaroma":
         _safe_print(f"  [{index}/{total}] 🚀 Tự động cập nhật ComfyUI-Pixaroma lên bản mới nhất...")
-        return ensure_pixaroma_latest(custom_nodes_dir)
+        return ensure_pixaroma_latest(custom_nodes_dir, known_commit=known_commit)
 
     node_path = os.path.join(custom_nodes_dir, name)
     has_new = False
 
     if not os.path.exists(node_path):
+        if not git_url:
+            return False
         _safe_print(f"  [{index}/{total}] 📥 Cloning {name}...")
         res = subprocess.run(
             ["git", "clone", "--depth", "1", "--no-tags", "-q", git_url, node_path],
@@ -393,29 +450,58 @@ def install_or_update_node(name, git_url, custom_nodes_dir, update_nodes=True, i
             _safe_print(f"  [{index}/{total}] ⚠️ {name} (Không thể tải từ {git_url})")
     elif update_nodes:
         git_dir = os.path.join(node_path, ".git")
-        if not os.path.exists(git_dir):
+        has_git = os.path.exists(git_dir)
+        resolved_url = git_url or (_get_git_remote_url(node_path) if has_git else "")
+        if not resolved_url:
+            return False
+
+        local_commit = _get_git_head(node_path) if has_git else (known_commit or "")
+        remote_commit = _resolve_remote_head(resolved_url) if local_commit else ""
+
+        if local_commit and remote_commit and local_commit == remote_commit:
+            _safe_print(f"  [{index}/{total}] ⚡ {name} (Đã ở commit mới nhất {local_commit[:7]}, bỏ qua)")
+            return False
+
+        if not has_git:
             try:
-                subprocess.run(["git", "-C", node_path, "init", "-q"], capture_output=True, check=False)
-                subprocess.run(["git", "-C", node_path, "remote", "add", "origin", git_url], capture_output=True, check=False)
-                if _fetch_default_head(node_path):
-                    subprocess.run(["git", "-C", node_path, "reset", "--hard", "FETCH_HEAD", "-q"], capture_output=True, check=False)
+                ok, new_head = _restore_git_tracking_and_pull(node_path, resolved_url)
+                if ok and (not local_commit or (new_head and new_head != local_commit)):
                     has_new = True
                     _safe_print(f"  [{index}/{total}] 🔄 {name} (Đã khôi phục tracking & cập nhật)")
             except Exception:
                 pass
         else:
             try:
-                old_head = _get_git_head(node_path)
-                subprocess.run(["git", "-C", node_path, "remote", "set-url", "origin", git_url], capture_output=True, check=False)
+                old_head = local_commit
+                subprocess.run(["git", "-C", node_path, "remote", "set-url", "origin", resolved_url], capture_output=True, check=False)
                 if _fetch_default_head(node_path):
-                    subprocess.run(["git", "-C", node_path, "reset", "--hard", "FETCH_HEAD", "-q"], capture_output=True, check=False)
-                    new_head = _get_git_head(node_path)
-                    if new_head and new_head != old_head:
-                        has_new = True
-                        _safe_print(f"  [{index}/{total}] 🔄 {name} (Đã cập nhật phiên bản mới nhất)")
+                    reset_res = subprocess.run(["git", "-C", node_path, "reset", "--hard", "FETCH_HEAD", "-q"], capture_output=True, check=False)
+                    if reset_res.returncode == 0:
+                        new_head = _get_git_head(node_path)
+                        if new_head and new_head != old_head:
+                            has_new = True
+                            _safe_print(f"  [{index}/{total}] 🔄 {name} (Đã cập nhật phiên bản mới nhất)")
             except Exception:
                 pass
     return has_new
+
+
+def _discover_extra_user_nodes(custom_nodes_dir, excluded_names, manifest):
+    """Phát hiện thêm Custom Nodes do người dùng tự cài đặt có .git hoặc URL trong manifest."""
+    if not os.path.exists(custom_nodes_dir):
+        return []
+    extras = []
+    for entry in sorted(os.scandir(custom_nodes_dir), key=lambda e: e.name.lower()):
+        if not entry.is_dir() or entry.name.startswith((".", "__")) or entry.name in excluded_names:
+            continue
+        url = ""
+        if os.path.exists(os.path.join(entry.path, ".git")):
+            url = _get_git_remote_url(entry.path)
+        if not url and isinstance(manifest.get(entry.name), dict):
+            url = manifest[entry.name].get("url", "")
+        if url:
+            extras.append({"name": entry.name, "url": url})
+    return extras
 
 
 def setup_all_custom_nodes(
@@ -423,15 +509,12 @@ def setup_all_custom_nodes(
     update_nodes=True,
     install_video_nodes=True,
     drive_default_workflows=None,
+    manifest_path=None,
 ):
-    """Cài đặt và đồng bộ song song toàn bộ Custom Nodes cần thiết."""
+    """Cài đặt và đồng bộ song song Custom Nodes chính thống + node người dùng tự cài theo Fast Manifest Diff."""
     nodes_config = load_default_nodes()
     core_nodes = nodes_config.get("core_nodes", [])
     video_nodes = nodes_config.get("video_nodes", [])
-
-    all_target_nodes = list(core_nodes)
-    if install_video_nodes:
-        all_target_nodes.extend(video_nodes)
 
     has_any_new = False
     for deprecated_cs in ("ComfyUI-Custom-Scripts", "comfyui-custom-scripts"):
@@ -444,11 +527,25 @@ def setup_all_custom_nodes(
             except Exception:
                 pass
 
+    manifest = load_custom_nodes_manifest(manifest_path)
+
+    all_target_nodes = list(core_nodes)
+    if install_video_nodes:
+        all_target_nodes.extend(video_nodes)
+
+    if update_nodes:
+        excluded_for_extra = (
+            {n["name"] for n in all_target_nodes}
+            | {"ComfyReel", "ComfyUI-Pixaroma"}
+            | ({n["name"] for n in video_nodes} if not install_video_nodes else set())
+        )
+        all_target_nodes.extend(_discover_extra_user_nodes(custom_nodes_dir, excluded_for_extra, manifest))
+
     total = len(all_target_nodes)
-    print(f"\n[6/10] 🧩 Kiểm tra và đồng bộ song song {total} Custom Nodes chính thống...")
+    print(f"\n[6/10] 🧩 Kiểm tra và đồng bộ song song {total} Custom Nodes (Fast Manifest Diff)...")
 
     other_nodes = [(i, node) for i, node in enumerate(all_target_nodes, 1) if node["name"] != "ComfyUI-Pixaroma"]
-    with ThreadPoolExecutor(max_workers=6) as executor:
+    with ThreadPoolExecutor(max_workers=12) as executor:
         futures = [
             executor.submit(
                 install_or_update_node,
@@ -458,6 +555,7 @@ def setup_all_custom_nodes(
                 update_nodes,
                 i,
                 total,
+                (manifest.get(node["name"]) or {}).get("commit", "") if isinstance(manifest.get(node["name"]), dict) else "",
             )
             for i, node in other_nodes
         ]
@@ -468,29 +566,49 @@ def setup_all_custom_nodes(
             except Exception:
                 pass
 
-    if ensure_pixaroma_latest(custom_nodes_dir, drive_default_workflows=drive_default_workflows):
+    pixaroma_commit = (manifest.get("ComfyUI-Pixaroma") or {}).get("commit", "") if isinstance(manifest.get("ComfyUI-Pixaroma"), dict) else ""
+    if ensure_pixaroma_latest(
+        custom_nodes_dir,
+        drive_default_workflows=drive_default_workflows,
+        known_commit=pixaroma_commit,
+    ):
         has_any_new = True
 
     patch_vhs_loadvideo(custom_nodes_dir)
+    if manifest_path and (has_any_new or not os.path.exists(manifest_path)):
+        export_custom_nodes_manifest(custom_nodes_dir, manifest_path)
     return has_any_new
 
 
 def export_custom_nodes_manifest(custom_nodes_dir, manifest_path):
-    """Lưu danh sách remote URL & commit của các Custom Nodes trước khi strip .git."""
+    """Lưu danh sách remote URL & commit (bảo toàn metadata nếu thư mục đã strip .git)."""
     if not os.path.exists(custom_nodes_dir):
         return {}
+    existing = load_custom_nodes_manifest(manifest_path)
+    nodes_config = load_default_nodes()
+    default_url_map = {
+        n["name"]: n["url"]
+        for n in (nodes_config.get("core_nodes", []) + nodes_config.get("video_nodes", []))
+        if n.get("name") and n.get("url")
+    }
+    default_url_map.setdefault("ComfyUI-Pixaroma", "https://github.com/pixaroma/comfyui-pixaroma.git")
+
     manifest = {}
     for entry in sorted(os.scandir(custom_nodes_dir), key=lambda e: e.name.lower()):
         if not entry.is_dir() or entry.name.startswith((".", "__")):
             continue
         git_dir = os.path.join(entry.path, ".git")
+        prev = existing.get(entry.name) if isinstance(existing.get(entry.name), dict) else {}
         if os.path.exists(git_dir):
             manifest[entry.name] = {
-                "url": _get_git_remote_url(entry.path),
-                "commit": _get_git_head(entry.path),
+                "url": _get_git_remote_url(entry.path) or prev.get("url", "") or default_url_map.get(entry.name, ""),
+                "commit": _get_git_head(entry.path) or prev.get("commit", ""),
             }
         else:
-            manifest[entry.name] = {"url": "", "commit": ""}
+            manifest[entry.name] = {
+                "url": prev.get("url", "") or default_url_map.get(entry.name, ""),
+                "commit": prev.get("commit", ""),
+            }
     try:
         os.makedirs(os.path.dirname(manifest_path), exist_ok=True)
         tmp_manifest = manifest_path + ".tmp"
@@ -506,22 +624,24 @@ def install_comfyreel_if_enabled(
     comfyui_dir=DEFAULT_COMFYUI_DIR,
     drive_data_dir=DEFAULT_DRIVE_DATA_DIR,
     enabled=False,
-    update_nodes=False,
+    update_nodes=True,
     local_db_path=DEFAULT_COMFYREEL_LOCAL_DB_PATH,
 ):
-    """Cài đặt tùy chọn ComfyReel (pinned commit), vá SQLite /tmp và seed DB từ Google Drive."""
+    """Cài đặt tùy chọn ComfyReel (mặc định Always-Latest origin/HEAD, cho phép ghim qua env COMFYCOLAB_COMFYREEL_COMMIT), vá SQLite /tmp và seed DB từ Drive."""
     if not enabled:
         return False
 
     custom_nodes_dir = os.path.join(comfyui_dir, "custom_nodes")
     os.makedirs(custom_nodes_dir, exist_ok=True)
     target_dir = os.path.join(custom_nodes_dir, "ComfyReel")
-    repo_exists = os.path.isdir(os.path.join(target_dir, ".git"))
+    git_dir = os.path.join(target_dir, ".git")
+    pinned_commit = os.environ.get("COMFYCOLAB_COMFYREEL_COMMIT", "").strip()
 
-    if not repo_exists:
-        print("🎬 [ComfyReel] Đang tải studio ComfyReel (pinned commit 58c4d78)...")
+    if not os.path.exists(target_dir):
+        mode_desc = f"commit ghim {pinned_commit[:7]}" if pinned_commit else "phiên bản mới nhất (HEAD)"
+        print(f"🎬 [ComfyReel] Đang tải studio ComfyReel ({mode_desc})...")
         res = subprocess.run(
-            ["git", "clone", "--depth", "1", COMFYREEL_REPO_URL, target_dir],
+            ["git", "clone", "--depth", "1", "--no-tags", "-q", COMFYREEL_REPO_URL, target_dir],
             capture_output=True,
             text=True,
             check=False,
@@ -530,22 +650,49 @@ def install_comfyreel_if_enabled(
             err = (res.stderr or res.stdout or "clone failed").strip().splitlines()[-1:] or ["clone failed"]
             print(f"⚠️ [ComfyReel] Không thể clone ComfyReel: {err[0][:160]}")
             return False
+        git_dir = os.path.join(target_dir, ".git")
 
-    current_head = _get_git_head(target_dir)
-    if current_head != COMFYREEL_PINNED_COMMIT and (not repo_exists or update_nodes):
-        fetch_res = subprocess.run(
-            ["git", "-C", target_dir, "fetch", "--depth", "1", "origin", COMFYREEL_PINNED_COMMIT],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if fetch_res.returncode == 0:
-            subprocess.run(
-                ["git", "-C", target_dir, "checkout", "--detach", COMFYREEL_PINNED_COMMIT],
+    if pinned_commit:
+        current_head = _get_git_head(target_dir) if os.path.exists(git_dir) else ""
+        if current_head != pinned_commit:
+            if not os.path.exists(git_dir):
+                subprocess.run(["git", "-C", target_dir, "init", "-q"], capture_output=True, check=False)
+                subprocess.run(["git", "-C", target_dir, "remote", "add", "origin", COMFYREEL_REPO_URL], capture_output=True, check=False)
+            fetch_res = subprocess.run(
+                ["git", "-C", target_dir, "fetch", "--depth", "1", "origin", pinned_commit],
                 capture_output=True,
                 text=True,
                 check=False,
             )
+            if fetch_res.returncode == 0:
+                subprocess.run(
+                    ["git", "-C", target_dir, "checkout", "--detach", pinned_commit],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+    elif update_nodes:
+        has_git = os.path.exists(git_dir)
+        local_head = _get_git_head(target_dir) if has_git else ""
+        remote_head = _resolve_remote_head(COMFYREEL_REPO_URL) if local_head else ""
+        if local_head and remote_head and local_head == remote_head:
+            print(f"⚡ [ComfyReel] Đã ở commit mới nhất ({local_head[:7]}), bỏ qua tải lại.")
+        elif not has_git:
+            ok, new_head = _restore_git_tracking_and_pull(target_dir, COMFYREEL_REPO_URL)
+            if ok and new_head:
+                print(f"🔄 [ComfyReel] Đã khôi phục tracking & cập nhật lên commit {new_head[:7]}.")
+        else:
+            subprocess.run(["git", "-C", target_dir, "remote", "set-url", "origin", COMFYREEL_REPO_URL], capture_output=True, check=False)
+            if _fetch_default_head(target_dir):
+                reset_res = subprocess.run(
+                    ["git", "-C", target_dir, "reset", "--hard", "FETCH_HEAD", "-q"],
+                    capture_output=True,
+                    check=False,
+                )
+                if reset_res.returncode == 0:
+                    new_head = _get_git_head(target_dir)
+                    if new_head and new_head != local_head:
+                        print(f"🔄 [ComfyReel] Đã cập nhật lên commit mới nhất {new_head[:7]}.")
 
     local_parent = os.path.dirname(os.path.abspath(local_db_path))
     if local_parent:

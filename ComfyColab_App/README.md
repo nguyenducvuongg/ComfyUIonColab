@@ -30,16 +30,16 @@
 - **Tự Động Kiểm Tra & Cập Nhật Từ GitHub Releases (Check for Updates):**
   - Tự động kiểm tra bản phát hành mới từ GitHub Releases khi khởi động (có thể bật/tắt trong **Cài đặt**) hoặc thủ công qua menu **ComfyColab ▸ Kiểm tra cập nhật...** / nút trong **Cài đặt** & **Menu Bar**.
   - Khi có phiên bản mới, app tải tệp `.dmg` trực tiếp từ host tin cậy của GitHub, kiểm tra toàn vẹn `SHA-256` (`SHA256SUMS.txt`), xác thực chữ ký `codesign` và tự thay thế `.app` + khởi động lại (khóa thao tác khi phiên GPU đang chạy).
-- **Cải Tiến Mới Nhất v2.4.0 (Tailscale Hybrid, Phone VCam QR, Fast Boot & Black Tech Noir):**
+- **Cải Tiến Mới Nhất v2.5.0 (Always-Latest, Tailscale Hybrid, Kill-All Sessions & Tech Noir):**
   - **Tailscale Hybrid Serve & Route Switcher (`Opt-In`):** Tùy chọn chạy song song `tailscaled` (userspace networking) + `tailscale serve` cùng đường hầm OpenSSH (giữ nguyên telemetry GPU, Model Downloader & ComfyReel SQLite Sync). Nhập **Tailscale Auth Key** an toàn vào **macOS Keychain** (`com.comfycolab.tailscale`), cấu hình hostname (`colab-comfy`) và chuyển đổi tức thì giữa tuyến **SSH Tunnel** và **Tailscale Direct (`https://*.ts.net`)** ngay trên thanh công cụ `ComfyWebView` & `ComfyReelPopoutView`.
   - **Phone VCam QR Sheet:** Tạo mã QR HTTPS (`CoreImage`) chuẩn Secure Context ngay trong app để mở nhanh **ComfyReel VCam (`/comfyreel/`)** hoặc **ComfyUI (`/`)** trực tiếp trên điện thoại cùng mạng Tailscale.
   - **Giao diện Black Tech Noir (`swiftui-flx`):** Nền đen thuần `#000000`, lưới vi điểm kỹ thuật `24pt` và điểm nhấn Cyan công nghệ `#22D3EE`.
-  - **Khởi động nhanh & Nhật ký sạch (`Fast Boot`):** Trì hoãn probe đến `[COMFYCOLAB_STAGE:LAUNCHING]`/`REATTACHED`, nén đường hầm SSH (`-C`, `TCPKeepAlive`, `IPQoS=throughput`), tắt cập nhật node tự động theo mặc định (`updateNodes = false`), song song hóa `clone_or_update_comfyui` + `install_system_dependencies`, cài gộp `uv pip`, ép `--only-binary=:all:` cho `sageattention` và cache `folder_paths` 10 giây.
-  - **ComfyReel (Opt-In) & Dual Workspace Split/Pop-Out:** Tùy chọn bật ComfyReel trong **Cài đặt**, chạy SQLite an toàn trên `/tmp/comfyreel/data.db` (`sqlite3.backup()` đồng bộ Drive mỗi 30 giây & khi tắt) cùng chế độ xem `ComfyUI | ComfyReel | Chia đôi` không reload và cửa sổ tách rời `ComfyReel Studio`.
+  - **Always-Latest + Fast Manifest Diff & Nhật ký sạch (`Fast Boot`):** Mặc định bật `updateNodes = true` để ComfyUI Core, `ComfyUI-Pixaroma`, `ComfyReel` (`origin/HEAD`, có thể ghim khẩn cấp qua `COMFYCOLAB_COMFYREEL_COMMIT`), các Custom Nodes mặc định và cả Custom Nodes người dùng tự cài luôn chạy phiên bản mới nhất; sử dụng `git ls-remote` + `custom_nodes_manifest.json` để bỏ qua tức thì node chưa có commit mới (`12` luồng song song), kết hợp cache SHA-256 `.comfycolab_core_reqs.sha256` bỏ qua cài lại `requirements.txt` không đổi, trì hoãn probe đến `[COMFYCOLAB_STAGE:LAUNCHING]`/`REATTACHED`, nén đường hầm SSH (`-C`, `TCPKeepAlive`, `IPQoS=throughput`), ép `--only-binary=:all:` cho `sageattention` và cache `folder_paths` 10 giây.
+  - **ComfyReel (Opt-In, Always-Latest) & Dual Workspace Split/Pop-Out:** Tùy chọn bật ComfyReel trong **Cài đặt** (luôn đồng bộ bản mới nhất từ upstream), chạy SQLite an toàn trên `/tmp/comfyreel/data.db` (`sqlite3.backup()` đồng bộ Drive mỗi 30 giây & khi tắt) cùng chế độ xem `ComfyUI | ComfyReel | Chia đôi` không reload và cửa sổ tách rời `ComfyReel Studio`.
 
 ### 📥 Tải Trực Tiếp Bản Cài Đặt (macOS `.dmg`)
 
-- Tải bản phát hành mới nhất tại: [GitHub Releases (`ComfyColab-2.4.0-macOS.dmg`)](https://github.com/nguyenducvuongg/ComfyUIonColab/releases/latest)
+- Tải bản phát hành mới nhất tại: [GitHub Releases (`ComfyColab-2.5.0-macOS.dmg`)](https://github.com/nguyenducvuongg/ComfyUIonColab/releases/latest)
 
 ---
 
@@ -100,7 +100,7 @@ Làm theo liên kết Google OAuth hiện trên terminal để đăng nhập 1 l
 ```bash
 cd ComfyColab_App/macos/ComfyColab
 bash scripts/build_app.sh      # Tạo build/ComfyColab.app (Release qua XcodeGen + xcodebuild)
-bash scripts/build_dmg.sh      # Tạo và kiểm chứng build/ComfyColab-2.4.0-macOS.dmg + SHA256SUMS.txt
+bash scripts/build_dmg.sh      # Tạo và kiểm chứng build/ComfyColab-2.5.0-macOS.dmg + SHA256SUMS.txt
 open build/ComfyColab.app
 ```
 
@@ -108,7 +108,7 @@ Script `scripts/build_app.sh` và `scripts/build_dmg.sh` sẽ tự động:
 1. Sinh dự án Xcode từ [project.yml](macos/ComfyColab/project.yml) bằng `xcodegen generate` (tích hợp `ComfyColabCore.framework`, `AppIcon.appiconset`, `Info.plist`, `ComfyColab.entitlements`).
 2. Build cấu hình **Release** bằng `xcodebuild` (`SWIFT_STRICT_CONCURRENCY = complete`) vào `build/ComfyColab.app` (hoặc fallback sang `swift build -c release` nếu máy không có `xcodebuild`).
 3. Ký ad-hoc không bật App Sandbox cho cả `ComfyColabCore.framework` và `ComfyColab.app` (`com.apple.security.app-sandbox = false`), kiểm tra `codesign --verify --deep --strict`.
-4. (`build_dmg.sh`) Đóng gói `build/ComfyColab-2.4.0-macOS.dmg` kèm liên kết `/Applications` và `build/SHA256SUMS.txt`, kiểm tra toàn vẹn bằng `hdiutil verify`, mount thử và xác thực chữ ký trong ảnh đĩa.
+4. (`build_dmg.sh`) Đóng gói `build/ComfyColab-2.5.0-macOS.dmg` kèm liên kết `/Applications` và `build/SHA256SUMS.txt`, kiểm tra toàn vẹn bằng `hdiutil verify`, mount thử và xác thực chữ ký trong ảnh đĩa.
 
 ### Mở & Phát Triển Trực Tiếp Trong Xcode
 
@@ -169,13 +169,14 @@ python3 -m unittest discover -s tests -v
 - **Live GPU Telemetry, Compute Units & Log Console:** Features a bespoke app avatar/icon (`assets/comfycolab-avatar.png`, `BrandAvatar`, `AppIcon`), live GPU name / VRAM / RAM / queue / uptime monitoring (`TelemetryService`), periodic `colab usage` polling displaying Compute Units balance, hourly burn rate, estimated remaining hours, and active assignments, plus the searchable/filterable live `LogConsoleView` and Menu Bar Extra.
 - **Multi-Account Login, Logout & One-Click Swap:** `KeychainColabAccountVault` stores per-account OAuth tokens in macOS Keychain (`com.comfycolab.accounts`, using the exact signed Python binary from `colab`'s shebang) and isolates `~/.config/colab-cli/sessions.json` per account (`0600` under `Application Support/ComfyColab/account-sessions/`), supporting add/switch/rollback/remove/sign-out safely when no GPU runtime is active.
 - **First-Time Google OAuth & Drive Auth:** Use the in-app **Account & Environment** sidebar tab (`Đăng nhập Google Colab` / `colab whoami`) or run `colab whoami` in Terminal beforehand. The in-app `AuthPromptSheet` automatically opens Google OAuth (`token_usage=remote`) for pasting the authorization code (stored in macOS Keychain by `google-colab-cli`), followed by the 120s-bounded Google Drive mount permission flow (`colab drivemount`) when starting a GPU session.
+- **Always-Latest + Fast Manifest Diff:** Defaults `updateNodes = true` so ComfyUI Core, `ComfyUI-Pixaroma`, `ComfyReel` (`origin/HEAD` by default, optional emergency `COMFYCOLAB_COMFYREEL_COMMIT` env pin), default custom nodes, and user-installed custom nodes always track their latest upstream commits with lightweight `git ls-remote` pre-checks against `custom_nodes_manifest.json` (12 parallel workers) plus SHA-256 `requirements.txt` stamp caching (`.comfycolab_core_reqs.sha256`).
 - **Tailscale Hybrid, Route Switcher & Phone VCam QR:** Opt-in parallel `tailscaled` + `tailscale serve` mode running alongside OpenSSH (Auth Key stored securely in macOS Keychain `com.comfycolab.tailscale`), toolbar switching between SSH Tunnel and `https://*.ts.net`, and a native `CoreImage` QR modal (`PhoneVCamQRSheet`) for instant mobile VCam access to `/comfyreel/` or `/`.
 - **Direct `.dmg` Download & In-App Check for Updates:** Download prebuilt `.dmg` releases from [GitHub Releases](https://github.com/nguyenducvuongg/ComfyUIonColab/releases/latest). The app checks GitHub Releases automatically (toggleable in Settings) or on-demand via **ComfyColab ▸ Check for Updates...**, downloads the `.dmg`, verifies `SHA256SUMS.txt` and `codesign --verify --deep --strict`, and swaps & relaunches the `.app` when no GPU session is active.
 - **XcodeGen, Build, `.dmg` Packaging & Gatekeeper:**
   ```bash
   cd ComfyColab_App/macos/ComfyColab
   xcodegen generate          # Optional: opens ComfyColab.xcodeproj in Xcode
-  bash scripts/build_dmg.sh  # Builds Release .app + build/ComfyColab-2.4.0-macOS.dmg + SHA256SUMS.txt
+  bash scripts/build_dmg.sh  # Builds Release .app + build/ComfyColab-2.5.0-macOS.dmg + SHA256SUMS.txt
   open build/ComfyColab.app
   ```
   The app bundle embeds `ComfyColabCore.framework`, `AppIcon.appiconset`, and is ad-hoc signed without App Sandbox (`com.apple.security.app-sandbox = false`). If macOS Gatekeeper blocks launch after downloading, use **Right-click → Open** or run `xattr -cr build/ComfyColab.app`.

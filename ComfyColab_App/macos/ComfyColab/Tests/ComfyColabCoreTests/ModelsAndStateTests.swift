@@ -8,7 +8,7 @@ final class ModelsAndStateTests: XCTestCase {
         XCTAssertEqual(settings.driveDataPath, "/content/drive/MyDrive/ComfyUI_Data")
         XCTAssertEqual(settings.preferredLocalPort, 8188)
         XCTAssertEqual(settings.idleStopMinutes, 20)
-        XCTAssertFalse(settings.updateNodes)
+        XCTAssertTrue(settings.updateNodes)
         XCTAssertTrue(settings.installVideoNodes)
         XCTAssertTrue(settings.useDriveBackup)
         XCTAssertTrue(settings.enableOutputToInputSync)

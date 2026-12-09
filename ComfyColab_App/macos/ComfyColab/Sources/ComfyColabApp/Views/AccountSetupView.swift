@@ -6,6 +6,7 @@ struct AccountSetupView: View {
     @ObservedObject var orchestrator: ColabOrchestrator
 
     @State private var isCheckingSessions = false
+    @State private var isConfirmingStopAll = false
 
     private var language: AppLanguage {
         orchestrator.settings.language
@@ -33,6 +34,11 @@ struct AccountSetupView: View {
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .center)
         }
+        .stopAllSessionsAlert(
+            isPresented: $isConfirmingStopAll,
+            orchestrator: orchestrator,
+            language: language
+        )
     }
 
     // MARK: - 1. Google Colab Account Card
@@ -536,9 +542,13 @@ struct AccountSetupView: View {
 
     private var activeSessionsCard: some View {
         let hasSessions = !orchestrator.existingSessions.isEmpty
+        let hasAssignments = (orchestrator.computeUsage?.activeAssignments ?? 0) > 0
+        let showKillAll = hasSessions || orchestrator.canForceStopRemoteRuntime || hasAssignments
+        let anyKillInFlight = orchestrator.stoppingExistingSessionID != nil || orchestrator.isStoppingAllSessions
+
         return FLXCard {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
+                HStack(spacing: 8) {
                     Label(
                         AppStrings.text(.accountSessionsCardTitle, language: language),
                         systemImage: "server.rack"
@@ -551,7 +561,7 @@ struct AccountSetupView: View {
                     FLXButton(variant: .secondary) {
                         Task {
                             isCheckingSessions = true
-                            await orchestrator.checkExistingSessions()
+                            await orchestrator.verifyNoActiveSessions()
                             isCheckingSessions = false
                         }
                     } label: {
@@ -561,57 +571,75 @@ struct AccountSetupView: View {
                             } else {
                                 Image(systemName: "arrow.clockwise")
                             }
-                            Text(AppStrings.text(.reattachCheckButton, language: language))
+                            Text(AppStrings.text(.verifySessionsStoppedButton, language: language))
                         }
                     }
                     .controlSize(.small)
-                    .disabled(isCheckingSessions || orchestrator.stoppingExistingSessionID != nil)
+                    .disabled(isCheckingSessions || anyKillInFlight)
+
+                    if showKillAll {
+                        FLXButton(
+                            AppStrings.text(.stopAllSessionsButton, language: language),
+                            systemImage: "trash.circle.fill",
+                            role: .destructive,
+                            variant: .outline
+                        ) {
+                            isConfirmingStopAll = true
+                        }
+                        .controlSize(.small)
+                        .disabled(anyKillInFlight || isCheckingSessions)
+                    }
                 }
 
                 Divider()
                     .overlay(LiquidGlassPalette.borderSubtle)
 
-                if !hasSessions {
-                    FLXEmpty {
-                        FLXEmptyHeader {
-                            FLXEmptyMedia(variant: .icon) {
-                                Image(systemName: "server.rack")
+                if let verification = orchestrator.lastStopVerification {
+                    StopVerificationBannerCard(
+                        result: verification,
+                        language: language,
+                        isBusy: isBusyWithRuntime || anyKillInFlight || isCheckingSessions,
+                        onVerify: {
+                            Task {
+                                isCheckingSessions = true
+                                await orchestrator.verifyNoActiveSessions()
+                                isCheckingSessions = false
                             }
-                            FLXEmptyDescription(AppStrings.text(.accountSessionsEmptyHint, language: language))
+                        },
+                        onStopAll: { isConfirmingStopAll = true },
+                        onDismiss: { orchestrator.dismissStopVerification() }
+                    )
+                }
+
+                if !hasSessions {
+                    if hasAssignments {
+                        UnlistedAssignmentsCallout(language: language)
+                    } else {
+                        FLXEmpty {
+                            FLXEmptyHeader {
+                                FLXEmptyMedia(variant: .icon) {
+                                    Image(systemName: "server.rack")
+                                }
+                                FLXEmptyDescription(AppStrings.text(.accountSessionsEmptyHint, language: language))
+                            }
                         }
                     }
                 } else {
                     FLXItemGroup {
                         ForEach(orchestrator.existingSessions) { record in
-                            FLXItem(variant: .muted, size: .small) {
-                                FLXItemContent {
-                                    HStack(spacing: 8) {
-                                        FLXItemTitle(record.id)
-                                        FLXBadge(record.gpu ?? "CPU", variant: .secondary)
-                                    }
-                                    FLXItemDescription(record.status)
+                            RemoteSessionItemRow(
+                                record: record,
+                                language: language,
+                                disableActions: isBusyWithRuntime || anyKillInFlight || isCheckingSessions,
+                                disableStopOnly: anyKillInFlight || isCheckingSessions,
+                                isStoppingThis: orchestrator.stoppingExistingSessionID == record.id,
+                                onReattach: {
+                                    Task { await orchestrator.reattachSession(record) }
+                                },
+                                onStop: {
+                                    Task { await orchestrator.stopExistingSession(record) }
                                 }
-
-                                FLXItemActions {
-                                    FLXButton(AppStrings.text(.reattachButton, language: language), variant: .primary) {
-                                        Task { await orchestrator.reattachSession(record) }
-                                    }
-                                    .controlSize(.small)
-                                    .disabled(isBusyWithRuntime || orchestrator.stoppingExistingSessionID != nil)
-
-                                    FLXButton(role: .destructive, variant: .outline) {
-                                        Task { await orchestrator.stopExistingSession(record) }
-                                    } label: {
-                                        if orchestrator.stoppingExistingSessionID == record.id {
-                                            FLXProgressView().controlSize(.mini)
-                                        } else {
-                                            Text(AppStrings.text(.stopExistingSessionButton, language: language))
-                                        }
-                                    }
-                                    .controlSize(.small)
-                                    .disabled(orchestrator.stoppingExistingSessionID != nil)
-                                }
-                            }
+                            )
                         }
                     }
                 }
@@ -625,6 +653,232 @@ struct AccountSetupView: View {
             await controller.repairAllPreFlightPrerequisites()
             await orchestrator.refreshAuthStatus()
         }
+    }
+}
+
+/// Callout rendered when `colab usage` reports active GPU assignments absent from `colab sessions`.
+struct UnlistedAssignmentsCallout: View {
+    let language: AppLanguage
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(LiquidGlassPalette.amberAccent)
+            Text(AppStrings.text(.unlistedAssignmentsWarning, language: language))
+                .flxFont(.footnote)
+                .foregroundStyle(LiquidGlassPalette.amberAccent)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LiquidGlassPalette.amberAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+/// Shared row displaying a discovered session or orphaned `[?]` server assignment with Re-attach/Delete controls.
+struct RemoteSessionItemRow: View {
+    let record: ColabSessionRecord
+    let language: AppLanguage
+    let disableActions: Bool
+    var disableStopOnly: Bool? = nil
+    let isStoppingThis: Bool
+    let onReattach: () -> Void
+    let onStop: () -> Void
+
+    var body: some View {
+        FLXItem(variant: .muted, size: .small) {
+            FLXItemContent {
+                HStack(spacing: 8) {
+                    FLXItemTitle(record.id)
+                    FLXBadge(record.gpu ?? "CPU", variant: .secondary)
+                    if record.isOrphaned {
+                        FLXBadge(AppStrings.text(.orphanedSessionBadge, language: language), variant: .destructive)
+                    }
+                }
+                FLXItemDescription(
+                    record.isOrphaned
+                        ? "\(AppStrings.text(.orphanedSessionTitle, language: language)) · \(record.status)"
+                        : record.status
+                )
+            }
+
+            FLXItemActions {
+                if record.canReattach {
+                    FLXButton(AppStrings.text(.reattachButton, language: language), variant: .primary, action: onReattach)
+                        .controlSize(.small)
+                        .disabled(disableActions)
+                }
+
+                FLXButton(role: .destructive, variant: .outline, action: onStop) {
+                    if isStoppingThis {
+                        FLXProgressView().controlSize(.mini)
+                    } else {
+                        Text(AppStrings.text(.stopExistingSessionButton, language: language))
+                    }
+                }
+                .controlSize(.small)
+                .disabled(disableStopOnly ?? disableActions)
+            }
+        }
+    }
+}
+
+/// Shared banner surfacing post-stop session audit status (`verifiedClear`, `remainingActive`, or `unverified`).
+struct StopVerificationBannerCard: View {
+    let result: StopVerificationResult
+    let language: AppLanguage
+    let isBusy: Bool
+    let onVerify: () -> Void
+    let onStopAll: () -> Void
+    let onDismiss: () -> Void
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
+    var body: some View {
+        let presentation = resolvedPresentation
+        return FLXCard {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: presentation.symbol)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(presentation.tint)
+                    .padding(.top, 2)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(presentation.title)
+                            .flxFont(.subheadline, weight: .semibold)
+                            .foregroundStyle(LiquidGlassPalette.textPrimary)
+
+                        Text(Self.timeFormatter.string(from: presentation.verifiedAt))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(LiquidGlassPalette.textTertiary)
+                    }
+
+                    Text(presentation.detail)
+                        .flxFont(.footnote)
+                        .foregroundStyle(LiquidGlassPalette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 6) {
+                    if presentation.showStopAll {
+                        FLXButton(
+                            AppStrings.text(.stopAllSessionsButton, language: language),
+                            systemImage: "trash.circle.fill",
+                            role: .destructive,
+                            variant: .outline,
+                            action: onStopAll
+                        )
+                        .controlSize(.small)
+                        .disabled(isBusy)
+                    }
+
+                    FLXButton(variant: .outline, action: onVerify) {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .controlSize(.small)
+                    .disabled(isBusy)
+                    .accessibilityLabel(AppStrings.text(.verifySessionsStoppedButton, language: language))
+
+                    FLXButton(variant: .ghost, action: onDismiss) {
+                        Image(systemName: "xmark")
+                    }
+                    .controlSize(.small)
+                    .accessibilityLabel(AppStrings.text(.downloaderCloseButton, language: language))
+                }
+            }
+        }
+        .flxCardStyle(FLXComfyCardStyle(tint: presentation.tint, padding: 14))
+    }
+
+    private var resolvedPresentation: (title: String, detail: String, symbol: String, tint: Color, verifiedAt: Date, showStopAll: Bool) {
+        switch result {
+        case .verifiedClear(let terminatedCount, let remainingBalance, let verifiedAt):
+            var parts = [AppStrings.text(.stopVerificationClearDetail, language: language)]
+            if terminatedCount > 0 {
+                parts.append(language == .vi ? "Đã ngắt: \(terminatedCount) phiên." : "Terminated: \(terminatedCount) session(s).")
+            }
+            if let balance = remainingBalance {
+                parts.append(String(format: "%.2f CU", balance))
+            }
+            return (
+                AppStrings.text(.stopVerificationClearTitle, language: language),
+                parts.joined(separator: " · "),
+                "checkmark.shield.fill",
+                LiquidGlassPalette.emeraldAccent,
+                verifiedAt,
+                false
+            )
+
+        case .remainingActive(let sessionsCount, let assignmentsCount, let burnRatePerHour, let verifiedAt):
+            let title = "\(AppStrings.text(.stopVerificationRemainingTitle, language: language)) (\(assignmentsCount))"
+            var parts = [AppStrings.text(.stopVerificationRemainingHint, language: language)]
+            parts.append(
+                language == .vi
+                    ? "Phiên CLI: \(sessionsCount) · Phân bổ: \(assignmentsCount)"
+                    : "CLI sessions: \(sessionsCount) · Assignments: \(assignmentsCount)"
+            )
+            if let burn = burnRatePerHour, burn > 0 {
+                parts.append(String(format: "~%.2f CU/hr", burn))
+            }
+            return (
+                title,
+                parts.joined(separator: " · "),
+                "exclamationmark.triangle.fill",
+                LiquidGlassPalette.redAccent,
+                verifiedAt,
+                true
+            )
+
+        case .unverified(let detail, let verifiedAt):
+            return (
+                AppStrings.text(.stopVerificationUnverifiedTitle, language: language),
+                detail,
+                "questionmark.circle.fill",
+                LiquidGlassPalette.amberAccent,
+                verifiedAt,
+                false
+            )
+        }
+    }
+}
+
+private struct StopAllSessionsAlertModifier: ViewModifier {
+    @Binding var isPresented: Bool
+    @ObservedObject var orchestrator: ColabOrchestrator
+    let language: AppLanguage
+
+    func body(content: Content) -> some View {
+        content.alert(
+            AppStrings.text(.stopAllSessionsConfirmTitle, language: language),
+            isPresented: $isPresented
+        ) {
+            Button(role: .destructive) {
+                Task { await orchestrator.stopAllSessions() }
+            } label: {
+                Text(AppStrings.text(.stopAllSessionsConfirmAction, language: language))
+            }
+            Button(role: .cancel) {} label: {
+                Text(AppStrings.text(.cancelButton, language: language))
+            }
+        } message: {
+            Text(AppStrings.text(.stopAllSessionsConfirmBody, language: language))
+        }
+    }
+}
+
+extension View {
+    func stopAllSessionsAlert(
+        isPresented: Binding<Bool>,
+        orchestrator: ColabOrchestrator,
+        language: AppLanguage
+    ) -> some View {
+        modifier(StopAllSessionsAlertModifier(isPresented: isPresented, orchestrator: orchestrator, language: language))
     }
 }
 

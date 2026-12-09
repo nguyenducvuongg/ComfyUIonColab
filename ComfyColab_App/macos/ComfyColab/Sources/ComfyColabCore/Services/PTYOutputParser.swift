@@ -127,6 +127,11 @@ public struct PTYOutputParser: Sendable {
             let sessionID = String(trimmed[idRange]).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !sessionID.isEmpty else { continue }
 
+            let endpoint: String = {
+                guard let endpointRange = Range(match.range(at: 2), in: trimmed) else { return "" }
+                return String(trimmed[endpointRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }()
+
             let metadata = String(trimmed[metadataRange])
             var gpu: String?
             var status = "running"
@@ -149,7 +154,29 @@ public struct PTYOutputParser: Sendable {
                 }
             }
 
-            records.append(ColabSessionRecord(id: sessionID, gpu: gpu, status: status, source: .cli))
+            if sessionID == "?", !endpoint.isEmpty {
+                records.append(
+                    ColabSessionRecord(
+                        id: endpoint,
+                        endpoint: endpoint,
+                        gpu: gpu,
+                        status: status,
+                        source: .cli,
+                        isOrphaned: true
+                    )
+                )
+            } else {
+                records.append(
+                    ColabSessionRecord(
+                        id: sessionID,
+                        endpoint: endpoint.isEmpty ? nil : endpoint,
+                        gpu: gpu,
+                        status: status,
+                        source: .cli,
+                        isOrphaned: false
+                    )
+                )
+            }
         }
 
         return records

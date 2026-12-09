@@ -13,6 +13,8 @@ struct DashboardView: View {
     @State private var isShowingModelDownloader: Bool = false
     @State private var isShowingPhoneVCamQR: Bool = false
     @State private var isCheckingSessions: Bool = false
+    @State private var isConfirmingStopAll: Bool = false
+    @AppStorage("com.comfycolab.workspaceToolbarCollapsed") private var isWorkspaceToolbarCollapsed: Bool = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     private var language: AppLanguage {
@@ -66,12 +68,7 @@ struct DashboardView: View {
         .navigationSplitViewStyle(.balanced)
         .navigationTitle("")
         .toolbar {
-            ToolbarItem(placement: .navigation) {
-                toolbarStatusCluster
-            }
-            ToolbarItemGroup(placement: .primaryAction) {
-                toolbarPrimaryActions
-            }
+            dashboardToolbarContent
         }
         .preferredColorScheme(.dark)
         .sheet(item: $activeAuthPrompt) { presentation in
@@ -106,6 +103,11 @@ struct DashboardView: View {
                 updateService: updateService
             )
         }
+        .stopAllSessionsAlert(
+            isPresented: $isConfirmingStopAll,
+            orchestrator: orchestrator,
+            language: language
+        )
         .onAppear {
             syncAuthPrompt(for: orchestrator.state)
         }
@@ -361,50 +363,89 @@ struct DashboardView: View {
 
     // MARK: - Unified Toolbar
 
+    @ToolbarContentBuilder
+    private var dashboardToolbarContent: some ToolbarContent {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            ToolbarItem(placement: .navigation) {
+                toolbarStatusCluster
+            }
+            .sharedBackgroundVisibility(.hidden)
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                toolbarPrimaryActions
+            }
+            .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .navigation) {
+                toolbarStatusCluster
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                toolbarPrimaryActions
+            }
+        }
+        #else
+        ToolbarItem(placement: .navigation) {
+            toolbarStatusCluster
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            toolbarPrimaryActions
+        }
+        #endif
+    }
+
     private var toolbarStatusCluster: some View {
-        HStack(spacing: 8) {
+        let pillSurface = Color(red: 0.043, green: 0.059, blue: 0.078)
+        let strokeColor = Color.white.opacity(0.11)
+
+        return HStack(spacing: 10) {
             HStack(spacing: 6) {
-                Image(systemName: orchestrator.state.symbolName)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(orchestrator.state.accentColor)
+                Circle()
+                    .fill(orchestrator.state.accentColor)
+                    .frame(width: 7, height: 7)
 
                 Text(orchestrator.state.localizedStatusTitle(language: language))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(LiquidGlassPalette.textPrimary)
+                    .lineLimit(1)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .liquidGlassPill(tint: orchestrator.state.accentColor)
 
             if let usage = orchestrator.computeUsage {
+                Rectangle()
+                    .fill(Color.white.opacity(0.14))
+                    .frame(width: 1, height: 12)
+
                 Button {
                     controller.selectedSection = .account
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "bolt.circle.fill")
-                            .font(.system(size: 11))
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(
                                 usage.balance < 10.0
                                     ? LiquidGlassPalette.amberAccent
                                     : LiquidGlassPalette.cyanAccent
                             )
+
                         Text(usage.formattedCompactSummary)
-                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(LiquidGlassPalette.textPrimary)
+                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+                            .lineLimit(1)
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .liquidGlassPill(
-                        tint: usage.balance < 10.0
-                            ? LiquidGlassPalette.amberAccent
-                            : LiquidGlassPalette.cyanAccent
-                    )
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .fixedSize()
                 .help(AppStrings.text(.telemetryComputeUnitsLabel, language: language))
             }
         }
+        .fixedSize()
+        .frame(height: 28)
+        .padding(.horizontal, 12)
+        .background(pillSurface, in: Capsule(style: .continuous))
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(strokeColor, lineWidth: 1)
+        )
     }
 
     @ViewBuilder
@@ -462,31 +503,106 @@ struct DashboardView: View {
     }
 
     private var toolbarPrimaryActions: some View {
-        HStack(spacing: 8) {
-            if case .ready = orchestrator.state {
-                FLXButton(
-                    AppStrings.text(.downloaderButton, language: language),
-                    systemImage: "arrow.down.to.line.compact",
-                    variant: .secondary
-                ) {
-                    isShowingModelDownloader = true
+        let pillSurface = Color(red: 0.043, green: 0.059, blue: 0.078)
+        let subtleBorder = Color.white.opacity(0.11)
+
+        return HStack(spacing: 6) {
+            if controller.selectedSection == .workspace && orchestrator.activeLocalURL != nil {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        isWorkspaceToolbarCollapsed.toggle()
+                    }
+                } label: {
+                    Image(systemName: isWorkspaceToolbarCollapsed ? "chevron.down" : "chevron.up")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(
+                            isWorkspaceToolbarCollapsed
+                                ? LiquidGlassPalette.cyanAccent
+                                : LiquidGlassPalette.textSecondary
+                        )
+                        .frame(width: 28, height: 28)
+                        .background(pillSurface, in: Capsule(style: .continuous))
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    isWorkspaceToolbarCollapsed
+                                        ? LiquidGlassPalette.cyanAccent.opacity(0.45)
+                                        : subtleBorder,
+                                    lineWidth: 1
+                                )
+                        )
                 }
-                .controlSize(.small)
+                .buttonStyle(.plain)
+                .fixedSize()
+                .keyboardShortcut("b", modifiers: [.command, .shift])
+                .help(
+                    AppStrings.text(
+                        isWorkspaceToolbarCollapsed ? .workspaceShowToolbarButton : .workspaceHideToolbarButton,
+                        language: language
+                    )
+                )
+                .accessibilityLabel(
+                    AppStrings.text(
+                        isWorkspaceToolbarCollapsed ? .workspaceShowToolbarButton : .workspaceHideToolbarButton,
+                        language: language
+                    )
+                )
+            }
+
+            if case .ready = orchestrator.state {
+                Button {
+                    isShowingModelDownloader = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.down.to.line")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(LiquidGlassPalette.cyanAccent)
+                        Text(AppStrings.text(.toolbarModelsShort, language: language))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(LiquidGlassPalette.textPrimary)
+                            .lineLimit(1)
+                    }
+                    .frame(height: 28)
+                    .padding(.horizontal, 10)
+                    .background(pillSurface, in: Capsule(style: .continuous))
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(subtleBorder, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help(AppStrings.text(.downloaderButton, language: language))
             }
 
             if isSessionBusy || orchestrator.canForceStopRemoteRuntime {
-                FLXButton(
-                    AppStrings.text(
-                        orchestrator.canForceStopRemoteRuntime ? .forceStopButton : .stopGPUButton,
-                        language: language
-                    ),
-                    systemImage: "stop.circle.fill",
-                    role: .destructive,
-                    variant: .outline
-                ) {
+                Button {
                     Task { await orchestrator.stopSession() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(LiquidGlassPalette.redAccent)
+                        Text(
+                            AppStrings.text(
+                                orchestrator.canForceStopRemoteRuntime ? .forceStopButton : .stopGPUButton,
+                                language: language
+                            )
+                        )
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(LiquidGlassPalette.textPrimary)
+                        .lineLimit(1)
+                    }
+                    .frame(height: 28)
+                    .padding(.horizontal, 10)
+                    .background(Color(red: 0.13, green: 0.04, blue: 0.05), in: Capsule(style: .continuous))
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(LiquidGlassPalette.redAccent.opacity(0.45), lineWidth: 1)
+                    )
                 }
-                .controlSize(.small)
+                .buttonStyle(.plain)
+                .fixedSize()
             }
 
             languageSwitchPill
@@ -502,11 +618,16 @@ struct DashboardView: View {
             Text(language == .vi ? "VI" : "EN")
                 .font(.system(size: 11, weight: .bold).monospaced())
                 .foregroundStyle(LiquidGlassPalette.textPrimary)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
+                .frame(height: 28)
+                .padding(.horizontal, 10)
+                .background(Color(red: 0.043, green: 0.059, blue: 0.078), in: Capsule(style: .continuous))
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.11), lineWidth: 1)
+                )
         }
         .buttonStyle(.plain)
-        .liquidGlassPill(tint: LiquidGlassPalette.slateAccent)
+        .fixedSize()
         .help(AppStrings.text(.settingsLanguage, language: language))
         .accessibilityLabel(AppStrings.text(.settingsLanguage, language: language))
     }
@@ -545,6 +666,7 @@ struct DashboardView: View {
                     tailscaleURL: orchestrator.tailscaleURL,
                     preferTailscaleDirect: orchestrator.settings.preferTailscaleWorkspaceURL,
                     reconnectAttempt: activeReconnectAttempt,
+                    isToolbarCollapsed: $isWorkspaceToolbarCollapsed,
                     onOpenExternalBrowser: {
                         orchestrator.openComfyUIInBrowser()
                     },
@@ -591,7 +713,25 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 18) {
                 heroBannerCard
 
-                if !orchestrator.existingSessions.isEmpty && !isSessionBusy {
+                if let verification = orchestrator.lastStopVerification, !isSessionBusy {
+                    StopVerificationBannerCard(
+                        result: verification,
+                        language: language,
+                        isBusy: isSessionBusy || isStoppingExistingSession || orchestrator.isStoppingAllSessions || isCheckingSessions,
+                        onVerify: {
+                            Task {
+                                isCheckingSessions = true
+                                await orchestrator.verifyNoActiveSessions()
+                                isCheckingSessions = false
+                            }
+                        },
+                        onStopAll: { isConfirmingStopAll = true },
+                        onDismiss: { orchestrator.dismissStopVerification() }
+                    )
+                }
+
+                let hasAssignments = (orchestrator.computeUsage?.activeAssignments ?? 0) > 0
+                if (!orchestrator.existingSessions.isEmpty || hasAssignments) && !isSessionBusy {
                     reattachBannerCard
                 }
 
@@ -780,6 +920,19 @@ struct DashboardView: View {
                     Task { await orchestrator.stopSession() }
                 }
 
+                if orchestrator.existingSessions.count > 1 || (orchestrator.computeUsage?.activeAssignments ?? 0) > 1 {
+                    FLXButton(
+                        AppStrings.text(.stopAllSessionsButton, language: language),
+                        systemImage: "trash.circle.fill",
+                        role: .destructive,
+                        variant: .outline
+                    ) {
+                        isConfirmingStopAll = true
+                    }
+                    .controlSize(.small)
+                    .disabled(orchestrator.isStoppingAllSessions)
+                }
+
             case .preFlight, .waitingForColabAuth, .provisioning, .waitingForDriveAuth, .bootstrapping, .reconnecting:
                 FLXButton(
                     AppStrings.text(
@@ -836,9 +989,12 @@ struct DashboardView: View {
     // MARK: - Re-attach Banner
 
     private var reattachBannerCard: some View {
-        FLXCard {
+        let activeAssignmentsCount = orchestrator.computeUsage?.activeAssignments ?? 0
+        let anyKillInFlight = isStoppingExistingSession || orchestrator.isStoppingAllSessions
+
+        return FLXCard {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
+                HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Label(
                             AppStrings.text(.reattachBannerTitle, language: language),
@@ -857,47 +1013,45 @@ struct DashboardView: View {
                     FLXButton(variant: .outline) {
                         Task {
                             isCheckingSessions = true
-                            await orchestrator.checkExistingSessions()
+                            await orchestrator.verifyNoActiveSessions()
                             isCheckingSessions = false
                         }
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
                     .controlSize(.small)
-                    .disabled(isCheckingSessions || isStoppingExistingSession)
+                    .disabled(isCheckingSessions || anyKillInFlight)
                     .accessibilityLabel(AppStrings.text(.reattachCheckButton, language: language))
+
+                    FLXButton(
+                        AppStrings.text(.stopAllSessionsButton, language: language),
+                        systemImage: "trash.circle.fill",
+                        role: .destructive,
+                        variant: .outline
+                    ) {
+                        isConfirmingStopAll = true
+                    }
+                    .controlSize(.small)
+                    .disabled(anyKillInFlight || isCheckingSessions)
                 }
 
-                FLXItemGroup {
-                    ForEach(orchestrator.existingSessions) { record in
-                        FLXItem(variant: .muted, size: .small) {
-                            FLXItemContent {
-                                HStack(spacing: 8) {
-                                    FLXItemTitle(record.id)
-                                    FLXBadge(record.gpu ?? "CPU", variant: .secondary)
-                                }
-                                FLXItemDescription(record.status)
-                            }
-
-                            FLXItemActions {
-                                FLXButton(AppStrings.text(.reattachButton, language: language), variant: .primary) {
+                if orchestrator.existingSessions.isEmpty && activeAssignmentsCount > 0 {
+                    UnlistedAssignmentsCallout(language: language)
+                } else {
+                    FLXItemGroup {
+                        ForEach(orchestrator.existingSessions) { record in
+                            RemoteSessionItemRow(
+                                record: record,
+                                language: language,
+                                disableActions: anyKillInFlight || isCheckingSessions,
+                                isStoppingThis: orchestrator.stoppingExistingSessionID == record.id,
+                                onReattach: {
                                     Task { await orchestrator.reattachSession(record) }
-                                }
-                                .controlSize(.small)
-                                .disabled(isStoppingExistingSession || isCheckingSessions)
-
-                                FLXButton(role: .destructive, variant: .outline) {
+                                },
+                                onStop: {
                                     Task { await orchestrator.stopExistingSession(record) }
-                                } label: {
-                                    if orchestrator.stoppingExistingSessionID == record.id {
-                                        FLXProgressView().controlSize(.mini)
-                                    } else {
-                                        Text(AppStrings.text(.stopExistingSessionButton, language: language))
-                                    }
                                 }
-                                .controlSize(.small)
-                                .disabled(isStoppingExistingSession)
-                            }
+                            )
                         }
                     }
                 }
@@ -1007,7 +1161,7 @@ struct DashboardView: View {
                         FLXButton(variant: .outline) {
                             Task {
                                 isCheckingSessions = true
-                                await orchestrator.checkExistingSessions()
+                                await orchestrator.verifyNoActiveSessions()
                                 isCheckingSessions = false
                             }
                         } label: {
@@ -1021,7 +1175,7 @@ struct DashboardView: View {
                             }
                         }
                         .controlSize(.small)
-                        .disabled(isCheckingSessions || isStoppingExistingSession)
+                        .disabled(isCheckingSessions || isStoppingExistingSession || orchestrator.isStoppingAllSessions)
                     }
                 }
 

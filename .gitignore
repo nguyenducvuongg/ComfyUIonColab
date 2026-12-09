@@ -80,3 +80,25 @@ macos/ComfyColab/*.xcodeproj/
 */macos/ComfyColab/*.xcodeproj/
 *.dmg
 xcuserdata/
+
+# Secrets, keys & local credentials
+.env
+.env.*
+!.env.example
+!.env.template
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.secret
+*.secrets
+.netrc
+tokens.json
+secrets.json
+credentials.json
+sessions.json
+id_rsa
+id_ed25519
+id_ecdsa

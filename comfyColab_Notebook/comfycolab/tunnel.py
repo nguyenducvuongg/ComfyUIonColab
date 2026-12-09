@@ -25,7 +25,13 @@ except ImportError:
     display = None
     HTML = None
 
-from .config import DEFAULT_COMFYUI_DIR, DEFAULT_DRIVE_DATA_DIR, DEFAULT_SSH_PORT, DEFAULT_TAILSCALE_HOSTNAME
+from .config import (
+    DEFAULT_COMFYREEL_LOCAL_DB_PATH,
+    DEFAULT_COMFYUI_DIR,
+    DEFAULT_DRIVE_DATA_DIR,
+    DEFAULT_SSH_PORT,
+    DEFAULT_TAILSCALE_HOSTNAME,
+)
 from .custom_nodes import ensure_pixaroma_latest
 from .environment import find_tcmalloc_path, get_pytorch_cuda_index_url
 from .ssh_tunnel import start_tailscale_ssh_tunnel, stop_ssh_tunnel_processes
@@ -396,6 +402,8 @@ def run_comfyui(
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+    if os.path.isdir(os.path.join(comfyui_dir, "custom_nodes", "ComfyReel")):
+        env.setdefault("COMFYREEL_LOCAL_DB_PATH", DEFAULT_COMFYREEL_LOCAL_DB_PATH)
 
     tm_path = find_tcmalloc_path()
     if tm_path:

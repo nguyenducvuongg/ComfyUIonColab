@@ -130,3 +130,5 @@ FOLDER_ALIAS_MAP = {
     "videodepthanything": "videodepthanything",
     "video_depth_anything": "videodepthanything",
 }
+
+DEFAULT_COMFYREEL_LOCAL_DB_PATH = "/tmp/comfyreel/data.db"

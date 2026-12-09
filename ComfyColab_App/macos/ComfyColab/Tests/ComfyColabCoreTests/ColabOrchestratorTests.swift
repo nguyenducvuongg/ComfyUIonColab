@@ -766,8 +766,8 @@ final class ColabOrchestratorTests: XCTestCase {
         XCTAssertEqual(
             cliRecords,
             [
-                ColabSessionRecord(id: "comfy-app", gpu: "T4", status: "running", source: .cli),
-                ColabSessionRecord(id: "cpu-box", gpu: "CPU", status: "running", source: .cli)
+                ColabSessionRecord(id: "comfy-app", endpoint: "https://colab-1.example", gpu: "T4", status: "running", source: .cli),
+                ColabSessionRecord(id: "cpu-box", endpoint: "https://colab-2.example", gpu: "CPU", status: "running", source: .cli)
             ]
         )
 
@@ -778,8 +778,8 @@ final class ColabOrchestratorTests: XCTestCase {
         let discoveryFallback = ColabSessionDiscovery(commandRunner: failingRunner, sessionsFileURL: sessionsJSONURL)
         let fallbackRecords = try await discoveryFallback.discoverSessions(colabBinaryURL: URL(fileURLWithPath: "/usr/local/bin/colab"))
         XCTAssertEqual(fallbackRecords.count, 2)
-        XCTAssertTrue(fallbackRecords.contains(ColabSessionRecord(id: "comfy-app", gpu: "L4", status: "running", source: .sessionsJson)))
-        XCTAssertTrue(fallbackRecords.contains(ColabSessionRecord(id: "cpu-fallback", gpu: nil, status: "running", source: .sessionsJson)))
+        XCTAssertTrue(fallbackRecords.contains(ColabSessionRecord(id: "comfy-app", endpoint: "m-s-123", gpu: "L4", status: "running", source: .sessionsJson)))
+        XCTAssertTrue(fallbackRecords.contains(ColabSessionRecord(id: "cpu-fallback", endpoint: "m-s-456", gpu: nil, status: "running", source: .sessionsJson)))
 
         // Explicit server empty notice must not return stale sessions.json entries.
         let emptyServerRunner = MockCommandRunner { _, _, _ in
@@ -2780,6 +2780,129 @@ final class ColabOrchestratorTests: XCTestCase {
         let clearedPreferred = await orchestrator.preferredWorkspaceURL
         XCTAssertNil(clearedURL)
         XCTAssertNil(clearedPreferred)
+    }
+
+    func testStopExistingSessionUsesOrphanedEndpointAndSkipsOrphanReattach() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let orphan = ColabSessionRecord(
+            id: "m-s-orphan123",
+            endpoint: "m-s-orphan123",
+            gpu: "T4",
+            status: "running",
+            source: .cli,
+            isOrphaned: true
+        )
+        let runner = MockCommandRunner { _, arguments, _ in
+            PreFlightCommandResult(exitCode: 0, stdout: "Stopped \(arguments.last ?? "")", stderr: "")
+        }
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: MockTunnelFactory(),
+            commandRunner: runner,
+            sessionDiscovery: MockSessionDiscovery(sessions: [orphan]),
+            autoOpenBrowserOnReady: false
+        )
+
+        await orchestrator.checkExistingSessions()
+        let initial = await orchestrator.existingSessions
+        XCTAssertEqual(initial, [orphan])
+
+        // Re-attaching an orphaned `[?]` server assignment must be ignored cleanly without spawning SSH.
+        await orchestrator.reattachSession(orphan)
+        let stateAfterOrphanReattach = await orchestrator.state
+        XCTAssertEqual(stateAfterOrphanReattach, .idle)
+
+        await orchestrator.stopExistingSession(orphan)
+        let remaining = await orchestrator.existingSessions
+        XCTAssertTrue(remaining.isEmpty)
+        XCTAssertEqual(runner.invocations.map(\.arguments), [["stop", "-s", "m-s-orphan123"]])
+    }
+
+    func testStopAllSessionsTerminatesNamedAndOrphanedAndAuditsRemainingAssignments() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        actor DynamicSessionDiscovery: SessionDiscovering {
+            private var queues: [[ColabSessionRecord]]
+
+            init(responses: [[ColabSessionRecord]]) {
+                self.queues = responses
+            }
+
+            func discoverSessions(colabBinaryURL: URL?) async throws -> [ColabSessionRecord] {
+                guard !queues.isEmpty else { return [] }
+                return queues.removeFirst()
+            }
+        }
+
+        let named = ColabSessionRecord(id: "comfy-app", endpoint: "m-s-main1", gpu: "L4", status: "running", source: .cli)
+        let orphan = ColabSessionRecord(id: "m-s-orphan2", endpoint: "m-s-orphan2", gpu: "T4", status: "running", source: .cli, isOrphaned: true)
+
+        let discovery = DynamicSessionDiscovery(responses: [
+            [named, orphan],
+            [],
+            [],
+        ])
+        let mockAuth = MockAuthService(
+            initialStatus: .signedIn(email: "user@example.com", provider: "oauth2", expiresIn: "58m", usageSummary: nil)
+        )
+        mockAuth.setComputeUsage(
+            ColabComputeUsage(balance: 48.5, usageRatePerHour: 0.0, activeAssignments: 0)
+        )
+        let runner = MockCommandRunner { _, _, _ in
+            PreFlightCommandResult(exitCode: 0, stdout: "[colab] Stopped.", stderr: "")
+        }
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: MockTunnelFactory(),
+            commandRunner: runner,
+            sessionDiscovery: discovery,
+            authService: mockAuth,
+            autoOpenBrowserOnReady: false
+        )
+
+        await orchestrator.refreshAuthStatus()
+        await orchestrator.seedReadyStateForTesting(sessionName: "comfy-app")
+        await orchestrator.stopAllSessions()
+
+        let stopCommands = runner.invocations.map(\.arguments)
+        XCTAssertTrue(stopCommands.contains(["stop", "--all"]))
+        XCTAssertTrue(stopCommands.contains(["stop", "-s", "m-s-orphan2"]))
+
+        let afterState = await orchestrator.state
+        let afterCanForce = await orchestrator.canForceStopRemoteRuntime
+        let afterSessions = await orchestrator.existingSessions
+        let verification = await orchestrator.lastStopVerification
+        XCTAssertEqual(afterState, .idle)
+        XCTAssertFalse(afterCanForce)
+        XCTAssertTrue(afterSessions.isEmpty)
+        if case .verifiedClear(let count, let balance, _) = verification {
+            XCTAssertGreaterThanOrEqual(count, 2)
+            XCTAssertEqual(balance, 48.5)
+        } else {
+            XCTFail("Expected .verifiedClear verification, got \(String(describing: verification))")
+        }
+
+        // Now verify `verifyNoActiveSessions()` flags remaining assignments from `colab usage`.
+        mockAuth.setComputeUsage(
+            ColabComputeUsage(balance: 48.0, usageRatePerHour: 1.97, activeAssignments: 1)
+        )
+        await orchestrator.verifyNoActiveSessions()
+        let remainingVerification = await orchestrator.lastStopVerification
+        if case .remainingActive(let sessionsCount, let assignmentsCount, let burnRate, _) = remainingVerification {
+            XCTAssertEqual(sessionsCount, 0)
+            XCTAssertEqual(assignmentsCount, 1)
+            XCTAssertEqual(burnRate, 1.97)
+        } else {
+            XCTFail("Expected .remainingActive verification, got \(String(describing: remainingVerification))")
+        }
+
+        await orchestrator.dismissStopVerification()
+        let dismissed = await orchestrator.lastStopVerification
+        XCTAssertNil(dismissed)
     }
 
     private func waitUntil(timeoutSeconds: TimeInterval, predicate: @escaping @MainActor () async -> Bool) async -> Bool {

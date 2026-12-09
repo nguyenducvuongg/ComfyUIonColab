@@ -26,7 +26,8 @@
   - **SSH-Tailscale** *(Mới)*: Mở cổng SSH mã hóa qua mạng riêng Tailscale WireGuard, chuyển tiếp thẳng ComfyUI về `http://127.0.0.1:8188` trên máy cá nhân (hỗ trợ cả Terminal, SFTP/rsync, VS Code / Antigravity Remote-SSH), mọi Models/Input/Output/Workflow vẫn lưu trực tiếp trên Google Drive.
   - **Cloudflare Quick Tunnel**: Tạo link công khai dự phòng qua `cloudflared` (tích hợp drain pipe chống treo).
 - 📜 **Live Log Streaming Thời Gian Thực**: Stream log theo chunk hỗ trợ thanh tiến trình `tqdm` (`it/s`), kết nối WebSocket và quá trình nạp mô hình.
-- 💾 **Smart Live Backup (.tar.zst + Manifest)**: Tự động khôi phục Custom Nodes từ Google Drive; phát hiện node mới cài từ ComfyUI-Manager, lưu kèm `custom_nodes_manifest.json` và tự động bỏ qua `.venv`/`node_modules`/file nặng >50 MB.
+- 💾 **Always-Latest + Fast Manifest Diff & Smart Live Backup (.tar.zst + Manifest)**: Luôn cập nhật ComfyUI Core, `ComfyUI-Pixaroma`, Custom Nodes mặc định, Custom Nodes người dùng tự cài và tùy chọn `ComfyReel` (`origin/HEAD`, có thể ghim qua `COMFYCOLAB_COMFYREEL_COMMIT`) lên phiên bản mới nhất; so sánh nhanh `git ls-remote` với `custom_nodes_manifest.json` (`12` luồng) + cache SHA-256 `requirements.txt` để bỏ qua node/thư viện chưa đổi và tự động sao lưu node mới từ ComfyUI-Manager (loại trừ `.venv`/`node_modules`/`ComfyReel`/file >50 MB).
+- 🎬 **ComfyReel Studio (Opt-In + FUSE-Safe SQLite)**: Tùy chọn bật `Install_ComfyReel` ngay trong Colab form, tự động vá SQLite sang NVMe `/tmp/comfyreel/data.db` và đồng bộ `sqlite3.backup()` về Google Drive mỗi 30 giây & khi dừng.
 - 📁 **Lưu Trữ Phẳng An Toàn Tuyệt Đối (Collision-Safe Storage)**: Gom tệp chuẩn phẳng cho `input/` và `output/`, giữ nguyên mọi tệp trên Google Drive `MyDrive/ComfyUI_Data/`.
 - 🔄 **Động Cơ Đồng Bộ 1 Chiều Output ➔ Input**: Tự động chuyển ảnh/video kết xuất từ `output/` sang `input/` thời gian thực.
 - 🎨 **Tự Động Cập Nhật Pixaroma Mới Nhất & Thư Viện Workflow Mẫu Chống Trùng Lặp (`Alt + W`)**: Đồng bộ 26+ workflow mẫu chính hãng vào `workflows/Pixaroma/` bằng SHA256 deduplication.
@@ -108,7 +109,9 @@ ComfyUI_Data/
 3. Run **Step 2** and choose:
    - **`Colab-Proxy`** for instant browser access inside your Google session.
    - **`SSH-Tailscale`** to tunnel ComfyUI directly to `http://127.0.0.1:8188` on your personal machine (`cd comfyColab_Notebook && python3 scripts/local_connect.py`), with persistent Google Drive storage for models, inputs, outputs, and workflows.
-   - **`Cloudflare`** for a temporary public tunnel URL.
+      - **`Cloudflare`** for a temporary public tunnel URL.
+- **Always-Latest + Fast Manifest Diff:** Tracks latest upstream commits across ComfyUI Core, `ComfyUI-Pixaroma`, optional `ComfyReel` (`Install_ComfyReel`, overridable via `COMFYCOLAB_COMFYREEL_COMMIT`), default custom nodes, and user-installed custom nodes using lightweight `git ls-remote` checks against `custom_nodes_manifest.json` and SHA-256 `requirements.txt` caching.
+- **Verification:** Run `cd comfyColab_Notebook && python3 -m unittest discover -s tests -v`.
 
 ---
 

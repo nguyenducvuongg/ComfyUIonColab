@@ -61,18 +61,57 @@ public enum DiscoverySource: String, Codable, Equatable, Hashable, Sendable {
 /// Discovered remote Colab runtime eligible for Re-attach or Stop.
 public struct ColabSessionRecord: Equatable, Identifiable, Codable, Hashable, Sendable {
     public let id: String
+    public let endpoint: String?
     public let gpu: String?
     public let status: String
     public let source: DiscoverySource
+    public let isOrphaned: Bool
 
     public var name: String { id }
+    public var stopIdentifier: String { isOrphaned ? (endpoint ?? id) : id }
+    public var canReattach: Bool { !isOrphaned }
 
-    public init(id: String, gpu: String? = nil, status: String, source: DiscoverySource) {
+    enum CodingKeys: String, CodingKey {
+        case id
+        case endpoint
+        case gpu
+        case status
+        case source
+        case isOrphaned
+    }
+
+    public init(
+        id: String,
+        endpoint: String? = nil,
+        gpu: String? = nil,
+        status: String,
+        source: DiscoverySource,
+        isOrphaned: Bool = false
+    ) {
         self.id = id
+        self.endpoint = endpoint
         self.gpu = gpu
         self.status = status
         self.source = source
+        self.isOrphaned = isOrphaned
     }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        endpoint = try container.decodeIfPresent(String.self, forKey: .endpoint)
+        gpu = try container.decodeIfPresent(String.self, forKey: .gpu)
+        status = try container.decode(String.self, forKey: .status)
+        source = try container.decode(DiscoverySource.self, forKey: .source)
+        isOrphaned = try container.decodeIfPresent(Bool.self, forKey: .isOrphaned) ?? false
+    }
+}
+
+/// Post-stop audit status confirming whether zero Colab runtimes remain assigned.
+public enum StopVerificationResult: Equatable, Sendable {
+    case verifiedClear(terminatedCount: Int, remainingBalance: Double?, verifiedAt: Date)
+    case remainingActive(sessionsCount: Int, assignmentsCount: Int, burnRatePerHour: Double?, verifiedAt: Date)
+    case unverified(detail: String, verifiedAt: Date)
 }
 
 /// Download mode supported by the integrated model downloader.

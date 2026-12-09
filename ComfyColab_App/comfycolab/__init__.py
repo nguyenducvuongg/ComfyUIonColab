@@ -118,13 +118,15 @@ def launch_setup(
     print("[COMFYCOLAB_STAGE:CUSTOM_NODES]", flush=True)
     custom_nodes_dir = os.path.join(comfyui_dir, "custom_nodes")
     restored, backup_archive = restore_custom_nodes_backup(ACTIVE_DATA_DIR, custom_nodes_dir, force_reinstall)
+    manifest_path = os.path.join(os.path.dirname(backup_archive), "custom_nodes_manifest.json") if backup_archive else None
 
     # Đồng bộ / cài đặt các Custom Nodes chính thống
     has_new_nodes = setup_all_custom_nodes(
         custom_nodes_dir,
         update_nodes=update_nodes,
         install_video_nodes=install_video_nodes,
-        drive_default_workflows=drive_wf
+        drive_default_workflows=drive_wf,
+        manifest_path=manifest_path,
     )
 
     # 7. Cập nhật / tạo bản sao lưu Smart Live Backup

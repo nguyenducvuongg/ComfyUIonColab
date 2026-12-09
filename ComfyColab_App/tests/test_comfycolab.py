@@ -1730,8 +1730,234 @@ def get_annotated_filepath(name, default_dir=None):
             self.assertEqual(res2.returncode, 0, res2.stderr)
             self.assertIn("[COMFYCOLAB_STAGE:REATTACHED]", res2.stdout)
             self.assertIn("[COMFYCOLAB_TAILSCALE_URL:https://my-colab.tailnet-abc.ts.net]", res2.stdout)
+
+            # Re-attach with ENABLE_TAILSCALE=1 and missing URL file -> hot-starts Tailscale serve
+            os.remove(url_file)
+            open(py_record, "w", encoding="utf-8").close()
+            env["COMFYCOLAB_TAILSCALE_PID_FILE"] = os.path.join(tmp_dir, "missing_tailscaled.pid")
+            res3 = subprocess.run(
+                ["bash", script_path, "--enable-tailscale", "1", "--tailscale-hostname", "my-colab"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res3.returncode, 0, res3.stderr)
+            self.assertIn("[COMFYCOLAB_STAGE:REATTACHED]", res3.stdout)
+            self.assertIn("[COMFYCOLAB_STAGE:READY]", res3.stdout)
+            with open(py_record, "r", encoding="utf-8") as f:
+                hot_call = f.read()
+            self.assertIn("my-colab", hot_call)
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_fast_manifest_diff_skips_unchanged_and_updates_extra_user_nodes(self):
+        from comfycolab.custom_nodes import (
+            export_custom_nodes_manifest,
+            load_custom_nodes_manifest,
+            setup_all_custom_nodes,
+        )
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_fast_diff_")
+        try:
+            custom_nodes = os.path.join(tmp_dir, "custom_nodes")
+            manifest_path = os.path.join(tmp_dir, "backup", "custom_nodes_manifest.json")
+            os.makedirs(os.path.dirname(manifest_path), exist_ok=True)
+
+            # Node A & B restored from backup (no .git); UserExtra has .git; ComfyReel excluded
+            node_a = os.path.join(custom_nodes, "NodeA")
+            node_b = os.path.join(custom_nodes, "NodeB")
+            user_extra = os.path.join(custom_nodes, "UserExtra")
+            reel_dir = os.path.join(custom_nodes, "ComfyReel")
+            for p in (node_a, node_b, os.path.join(user_extra, ".git"), reel_dir):
+                os.makedirs(p, exist_ok=True)
+
+            with open(manifest_path, "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "NodeA": {"url": "https://example.com/NodeA.git", "commit": "aaa111"},
+                        "NodeB": {"url": "https://example.com/NodeB.git", "commit": "bbb111"},
+                    },
+                    f,
+                )
+
+            # Preserves url/commit when .git is absent
+            preserved = export_custom_nodes_manifest(custom_nodes, manifest_path)
+            self.assertEqual(preserved["NodeA"], {"url": "https://example.com/NodeA.git", "commit": "aaa111"})
+
+            head_state = {user_extra: "ccc111"}
+            git_calls = []
+
+            def fake_run(cmd, **kwargs):
+                git_calls.append(list(cmd))
+                if cmd[:2] == ["git", "ls-remote"]:
+                    url = cmd[2]
+                    if "NodeA" in url:
+                        return subprocess.CompletedProcess(cmd, 0, stdout="aaa111\tHEAD\n", stderr="")
+                    if "NodeB" in url:
+                        return subprocess.CompletedProcess(cmd, 0, stdout="bbb222\tHEAD\n", stderr="")
+                    if "UserExtra" in url:
+                        return subprocess.CompletedProcess(cmd, 0, stdout="ccc222\tHEAD\n", stderr="")
+                if len(cmd) >= 4 and cmd[:2] == ["git", "-C"]:
+                    repo = cmd[2]
+                    action = cmd[3:]
+                    if action == ["remote", "get-url", "origin"]:
+                        return subprocess.CompletedProcess(cmd, 0, stdout="https://example.com/UserExtra.git\n", stderr="")
+                    if action == ["rev-parse", "HEAD"]:
+                        return subprocess.CompletedProcess(cmd, 0, stdout=head_state.get(repo, "") + "\n", stderr="")
+                    if action[:2] == ["reset", "--hard"]:
+                        if repo == node_b:
+                            head_state[repo] = "bbb222"
+                        elif repo == user_extra:
+                            head_state[repo] = "ccc222"
+                        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            mock_cfg = {
+                "core_nodes": [
+                    {"name": "NodeA", "url": "https://example.com/NodeA.git"},
+                    {"name": "NodeB", "url": "https://example.com/NodeB.git"},
+                ],
+                "video_nodes": [],
+            }
+            with patch("comfycolab.custom_nodes.load_default_nodes", return_value=mock_cfg), \
+                 patch("comfycolab.custom_nodes.ensure_pixaroma_latest", return_value=False), \
+                 patch("comfycolab.custom_nodes.patch_vhs_loadvideo"), \
+                 patch("comfycolab.custom_nodes.subprocess.run", side_effect=fake_run):
+                changed = setup_all_custom_nodes(
+                    custom_nodes,
+                    update_nodes=True,
+                    install_video_nodes=False,
+                    manifest_path=manifest_path,
+                )
+
+            self.assertTrue(changed)
+            # NodeA matched remote HEAD via ls-remote -> never fetched/initialized
+            self.assertFalse(any(c[:3] == ["git", "-C", node_a] and "fetch" in c for c in git_calls))
+            # NodeB and UserExtra updated to remote HEAD
+            self.assertTrue(any(c[:3] == ["git", "-C", node_b] and "fetch" in c for c in git_calls))
+            self.assertTrue(any(c[:3] == ["git", "-C", user_extra] and "fetch" in c for c in git_calls))
+            # ComfyReel excluded from user extra discovery
+            self.assertFalse(any(reel_dir in c for c in git_calls))
+
+            updated_manifest = load_custom_nodes_manifest(manifest_path)
+            self.assertEqual(updated_manifest["NodeA"]["commit"], "aaa111")
+            self.assertEqual(updated_manifest["UserExtra"]["commit"], "ccc222")
+            self.assertEqual(updated_manifest["UserExtra"]["url"], "https://example.com/UserExtra.git")
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_pixaroma_fast_manifest_skip_without_git_dir(self):
+        tmp_dir = tempfile.mkdtemp(prefix="pix_fast_skip_")
+        try:
+            custom_nodes = os.path.join(tmp_dir, "custom_nodes")
+            pix_dir = os.path.join(custom_nodes, "ComfyUI-Pixaroma")
+            os.makedirs(pix_dir, exist_ok=True)
+            calls = []
+
+            def fake_run(cmd, **kwargs):
+                calls.append(list(cmd))
+                if cmd[:2] == ["git", "ls-remote"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="pix111\tHEAD\n", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with patch("comfycolab.custom_nodes.subprocess.run", side_effect=fake_run):
+                changed = ensure_pixaroma_latest(custom_nodes, known_commit="pix111")
+
+            self.assertFalse(changed)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][:2], ["git", "ls-remote"])
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_comfyreel_always_latest_and_optional_env_pin(self):
+        from comfycolab.custom_nodes import install_comfyreel_if_enabled
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfyreel_latest_")
+        try:
+            comfy_dir = os.path.join(tmp_dir, "ComfyUI")
+            drive_dir = os.path.join(tmp_dir, "DriveData")
+            reel_dir = os.path.join(comfy_dir, "custom_nodes", "ComfyReel")
+            os.makedirs(os.path.join(reel_dir, ".git"), exist_ok=True)
+            os.makedirs(drive_dir, exist_ok=True)
+
+            calls = []
+            state = {"head": "old111"}
+
+            def fake_run(cmd, **kwargs):
+                calls.append(list(cmd))
+                if cmd[:2] == ["git", "ls-remote"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="new222\tHEAD\n", stderr="")
+                if len(cmd) >= 4 and cmd[:2] == ["git", "-C"]:
+                    if cmd[3:] == ["rev-parse", "HEAD"]:
+                        return subprocess.CompletedProcess(cmd, 0, stdout=state["head"] + "\n", stderr="")
+                    if cmd[3:5] == ["reset", "--hard"]:
+                        state["head"] = "new222"
+                    elif cmd[3:5] == ["checkout", "--detach"]:
+                        state["head"] = cmd[5]
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with patch.dict(os.environ, {"COMFYCOLAB_COMFYREEL_COMMIT": ""}), \
+                 patch("comfycolab.custom_nodes.subprocess.run", side_effect=fake_run):
+                ok = install_comfyreel_if_enabled(comfy_dir, drive_dir, enabled=True)
+            self.assertTrue(ok)
+            self.assertEqual(state["head"], "new222")
+            self.assertTrue(any("fetch" in c and "HEAD" in c for c in calls))
+
+            # Env pin override triggers checkout --detach to pinned commit
+            calls.clear()
+            with patch.dict(os.environ, {"COMFYCOLAB_COMFYREEL_COMMIT": "custompin123"}), \
+                 patch("comfycolab.custom_nodes.subprocess.run", side_effect=fake_run):
+                ok_pin = install_comfyreel_if_enabled(comfy_dir, drive_dir, enabled=True)
+            self.assertTrue(ok_pin)
+            self.assertEqual(state["head"], "custompin123")
+            self.assertTrue(any("custompin123" in c for c in calls))
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_install_comfyui_requirements_sha256_stamp_cache(self):
+        from comfycolab.environment import install_comfyui_requirements
+
+        tmp_dir = tempfile.mkdtemp(prefix="reqs_stamp_")
+        try:
+            req_path = os.path.join(tmp_dir, "requirements.txt")
+            with open(req_path, "w", encoding="utf-8") as f:
+                f.write("numpy>=1.26.0\ntorch>=2.4.0\n")
+
+            pip_calls = []
+
+            def fake_run(cmd, **kwargs):
+                pip_calls.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with patch("comfycolab.environment.importlib.util.find_spec", return_value=object()), \
+                 patch("comfycolab.environment.get_pytorch_cuda_index_url", return_value="https://download.pytorch.org/whl/cu124"), \
+                 patch("comfycolab.environment.subprocess.run", side_effect=fake_run):
+                install_comfyui_requirements(tmp_dir)
+                self.assertEqual(len(pip_calls), 1)
+                self.assertTrue(os.path.isfile(os.path.join(tmp_dir, ".comfycolab_core_reqs.sha256")))
+
+                # Second call skips unchanged requirements.txt
+                install_comfyui_requirements(tmp_dir)
+                self.assertEqual(len(pip_calls), 1)
+
+                # Changing requirements.txt invalidates stamp cache
+                with open(req_path, "a", encoding="utf-8") as f:
+                    f.write("einops>=0.7.0\n")
+                install_comfyui_requirements(tmp_dir)
+                self.assertEqual(len(pip_calls), 2)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_ultra_notebook_exposes_comfyreel_toggle(self):
+        import ast
+        nb_path = os.path.join(REPO_ROOT, "ComfyUI_Colab_Ultra.ipynb")
+        with open(nb_path, "r", encoding="utf-8") as f:
+            nb = json.load(f)
+        code = "".join(nb["cells"][1]["source"])
+        ast.parse(code)
+        self.assertIn("Install_ComfyReel = False", code)
+        self.assertIn("install_comfyreel=Install_ComfyReel", code)
 
 
 if __name__ == "__main__":

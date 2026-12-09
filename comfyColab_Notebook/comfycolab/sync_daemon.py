@@ -5,25 +5,47 @@
 """
 
 import os
-import time
 import shutil
+import sqlite3
+import tempfile
 import threading
+import time
+from .config import DEFAULT_COMFYREEL_LOCAL_DB_PATH, DEFAULT_DRIVE_DATA_DIR
 from .custom_nodes import create_compact_nodes_backup
 
 _SYNC_STOP_EVENT = None
+_SYNC_THREAD = None
 _BACKUP_STOP_EVENT = None
+_BACKUP_THREAD = None
+_COMFYREEL_STOP_EVENT = None
+_COMFYREEL_THREAD = None
 _BACKUP_WRITE_LOCK = threading.Lock()
+_COMFYREEL_SYNC_LOCK = threading.Lock()
+
 
 def _stop_existing_event(ev):
     if ev is not None:
         ev.set()
+
+
+def stop_sync_daemons(join_timeout=1.0):
+    """Dừng các luồng sync/backup daemon đang chạy trong process hiện tại."""
+    global _SYNC_THREAD, _BACKUP_THREAD, _COMFYREEL_THREAD
+    _stop_existing_event(_SYNC_STOP_EVENT)
+    _stop_existing_event(_BACKUP_STOP_EVENT)
+    _stop_existing_event(_COMFYREEL_STOP_EVENT)
+    for attr_name in ("_SYNC_THREAD", "_BACKUP_THREAD", "_COMFYREEL_THREAD"):
+        t = globals().get(attr_name)
+        if t is not None and t.is_alive():
+            t.join(timeout=join_timeout)
+        globals()[attr_name] = None
 
 def start_output_to_input_sync_daemon(out_dir, in_dir):
     """
     Kích hoạt tiến trình đồng bộ 1 chiều hướng sự kiện từ Output sang Input thời gian thực.
     Tiết kiệm dung lượng và CPU bằng cách dùng os.scandir và kiểm tra kích thước ổn định trước khi copy.
     """
-    global _SYNC_STOP_EVENT
+    global _SYNC_STOP_EVENT, _SYNC_THREAD
     _stop_existing_event(_SYNC_STOP_EVENT)
     stop_event = threading.Event()
     _SYNC_STOP_EVENT = stop_event
@@ -70,6 +92,7 @@ def start_output_to_input_sync_daemon(out_dir, in_dir):
             stop_event.wait(1.0)
 
     t = threading.Thread(target=_sync_worker, daemon=True)
+    _SYNC_THREAD = t
     t.start()
     print("⚡️ Đã kích hoạt Động cơ Đồng bộ 1 Chiều Output -> Input Thời Gian Thực!")
 
@@ -104,7 +127,7 @@ def start_custom_nodes_backup_daemon(local_nodes_dir, backup_zip_path):
     Tiến trình chạy ngầm phát hiện Custom Node mới cài đặt từ UI (ComfyUI-Manager)
     và tự động nén sao lưu lên Google Drive vĩnh viễn.
     """
-    global _BACKUP_STOP_EVENT
+    global _BACKUP_STOP_EVENT, _BACKUP_THREAD
     _stop_existing_event(_BACKUP_STOP_EVENT)
     stop_event = threading.Event()
     _BACKUP_STOP_EVENT = stop_event
@@ -134,5 +157,92 @@ def start_custom_nodes_backup_daemon(local_nodes_dir, backup_zip_path):
             stop_event.wait(15.0)
 
     t = threading.Thread(target=_sync_worker, daemon=True)
+    _BACKUP_THREAD = t
     t.start()
     print("⚡️ Đã kích hoạt Smart Live Backup Daemon (Tự động sao lưu mọi node mới lên Drive)!")
+
+
+def sync_comfyreel_sqlite_once(local_db_path, drive_db_path):
+    """Sao lưu an toàn SQLite của ComfyReel từ NVMe /tmp sang Google Drive qua sqlite3.backup() + replace."""
+    if not local_db_path or not drive_db_path or not os.path.isfile(local_db_path):
+        return False
+
+    drive_parent = os.path.dirname(os.path.abspath(drive_db_path))
+    if drive_parent:
+        os.makedirs(drive_parent, exist_ok=True)
+
+    stage_dir = tempfile.mkdtemp(prefix="comfyreel_stage_")
+    stage_db = os.path.join(stage_dir, "data.db")
+    tmp_drive = f"{drive_db_path}.tmp"
+    src_conn = None
+    stage_conn = None
+    try:
+        with _COMFYREEL_SYNC_LOCK:
+            src_conn = sqlite3.connect(local_db_path, timeout=5.0)
+            stage_conn = sqlite3.connect(stage_db)
+            src_conn.backup(stage_conn)
+            stage_conn.commit()
+            stage_conn.close()
+            stage_conn = None
+            src_conn.close()
+            src_conn = None
+
+            shutil.copy2(stage_db, tmp_drive)
+            os.replace(tmp_drive, drive_db_path)
+            return True
+    except Exception:
+        if os.path.exists(tmp_drive):
+            try:
+                os.remove(tmp_drive)
+            except OSError:
+                pass
+        return False
+    finally:
+        for conn in (stage_conn, src_conn):
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        shutil.rmtree(stage_dir, ignore_errors=True)
+
+
+def start_comfyreel_sqlite_sync_daemon(
+    local_db_path=DEFAULT_COMFYREEL_LOCAL_DB_PATH,
+    drive_db_path=os.path.join(DEFAULT_DRIVE_DATA_DIR, "comfyreel", "data.db"),
+    interval=30.0,
+):
+    """Đồng bộ định kỳ SQLite của ComfyReel từ /tmp về Drive (tránh lỗi WAL/lock trên Drive FUSE)."""
+    global _COMFYREEL_STOP_EVENT, _COMFYREEL_THREAD
+    _stop_existing_event(_COMFYREEL_STOP_EVENT)
+    stop_event = threading.Event()
+    _COMFYREEL_STOP_EVENT = stop_event
+
+    def _sync_worker():
+        last_mtime = None
+        wait_interval = max(0.05, float(interval))
+        try:
+            while not stop_event.is_set():
+                try:
+                    if os.path.isfile(local_db_path):
+                        cur_mtime = os.path.getmtime(local_db_path)
+                        if cur_mtime != last_mtime:
+                            if sync_comfyreel_sqlite_once(local_db_path, drive_db_path):
+                                last_mtime = cur_mtime
+                except Exception:
+                    pass
+                stop_event.wait(wait_interval)
+        finally:
+            try:
+                if os.path.isfile(local_db_path):
+                    cur_mtime = os.path.getmtime(local_db_path)
+                    if cur_mtime != last_mtime:
+                        sync_comfyreel_sqlite_once(local_db_path, drive_db_path)
+            except Exception:
+                pass
+
+    t = threading.Thread(target=_sync_worker, daemon=True)
+    _COMFYREEL_THREAD = t
+    t.start()
+    print("💾 Đã kích hoạt ComfyReel SQLite FUSE-Safe Sync Daemon (NVMe -> Drive)!")
+    return t

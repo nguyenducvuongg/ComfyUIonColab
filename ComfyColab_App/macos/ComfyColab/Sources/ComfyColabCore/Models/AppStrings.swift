@@ -347,6 +347,27 @@ public enum AppStringKey: CaseIterable, Sendable {
     case phoneVCamCopiedToast
     case phoneVCamOpenBrowserButton
     case phoneVCamSetupGuide
+
+    // Session Termination & Post-Stop Audit
+    case stopAllSessionsButton
+    case stopAllSessionsConfirmTitle
+    case stopAllSessionsConfirmBody
+    case stopAllSessionsConfirmAction
+    case verifySessionsStoppedButton
+    case orphanedSessionBadge
+    case orphanedSessionTitle
+    case stopVerificationClearTitle
+    case stopVerificationClearDetail
+    case stopVerificationRemainingTitle
+    case stopVerificationRemainingHint
+    case stopVerificationUnverifiedTitle
+    case unlistedAssignmentsWarning
+
+    // Toolbar & WebView Polish
+    case settingsTailscaleSavedButDisabledHint
+    case workspaceHideToolbarButton
+    case workspaceShowToolbarButton
+    case toolbarModelsShort
 }
 
 /// Provides Vietnamese (primary) and English (secondary) copy for every UI string.
@@ -690,6 +711,25 @@ public enum AppStrings {
         case .phoneVCamCopiedToast: return "Đã sao chép"
         case .phoneVCamOpenBrowserButton: return "Mở trên Mac"
         case .phoneVCamSetupGuide: return "1. Cài app Tailscale trên iPhone/Android và đăng nhập cùng Tailnet.\n2. Bật MagicDNS + HTTPS trong mục DNS của Tailscale Admin, sau đó quét mã QR trên."
+
+        case .stopAllSessionsButton: return "Ngắt & xóa tất cả phiên"
+        case .stopAllSessionsConfirmTitle: return "Ngắt & xóa toàn bộ phiên Google Colab?"
+        case .stopAllSessionsConfirmBody: return "Thao tác này sẽ đóng đường hầm SSH cục bộ, dừng mọi runtime đang chạy (kể cả phiên ẩn [?]) và thu hồi tài nguyên GPU để ngừng tiêu tốn Compute Units."
+        case .stopAllSessionsConfirmAction: return "Ngắt & xóa ngay"
+        case .verifySessionsStoppedButton: return "Xác nhận 0 phiên"
+        case .orphanedSessionBadge: return "[?] Ẩn trên Colab"
+        case .orphanedSessionTitle: return "Phiên chạy trên máy chủ Colab (ngoài sessions.json)"
+        case .stopVerificationClearTitle: return "Đã xác nhận: 0 phiên Colab đang chạy"
+        case .stopVerificationClearDetail: return "Không còn máy ảo hay GPU nào giữ Compute Units trên tài khoản."
+        case .stopVerificationRemainingTitle: return "Vẫn còn phiên hoặc phân bổ đang chạy"
+        case .stopVerificationRemainingHint: return "Hãy bấm 'Ngắt & xóa tất cả phiên' lần nữa hoặc kiểm tra trực tiếp trong Google Colab > Manage sessions."
+        case .stopVerificationUnverifiedTitle: return "Chưa xác minh được danh sách phiên Colab"
+        case .unlistedAssignmentsWarning: return "Phát hiện tài nguyên đang được phân bổ trên tài khoản nhưng chưa liệt kê trong colab sessions. Bấm 'Ngắt & xóa tất cả phiên' để dọn sạch hoặc kiểm tra Google Colab."
+
+        case .settingsTailscaleSavedButDisabledHint: return "Đã lưu Auth Key trong Keychain nhưng công tắc 'Bật Tailscale Direct' phía trên đang tắt — hãy bật công tắc và khởi động/nối lại phiên để kích hoạt link https://*.ts.net."
+        case .workspaceHideToolbarButton: return "Thu gọn thanh điều hướng Web"
+        case .workspaceShowToolbarButton: return "Hiện thanh điều hướng Web"
+        case .toolbarModelsShort: return "Tải Model"
         }
     }
 
@@ -1023,6 +1063,25 @@ public enum AppStrings {
         case .phoneVCamCopiedToast: return "Copied"
         case .phoneVCamOpenBrowserButton: return "Open on Mac"
         case .phoneVCamSetupGuide: return "1. Install Tailscale on iPhone/Android and sign into the same Tailnet.\n2. Enable MagicDNS + HTTPS in Tailscale Admin DNS settings, then scan the QR code above."
+
+        case .stopAllSessionsButton: return "Kill & Delete All Sessions"
+        case .stopAllSessionsConfirmTitle: return "Kill & delete all Google Colab sessions?"
+        case .stopAllSessionsConfirmBody: return "This tears down local SSH tunnels, stops all active runtimes (including orphaned [?] assignments), and unassigns GPUs to stop Compute Unit charges."
+        case .stopAllSessionsConfirmAction: return "Kill & Delete All"
+        case .verifySessionsStoppedButton: return "Verify 0 Active"
+        case .orphanedSessionBadge: return "[?] Server Assignment"
+        case .orphanedSessionTitle: return "Remote Colab server assignment (outside sessions.json)"
+        case .stopVerificationClearTitle: return "Verified: 0 Active Colab Sessions"
+        case .stopVerificationClearDetail: return "No remote runtimes or GPU assignments are consuming Compute Units."
+        case .stopVerificationRemainingTitle: return "Active Sessions or Assignments Remaining"
+        case .stopVerificationRemainingHint: return "Run 'Kill & Delete All Sessions' again or check Google Colab > Manage sessions directly."
+        case .stopVerificationUnverifiedTitle: return "Could Not Verify Colab Sessions"
+        case .unlistedAssignmentsWarning: return "Account telemetry still reports active Compute assignments not listed by `colab sessions`. Run 'Kill & Delete All Sessions' or verify in Google Colab."
+
+        case .settingsTailscaleSavedButDisabledHint: return "Auth Key is saved in Keychain, but 'Enable Tailscale Direct' above is off — turn it on and restart or re-attach your session for https://*.ts.net."
+        case .workspaceHideToolbarButton: return "Hide Web Bar"
+        case .workspaceShowToolbarButton: return "Show Web Bar"
+        case .toolbarModelsShort: return "Models"
         }
     }
 }

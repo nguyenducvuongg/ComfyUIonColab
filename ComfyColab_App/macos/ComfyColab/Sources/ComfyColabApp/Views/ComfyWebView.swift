@@ -116,6 +116,7 @@ struct ComfyWebView: View {
     let tailscaleURL: URL?
     let preferTailscaleDirect: Bool
     let reconnectAttempt: (attempt: Int, maxAttempts: Int)?
+    @Binding var isToolbarCollapsed: Bool
     let onOpenExternalBrowser: () -> Void
     let onPopOutComfyReel: () -> Void
     let onShowPhoneVCamQR: (() -> Void)?
@@ -137,6 +138,7 @@ struct ComfyWebView: View {
         tailscaleURL: URL? = nil,
         preferTailscaleDirect: Bool = true,
         reconnectAttempt: (attempt: Int, maxAttempts: Int)? = nil,
+        isToolbarCollapsed: Binding<Bool> = .constant(false),
         onOpenExternalBrowser: @escaping () -> Void,
         onPopOutComfyReel: @escaping () -> Void = {},
         onShowPhoneVCamQR: (() -> Void)? = nil
@@ -149,6 +151,7 @@ struct ComfyWebView: View {
         self.tailscaleURL = tailscaleURL
         self.preferTailscaleDirect = preferTailscaleDirect
         self.reconnectAttempt = reconnectAttempt
+        _isToolbarCollapsed = isToolbarCollapsed
         self.onOpenExternalBrowser = onOpenExternalBrowser
         self.onPopOutComfyReel = onPopOutComfyReel
         self.onShowPhoneVCamQR = onShowPhoneVCamQR
@@ -180,11 +183,16 @@ struct ComfyWebView: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
-            glassToolbar
+        VStack(spacing: isToolbarCollapsed ? 0 : 8) {
+            if !isToolbarCollapsed {
+                glassToolbar
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
             webSurface
         }
-        .padding(14)
+        .padding(.horizontal, isToolbarCollapsed ? 6 : 10)
+        .padding(.bottom, isToolbarCollapsed ? 6 : 10)
+        .padding(.top, isToolbarCollapsed ? 4 : 6)
         .onChange(of: workspaceMode) { _, nextMode in
             if nextMode == .comfyReel || nextMode == .split {
                 hasActivatedComfyReel = true
@@ -193,78 +201,101 @@ struct ComfyWebView: View {
         .onChange(of: preferTailscaleDirect) { _, nextValue in
             useTailscaleRoute = nextValue
         }
+        .onChange(of: tailscaleURL) { _, nextURL in
+            if nextURL != nil && preferTailscaleDirect {
+                useTailscaleRoute = true
+            }
+        }
     }
 
-    // MARK: - Dark Liquid Glass Toolbar
+    // MARK: - Dark Tech Noir Workspace Bar
 
     private var glassToolbar: some View {
         let vm = activeViewModel
+        let barShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         return ViewThatFits(in: .horizontal) {
-            toolbarRow(for: vm, compactExternalButton: false)
-            toolbarRow(for: vm, compactExternalButton: true)
+            toolbarRow(for: vm, compactActions: false)
+            toolbarRow(for: vm, compactActions: true)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .liquidGlassChrome(cornerRadius: 16, tint: accentColor)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(height: 36)
+        .background(Color(red: 0.039, green: 0.051, blue: 0.071), in: barShape)
+        .overlay(
+            barShape.strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
+        )
     }
 
-    private func toolbarRow(for vm: ComfyWebViewModel, compactExternalButton: Bool) -> some View {
-        HStack(spacing: 8) {
-            LiquidGlassContainer(spacing: 6) {
-                HStack(spacing: 6) {
-                    toolbarIconButton(
-                        systemImage: "chevron.backward",
-                        help: AppStrings.text(.webViewBack, language: language),
-                        disabled: !vm.canGoBack
-                    ) {
-                        vm.goBack()
-                    }
-
-                    toolbarIconButton(
-                        systemImage: "chevron.forward",
-                        help: AppStrings.text(.webViewForward, language: language),
-                        disabled: !vm.canGoForward
-                    ) {
-                        vm.goForward()
-                    }
-
-                    toolbarIconButton(
-                        systemImage: "arrow.clockwise",
-                        help: AppStrings.text(.webViewReload, language: language),
-                        disabled: false
-                    ) {
-                        vm.reload()
-                    }
-
-                    resetZoomButton(for: vm)
+    private func toolbarRow(for vm: ComfyWebViewModel, compactActions: Bool) -> some View {
+        HStack(spacing: 7) {
+            HStack(spacing: 3) {
+                toolbarIconButton(
+                    systemImage: "chevron.backward",
+                    help: AppStrings.text(.webViewBack, language: language),
+                    disabled: !vm.canGoBack
+                ) {
+                    vm.goBack()
                 }
+
+                toolbarIconButton(
+                    systemImage: "chevron.forward",
+                    help: AppStrings.text(.webViewForward, language: language),
+                    disabled: !vm.canGoForward
+                ) {
+                    vm.goForward()
+                }
+
+                toolbarIconButton(
+                    systemImage: "arrow.clockwise",
+                    help: AppStrings.text(.webViewReload, language: language),
+                    disabled: false
+                ) {
+                    vm.reload()
+                }
+
+                resetZoomButton(for: vm)
             }
             .fixedSize(horizontal: true, vertical: false)
 
             endpointPill(for: vm)
-                .frame(minWidth: 64, idealWidth: compactExternalButton ? 120 : 150, maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 72, idealWidth: compactActions ? 130 : 190, maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(-1)
 
-            Picker("", selection: $workspaceMode) {
-                ForEach(WorkspaceViewMode.allCases) { mode in
-                    Text(mode.title(language: language))
-                        .tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize(horizontal: true, vertical: false)
+            workspaceModeSwitcher
+                .fixedSize(horizontal: true, vertical: false)
 
             if tailscaleURL != nil {
-                FLXButton(
-                    AppStrings.text(isTailscaleRouteActive ? .workspaceRouteTailscale : .workspaceRouteSSH, language: language),
-                    systemImage: isTailscaleRouteActive ? "bolt.horizontal.fill" : "terminal",
-                    variant: isTailscaleRouteActive ? .primary : .secondary
-                ) {
+                Button {
                     useTailscaleRoute.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: isTailscaleRouteActive ? "bolt.horizontal.fill" : "terminal")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(isTailscaleRouteActive ? LiquidGlassPalette.cyanAccent : LiquidGlassPalette.textSecondary)
+                        Text(AppStrings.text(isTailscaleRouteActive ? .workspaceRouteTailscale : .workspaceRouteSSH, language: language))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(LiquidGlassPalette.textPrimary)
+                            .lineLimit(1)
+                    }
+                    .frame(height: 24)
+                    .padding(.horizontal, 8)
+                    .background(
+                        isTailscaleRouteActive
+                            ? LiquidGlassPalette.cyanAccent.opacity(0.14)
+                            : Color.white.opacity(0.05),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(
+                                isTailscaleRouteActive
+                                    ? LiquidGlassPalette.cyanAccent.opacity(0.45)
+                                    : Color.white.opacity(0.09),
+                                lineWidth: 1
+                            )
+                    )
                 }
-                .controlSize(.small)
-                .lineLimit(1)
+                .buttonStyle(.plain)
                 .fixedSize(horizontal: true, vertical: false)
                 .help(AppStrings.text(.workspaceRouteTooltip, language: language))
 
@@ -279,18 +310,27 @@ struct ComfyWebView: View {
                 }
             }
 
-            FLXButton(
-                AppStrings.text(.workspacePopOutComfyReel, language: language),
-                systemImage: "arrow.up.forward.square",
-                variant: .secondary,
-                action: onPopOutComfyReel
-            )
-            .controlSize(.small)
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .help(AppStrings.text(.workspacePopOutComfyReel, language: language))
+            if isComfyReelEnabled {
+                if compactActions {
+                    toolbarIconButton(
+                        systemImage: "arrow.up.forward.square",
+                        help: AppStrings.text(.workspacePopOutComfyReel, language: language),
+                        disabled: false,
+                        action: onPopOutComfyReel
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                } else {
+                    toolbarLabeledActionButton(
+                        title: AppStrings.text(.workspacePopOutComfyReel, language: language),
+                        systemImage: "arrow.up.forward.square",
+                        help: AppStrings.text(.workspacePopOutComfyReel, language: language),
+                        action: onPopOutComfyReel
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+            }
 
-            if compactExternalButton {
+            if compactActions {
                 toolbarIconButton(
                     systemImage: "safari",
                     help: AppStrings.text(.openExternalBrowserButton, language: language),
@@ -299,17 +339,60 @@ struct ComfyWebView: View {
                 )
                 .fixedSize(horizontal: true, vertical: false)
             } else {
-                FLXButton(
-                    AppStrings.text(.openExternalBrowserButton, language: language),
+                toolbarLabeledActionButton(
+                    title: AppStrings.text(.openExternalBrowserButton, language: language),
                     systemImage: "safari",
-                    variant: .outline,
+                    help: AppStrings.text(.openExternalBrowserButton, language: language),
                     action: onOpenExternalBrowser
                 )
-                .controlSize(.small)
-                .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
             }
+
+            toolbarIconButton(
+                systemImage: "chevron.up",
+                help: AppStrings.text(.workspaceHideToolbarButton, language: language),
+                disabled: false
+            ) {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    isToolbarCollapsed = true
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
         }
+    }
+
+    private var workspaceModeSwitcher: some View {
+        let trackShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return HStack(spacing: 2) {
+            ForEach(WorkspaceViewMode.allCases) { mode in
+                let isSelected = workspaceMode == mode
+                Button {
+                    workspaceMode = mode
+                } label: {
+                    Text(mode.title(language: language))
+                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? LiquidGlassPalette.textPrimary : LiquidGlassPalette.textSecondary)
+                        .padding(.horizontal, 9)
+                        .frame(height: 20)
+                        .background(
+                            isSelected ? LiquidGlassPalette.cyanAccent.opacity(0.16) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? LiquidGlassPalette.cyanAccent.opacity(0.50) : Color.clear,
+                                    lineWidth: 1
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .frame(height: 24)
+        .background(Color.white.opacity(0.04), in: trackShape)
+        .overlay(trackShape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
     }
 
     private func toolbarIconButton(
@@ -318,30 +401,80 @@ struct ComfyWebView: View {
         disabled: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        FLXButton(variant: .secondary, action: action) {
+        Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 12, weight: .semibold))
-                .frame(width: 16, height: 14)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(disabled ? LiquidGlassPalette.textTertiary : LiquidGlassPalette.textSecondary)
+                .frame(width: 24, height: 24)
+                .background(Color.white.opacity(disabled ? 0.02 : 0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.07), lineWidth: 1)
+                )
         }
-        .controlSize(.small)
+        .buttonStyle(.plain)
         .disabled(disabled)
         .help(help)
         .accessibilityLabel(help)
     }
 
+    private func toolbarLabeledActionButton(
+        title: String,
+        systemImage: String,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(LiquidGlassPalette.textSecondary)
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+                    .lineLimit(1)
+            }
+            .frame(height: 24)
+            .padding(.horizontal, 8)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
     @ViewBuilder
     private func resetZoomButton(for vm: ComfyWebViewModel) -> some View {
-        let baseButton = FLXButton(variant: abs(vm.pageZoom - 1.0) > 0.01 ? .primary : .secondary) {
+        let isZoomed = abs(vm.pageZoom - 1.0) > 0.01
+        let baseButton = Button {
             vm.resetZoom()
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(isZoomed ? LiquidGlassPalette.cyanAccent : LiquidGlassPalette.textSecondary)
                 Text(vm.zoomPercentageText)
-                    .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(LiquidGlassPalette.textPrimary)
             }
+            .frame(height: 24)
+            .padding(.horizontal, 7)
+            .background(
+                isZoomed ? LiquidGlassPalette.cyanAccent.opacity(0.14) : Color.white.opacity(0.05),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(
+                        isZoomed ? LiquidGlassPalette.cyanAccent.opacity(0.45) : Color.white.opacity(0.08),
+                        lineWidth: 1
+                    )
+            )
         }
-        .controlSize(.small)
+        .buttonStyle(.plain)
         .help(AppStrings.text(.webViewResetZoom, language: language))
         .accessibilityLabel(AppStrings.text(.webViewResetZoom, language: language))
 
@@ -355,27 +488,48 @@ struct ComfyWebView: View {
     private func endpointPill(for vm: ComfyWebViewModel) -> some View {
         let fallback = workspaceMode == .comfyReel ? comfyReelURL : effectiveRootURL
         let displayURL = vm.currentURL ?? fallback
-        return HStack(spacing: 7) {
+        let dotColor: Color = reconnectAttempt != nil
+            ? LiquidGlassPalette.orangeAccent
+            : (isTailscaleRouteActive ? LiquidGlassPalette.cyanAccent : LiquidGlassPalette.emeraldAccent)
+
+        return HStack(spacing: 6) {
             if vm.isLoading {
                 ProgressView()
                     .controlSize(.mini)
             } else {
                 Circle()
-                    .fill(reconnectAttempt != nil ? LiquidGlassPalette.orangeAccent : (isTailscaleRouteActive ? LiquidGlassPalette.cyanAccent : LiquidGlassPalette.emeraldAccent))
-                    .frame(width: 7, height: 7)
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
             }
 
-            Text(displayURL.absoluteString)
-                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+            Text(Self.cleanEndpointLabel(for: displayURL))
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(LiquidGlassPalette.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .liquidGlassPill(
-            tint: reconnectAttempt != nil ? LiquidGlassPalette.orangeAccent : (isTailscaleRouteActive ? LiquidGlassPalette.cyanAccent : LiquidGlassPalette.emeraldAccent)
+        .frame(height: 24)
+        .padding(.horizontal, 8)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
         )
+        .help(displayURL.absoluteString)
+    }
+
+    private static func cleanEndpointLabel(for url: URL) -> String {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url.absoluteString
+        }
+        components.fragment = nil
+        components.query = nil
+        let host = components.host ?? url.host ?? ""
+        let port = components.port.map { ":\($0)" } ?? ""
+        let path = components.path
+        let suffix = (path.isEmpty || path == "/") ? "" : path
+        let combined = "\(host)\(port)\(suffix)"
+        return combined.isEmpty ? url.absoluteString : combined
     }
 
     // MARK: - Web Surface & Floating Status Pills

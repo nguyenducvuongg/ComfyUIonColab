@@ -229,6 +229,38 @@ struct MenuBarView: View {
                     }
                 }
 
+                if orchestrator.canForceStopRemoteRuntime ||
+                    !orchestrator.existingSessions.isEmpty ||
+                    (orchestrator.computeUsage?.activeAssignments ?? 0) > 0 {
+                    FLXButton(role: .destructive, variant: .outline) {
+                        Task {
+                            await orchestrator.stopAllSessions()
+                        }
+                    } label: {
+                        Label(
+                            AppStrings.text(.stopAllSessionsButton, language: language),
+                            systemImage: "trash.circle.fill"
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                    .controlSize(.small)
+                    .disabled(orchestrator.isStoppingAllSessions)
+                } else if orchestrator.authStatus.isSignedIn && !orchestrator.state.isActiveSession {
+                    FLXButton(variant: .outline) {
+                        Task {
+                            await orchestrator.verifyNoActiveSessions()
+                        }
+                    } label: {
+                        Label(
+                            AppStrings.text(.verifySessionsStoppedButton, language: language),
+                            systemImage: "checkmark.shield"
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                    .controlSize(.small)
+                    .disabled(orchestrator.isStoppingAllSessions)
+                }
+
                 Divider()
                     .overlay(LiquidGlassPalette.hairline)
 

@@ -6,6 +6,7 @@ Tối ưu và nâng cấp toàn diện cho việc chạy ComfyUI và tải mô h
 import os
 import sys
 from .config import (
+    DEFAULT_COMFYREEL_LOCAL_DB_PATH,
     DEFAULT_COMFYUI_DIR,
     DEFAULT_DRIVE_DATA_DIR,
     DEFAULT_LOCAL_DATA_DIR,
@@ -34,11 +35,13 @@ from .custom_nodes import (
     setup_all_custom_nodes,
     ensure_pixaroma_latest,
     create_compact_nodes_backup,
+    install_comfyreel_if_enabled,
     install_custom_nodes_requirements
 )
 from .sync_daemon import (
     start_output_to_input_sync_daemon,
-    start_custom_nodes_backup_daemon
+    start_custom_nodes_backup_daemon,
+    start_comfyreel_sqlite_sync_daemon
 )
 from .tunnel import run_comfyui
 from .downloader import (
@@ -58,6 +61,7 @@ def launch_setup(
     use_backup=True,
     update_nodes=True,
     install_video_nodes=True,
+    install_comfyreel=False,
     force_reinstall=False,
     comfyui_dir=DEFAULT_COMFYUI_DIR
 ):
@@ -98,13 +102,15 @@ def launch_setup(
     # 6. Khôi phục Custom Nodes từ bản sao lưu
     custom_nodes_dir = os.path.join(comfyui_dir, "custom_nodes")
     restored, backup_archive = restore_custom_nodes_backup(ACTIVE_DATA_DIR, custom_nodes_dir, force_reinstall)
+    manifest_path = os.path.join(os.path.dirname(backup_archive), "custom_nodes_manifest.json") if backup_archive else None
 
     # Đồng bộ / cài đặt các Custom Nodes chính thống
     has_new_nodes = setup_all_custom_nodes(
         custom_nodes_dir,
         update_nodes=update_nodes,
         install_video_nodes=install_video_nodes,
-        drive_default_workflows=drive_wf
+        drive_default_workflows=drive_wf,
+        manifest_path=manifest_path,
     )
 
     # 7. Cập nhật / tạo bản sao lưu Smart Live Backup
@@ -118,6 +124,20 @@ def launch_setup(
     # Kích hoạt daemon Smart Live Backup cho Custom Nodes
     if use_backup:
         start_custom_nodes_backup_daemon(custom_nodes_dir, backup_archive)
+
+    # Tùy chọn cài đặt ComfyReel (opt-in) kèm vá FUSE-Safe SQLite & đồng bộ về Drive
+    if install_comfyreel:
+        install_comfyreel_if_enabled(
+            comfyui_dir=comfyui_dir,
+            drive_data_dir=ACTIVE_DATA_DIR,
+            enabled=True,
+            update_nodes=update_nodes,
+            local_db_path=DEFAULT_COMFYREEL_LOCAL_DB_PATH,
+        )
+        start_comfyreel_sqlite_sync_daemon(
+            local_db_path=DEFAULT_COMFYREEL_LOCAL_DB_PATH,
+            drive_db_path=os.path.join(ACTIVE_DATA_DIR, "comfyreel", "data.db"),
+        )
 
     # 8. Cài đặt dependencies cho Custom Nodes & SeedVR2
     install_custom_nodes_requirements(custom_nodes_dir)
@@ -174,6 +194,7 @@ def launch_and_run(
     use_backup=True,
     update_nodes=True,
     install_video_nodes=True,
+    install_comfyreel=False,
     force_reinstall=False,
     method="Tailscale",
     port=8188,
@@ -192,6 +213,7 @@ def launch_and_run(
         use_backup=use_backup,
         update_nodes=update_nodes,
         install_video_nodes=install_video_nodes,
+        install_comfyreel=install_comfyreel,
         force_reinstall=force_reinstall,
         comfyui_dir=comfyui_dir,
     )
