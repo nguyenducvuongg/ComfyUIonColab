@@ -6,6 +6,7 @@ import SwiftUI
 enum DashboardSection: String, CaseIterable, Hashable, Identifiable {
     case overview
     case workspace
+    case drive
     case account
     case logs
 
@@ -17,6 +18,8 @@ enum DashboardSection: String, CaseIterable, Hashable, Identifiable {
             return "gauge.with.dots.needle.33percent"
         case .workspace:
             return "macwindow"
+        case .drive:
+            return "externaldrive.connected.to.line.below"
         case .account:
             return "person.crop.circle.badge.checkmark"
         case .logs:
@@ -30,6 +33,8 @@ enum DashboardSection: String, CaseIterable, Hashable, Identifiable {
             return AppStrings.text(.navOverview, language: language)
         case .workspace:
             return AppStrings.text(.navWorkspace, language: language)
+        case .drive:
+            return AppStrings.text(.navDrive, language: language)
         case .account:
             return AppStrings.text(.navAccount, language: language)
         case .logs:
@@ -370,6 +375,21 @@ final class AppController: ObservableObject {
                 }
             }
             .store(in: &cancellables)
+
+        orchestrator.onTrainingCompleted = { [weak orchestrator] exportedLora in
+            let lang = orchestrator?.settings.language ?? .vi
+            let body: String
+            if let exportedLora, !exportedLora.isEmpty {
+                body = "\(AppStrings.text(.trainingExportedLoraLabel, language: lang)): \(exportedLora)"
+            } else {
+                body = AppStrings.text(.trainingGuardBannerTitle, language: lang)
+            }
+            AppNotificationDispatcher.postNotification(
+                identifier: "com.comfycolab.training-completed",
+                title: AppStrings.text(.trainingStatusCompleted, language: lang),
+                body: body
+            )
+        }
     }
 }
 

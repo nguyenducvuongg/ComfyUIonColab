@@ -150,9 +150,16 @@ public struct ColabSessionDiscovery: SessionDiscovering, Sendable {
     }
 }
 
-/// Probes local HTTP `/system_stats` over the SSH port forward during bootstrap and reconnect.
+/// Probes local HTTP endpoints over the SSH port forward during bootstrap and reconnect.
 public protocol LocalHealthProbing: Sendable {
     func isComfyUIReady(at baseURL: URL) async -> Bool
+    func isWebSurfaceReady(at baseURL: URL) async -> Bool
+}
+
+public extension LocalHealthProbing {
+    func isWebSurfaceReady(at baseURL: URL) async -> Bool {
+        await isComfyUIReady(at: baseURL)
+    }
 }
 
 /// Default `URLSession` probe against `GET <baseURL>/system_stats`.
@@ -186,6 +193,28 @@ public struct URLSessionHealthProbe: LocalHealthProbing, Sendable {
             return false
         }
     }
+
+    public func isWebSurfaceReady(at baseURL: URL) async -> Bool {
+        var request = URLRequest(url: baseURL)
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeoutSeconds
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = timeoutSeconds
+        config.timeoutIntervalForResource = timeoutSeconds
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        do {
+            let (_, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                return false
+            }
+            return (200..<400).contains(http.statusCode)
+        } catch {
+            return false
+        }
+    }
 }
 
 /// Abstracts opening browser URLs so OAuth and ComfyUI external launch are testable without UI side effects.
@@ -209,7 +238,7 @@ public struct WorkspaceBrowserOpener: BrowserOpening, Sendable {
     }
 }
 
-/// Task 8 telemetry monitoring interface consumed by `ColabOrchestrator`.
+/// Telemetry monitoring interface consumed by `ColabOrchestrator`.
 @MainActor
 public protocol TelemetryMonitoring: AnyObject {
     func startMonitoring(
@@ -220,7 +249,7 @@ public protocol TelemetryMonitoring: AnyObject {
     func stopMonitoring()
 }
 
-/// Task 8 idle watchdog interface consumed by `ColabOrchestrator`.
+/// Idle watchdog interface consumed by `ColabOrchestrator`.
 @MainActor
 public protocol IdleWatchdogMonitoring: AnyObject {
     func configure(
@@ -253,6 +282,27 @@ private final class OnceContinuationGate<Value: Sendable>: @unchecked Sendable {
         continuation = nil
         lock.unlock()
         pending?.resume(with: result)
+    }
+}
+
+private final class ReadinessModeBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kind: SessionKind
+
+    init(initialKind: SessionKind) {
+        self.kind = initialKind
+    }
+
+    func get() -> SessionKind {
+        lock.lock()
+        defer { lock.unlock() }
+        return kind
+    }
+
+    func set(_ newKind: SessionKind) {
+        lock.lock()
+        kind = newKind
+        lock.unlock()
     }
 }
 
@@ -397,7 +447,7 @@ enum CommandTimeoutExecutor {
     }
 }
 
-private final class TaskBag: @unchecked Sendable {
+final class TaskBag: @unchecked Sendable {
     private let lock = NSLock()
     private var tasks: [UUID: Task<Void, Never>] = [:]
 
@@ -442,29 +492,39 @@ private final class TaskBag: @unchecked Sendable {
 /// Coordinates pre-flight validation, Colab GPU provisioning, Drive mounting, single SSH tunnel lifecycle, and reconnects.
 @MainActor
 public final class ColabOrchestrator: ObservableObject {
-    @Published public private(set) var state: AppState = .idle
-    @Published public private(set) var authStatus: ColabAuthStatus = .unknown
-    @Published public private(set) var computeUsage: ColabComputeUsage?
-    @Published public private(set) var savedAccounts: [SavedColabAccount] = []
-    @Published public private(set) var isSigningIn: Bool = false
-    @Published public private(set) var isSwitchingAccount: Bool = false
-    @Published public private(set) var accountActionError: String?
+    @Published public internal(set) var state: AppState = .idle
+    @Published public internal(set) var authStatus: ColabAuthStatus = .unknown
+    @Published public internal(set) var computeUsage: ColabComputeUsage?
+    @Published public internal(set) var savedAccounts: [SavedColabAccount] = []
+    @Published public internal(set) var isSigningIn: Bool = false
+    @Published public internal(set) var isSwitchingAccount: Bool = false
+    @Published public internal(set) var accountActionError: String?
     @Published public private(set) var logs: [String] = []
-    @Published public private(set) var telemetry: TelemetrySnapshot?
-    @Published public private(set) var existingSessions: [ColabSessionRecord] = []
-    @Published public private(set) var stoppingExistingSessionID: String?
-    @Published public private(set) var isStoppingAllSessions: Bool = false
-    @Published public private(set) var lastStopVerification: StopVerificationResult?
-    @Published public private(set) var activeSessionName: String?
-    @Published public private(set) var hasActiveRemoteRuntime: Bool = false
-    @Published public private(set) var activeLocalPort: Int?
-    @Published public private(set) var activeLocalURL: URL?
-    @Published public private(set) var tailscaleURL: URL?
+    @Published public internal(set) var telemetry: TelemetrySnapshot?
+    @Published public internal(set) var existingSessions: [ColabSessionRecord] = []
+    @Published public internal(set) var stoppingExistingSessionID: String?
+    @Published public internal(set) var isStoppingAllSessions: Bool = false
+    @Published public internal(set) var lastStopVerification: StopVerificationResult?
+    @Published public internal(set) var activeSessionName: String?
+    @Published public internal(set) var hasActiveRemoteRuntime: Bool = false
+    @Published public internal(set) var activeLocalPort: Int?
+    @Published public internal(set) var activeLocalURL: URL?
+    @Published public internal(set) var tailscaleURL: URL?
     @Published public private(set) var hasTailscaleAuthKey: Bool = false
     @Published public private(set) var preFlightReport: PreFlightReport?
-    @Published public private(set) var isDownloadingModel: Bool = false
-    @Published public private(set) var modelDownloadStatus: String?
-    @Published public private(set) var modelDownloadLogs: [String] = []
+    @Published public internal(set) var isDownloadingModel: Bool = false
+    @Published public internal(set) var modelDownloadStatus: String?
+    @Published public internal(set) var modelDownloadLogs: [String] = []
+    @Published public internal(set) var bootStageTimings: [BootStageTiming] = []
+    @Published public internal(set) var lastTotalBootSeconds: TimeInterval?
+    @Published public internal(set) var storageHealth: StorageHealthSnapshot?
+    @Published public internal(set) var isCleaningStorage: Bool = false
+    @Published public internal(set) var lastStorageCleanup: StorageCleanupResult?
+    @Published public var selectedSessionMode: SessionMode = .comfyUI
+    @Published public internal(set) var activeSessionMode: SessionMode = .comfyUI
+    @Published public internal(set) var activeTelemetryLocalPort: Int?
+    @Published public internal(set) var trainingCompletionCountdownSeconds: Int?
+    @Published public internal(set) var lastCompletedTrainingLora: String?
     @Published public var settings: AppSettings
 
     /// True whenever a remote VM may still be running and incurring Compute Units, including mid-session errors.
@@ -472,57 +532,64 @@ public final class ColabOrchestrator: ObservableObject {
         hasActiveRemoteRuntime || state.hasRemoteRuntime
     }
 
-    private let preFlightService: PreFlightService
-    private let ptyRunner: any PTYRunning
-    private let commandRunner: any PreFlightCommandRunning
-    private let portProbe: any PortProbing
-    private let sessionDiscovery: any SessionDiscovering
-    private let authService: any ColabAuthServicing
-    private let accountVault: any ColabAccountVaulting
-    private let accountStore: any SavedAccountStoring
-    private let tailscaleKeyStore: any TailscaleAuthKeyStoring
-    private let healthProbe: any LocalHealthProbing
-    private let browserOpener: any BrowserOpening
-    private var telemetryMonitor: (any TelemetryMonitoring)?
-    private var idleWatchdog: (any IdleWatchdogMonitoring)?
+    public let driveFileService: DriveFileService
+    let preFlightService: PreFlightService
+    let ptyRunner: any PTYRunning
+    let commandRunner: any PreFlightCommandRunning
+    let portProbe: any PortProbing
+    let sessionDiscovery: any SessionDiscovering
+    let authService: any ColabAuthServicing
+    let accountVault: any ColabAccountVaulting
+    let accountStore: any SavedAccountStoring
+    let tailscaleKeyStore: any TailscaleAuthKeyStoring
+    let healthProbe: any LocalHealthProbing
+    let browserOpener: any BrowserOpening
+    let controlMasterExecutor: any ControlMasterExecuting
+    var telemetryMonitor: (any TelemetryMonitoring)?
+    var idleWatchdog: (any IdleWatchdogMonitoring)?
 
-    private let reconnectCooldownSeconds: TimeInterval
-    private let reconnectAttemptTimeoutSeconds: TimeInterval
-    private let driveAuthTimeoutSeconds: TimeInterval
-    private let readinessPollIntervalSeconds: TimeInterval
-    private let stopTimeoutSeconds: TimeInterval
-    private let maxReconnectAttempts: Int
-    private let maxBootstrap429Retries: Int
-    private let autoOpenBrowserOnReady: Bool
-    private let maxLogEntries: Int
-    private let usagePollIntervalSeconds: TimeInterval
+    let reconnectCooldownSeconds: TimeInterval
+    let reconnectAttemptTimeoutSeconds: TimeInterval
+    let driveAuthTimeoutSeconds: TimeInterval
+    let readinessPollIntervalSeconds: TimeInterval
+    let stopTimeoutSeconds: TimeInterval
+    let maxReconnectAttempts: Int
+    let maxBootstrap429Retries: Int
+    let autoOpenBrowserOnReady: Bool
+    let maxLogEntries: Int
+    let usagePollIntervalSeconds: TimeInterval
 
-    private var resolvedColabBinaryURL: URL?
-    private var activeInteractiveHandle: (any PTYHandleProtocol)?
-    private var activeInteractiveHandleToken: UUID?
-    private var activeTunnelHandle: (any PTYHandleProtocol)?
-    private var activeTunnelGeneration: UInt64 = 0
-    private var activeControlPath: String?
-    private var activeDownloadHandle: (any PTYHandleProtocol)?
-    private var activeDownloadToken: UUID?
-    private var cancelledDownloadTokens: Set<UUID> = []
-    private var sessionGeneration: UInt64 = 0
-    private var activeOperationToken: UUID?
-    private var activeGPUConfig: GPUConfig = .default
-    private var authReturnState: AppState?
+    var resolvedColabBinaryURL: URL?
+    var activeInteractiveHandle: (any PTYHandleProtocol)?
+    var activeInteractiveHandleToken: UUID?
+    var activeTunnelHandle: (any PTYHandleProtocol)?
+    var activeTunnelGeneration: UInt64 = 0
+    var activeControlPath: String?
+    var activeDownloadHandle: (any PTYHandleProtocol)?
+    var activeDownloadToken: UUID?
+    var cancelledDownloadTokens: Set<UUID> = []
+    var sessionGeneration: UInt64 = 0
+    var activeOperationToken: UUID?
+    var activeGPUConfig: GPUConfig = .default
+    var authReturnState: AppState?
 
-    private let taskBag = TaskBag()
-    private var tunnelMonitorTaskID: UUID?
-    private var driveTimeoutTaskID: UUID?
-    private var usagePollTaskID: UUID?
-    private var pendingRollbackAccountEmail: String?
-    private var reconnectTask: Task<Void, Never>?
-    private var reconnectTaskToken: UUID?
-    private var activeStopTask: Task<Void, Never>?
-    private var activeStopTaskToken: UUID?
+    let taskBag = TaskBag()
+    var tunnelMonitorTaskID: UUID?
+    var driveTimeoutTaskID: UUID?
+    var usagePollTaskID: UUID?
+    var pendingRollbackAccountEmail: String?
+    var reconnectTask: Task<Void, Never>?
+    var reconnectTaskToken: UUID?
+    var activeStopTask: Task<Void, Never>?
+    var activeStopTaskToken: UUID?
     private var activeRaceCoordinator: TunnelRaceCoordinator?
     private var didTriggerDriveTimeout = false
-    private var isIdleWatchdogConfigured = false
+    var isIdleWatchdogConfigured = false
+    var bootStageProfiler = BootStageProfiler()
+    public var onTrainingCompleted: (@MainActor (String?) -> Void)?
+    var previousTrainingJobState: TrainingJobState = .idle
+    var trainingAutoStopTaskID: UUID?
+    var trainingGraceSecondsOverride: Int?
 
     public init(
         settings: AppSettings = .load(),
@@ -548,7 +615,8 @@ public final class ColabOrchestrator: ObservableObject {
         accountVault: (any ColabAccountVaulting)? = nil,
         accountStore: (any SavedAccountStoring)? = nil,
         tailscaleKeyStore: any TailscaleAuthKeyStoring = KeychainTailscaleAuthKeyStore(),
-        usagePollIntervalSeconds: TimeInterval = 60.0
+        usagePollIntervalSeconds: TimeInterval = 60.0,
+        controlMasterExecutor: any ControlMasterExecuting = SystemControlMasterExecutor()
     ) {
         self.settings = settings
         self.preFlightService = preFlightService
@@ -564,6 +632,8 @@ public final class ColabOrchestrator: ObservableObject {
         self.tailscaleKeyStore = tailscaleKeyStore
         self.healthProbe = healthProbe
         self.browserOpener = browserOpener
+        self.controlMasterExecutor = controlMasterExecutor
+        self.driveFileService = DriveFileService(executor: controlMasterExecutor)
         self.telemetryMonitor = telemetryMonitor
         self.idleWatchdog = idleWatchdog
         self.reconnectCooldownSeconds = max(0, reconnectCooldownSeconds)
@@ -623,429 +693,6 @@ public final class ColabOrchestrator: ObservableObject {
         _ = browserOpener.open(targetURL)
     }
 
-    /// Refreshes Google Colab CLI authentication status via Keychain metadata and `colab whoami`.
-    public func refreshAuthStatus() async {
-        refreshPreFlight()
-        guard let colabURL = resolvedColabBinaryURL else {
-            authStatus = .signedOut
-            computeUsage = nil
-            return
-        }
-        authStatus = .checking
-        let resolvedStatus = await authService.checkAuthStatus(colabBinaryURL: colabURL)
-        authStatus = resolvedStatus
-
-        switch resolvedStatus {
-        case .signedIn(let email, let provider, _, _):
-            await finalizeSignedInStatus(email: email, provider: provider, colabURL: colabURL)
-        case .signedOut:
-            computeUsage = nil
-        case .error, .unknown, .checking:
-            break
-        }
-    }
-
-    /// Refreshes Compute Units balance, hourly burn rate, and active assignments from `colab usage`.
-    public func refreshComputeUsage() async {
-        guard authStatus.isSignedIn else {
-            computeUsage = nil
-            return
-        }
-        if resolvedColabBinaryURL == nil {
-            refreshPreFlight()
-        }
-        guard let colabURL = resolvedColabBinaryURL else { return }
-        if let usage = await authService.fetchComputeUsage(colabBinaryURL: colabURL) {
-            computeUsage = usage
-            if case .signedIn(let email, let provider, _, _) = authStatus {
-                upsertSavedAccount(email: email, provider: provider, usage: usage)
-            }
-        }
-    }
-
-    /// Switches the active `colab-cli` Keychain token and `sessions.json` to another saved Colab account.
-    public func switchToAccount(_ account: SavedColabAccount) async {
-        accountActionError = nil
-        guard !canForceStopRemoteRuntime,
-              !state.isActiveSession,
-              state != .preFlight,
-              !isSigningIn,
-              !isSwitchingAccount,
-              activeStopTask == nil else {
-            accountActionError = AppStrings.text(.accountSwitchBlockedBySession, language: settings.language)
-            appendLog("[ColabOrchestrator] Cannot switch accounts while a runtime or sign-in operation is active.")
-            return
-        }
-
-        if let currentEmail = authStatus.email,
-           currentEmail.caseInsensitiveCompare(account.email) == .orderedSame {
-            await refreshAuthStatus()
-            await checkExistingSessions()
-            return
-        }
-
-        refreshPreFlight()
-        guard let colabURL = resolvedColabBinaryURL else {
-            accountActionError = AppError.cliMissing.localizedMessage(language: settings.language)
-            state = .error(.cliMissing)
-            return
-        }
-
-        isSwitchingAccount = true
-        defer { isSwitchingAccount = false }
-
-        if let currentEmail = authStatus.email {
-            do {
-                try await accountVault.saveActiveToken(forEmail: currentEmail, colabBinaryURL: colabURL)
-                try accountVault.stashActiveSessionsFile(forEmail: currentEmail)
-            } catch {
-                appendLog("[ColabOrchestrator] Warning saving current account '\(currentEmail)' before swap: \(error.localizedDescription)")
-            }
-        }
-
-        do {
-            try await accountVault.restoreToken(forEmail: account.email, colabBinaryURL: colabURL)
-            try accountVault.restoreSessionsFile(forEmail: account.email)
-        } catch {
-            accountActionError = error.localizedDescription
-            appendLog("[ColabOrchestrator] Account swap to '\(account.email)' failed: \(error.localizedDescription)")
-            return
-        }
-
-        await refreshAuthStatus()
-        await checkExistingSessions()
-
-        if !authStatus.isSignedIn {
-            accountActionError = AppStrings.text(.accountSwitchExpiredHint, language: settings.language)
-        } else {
-            appendLog("[ColabOrchestrator] Switched active Google Colab account to \(authStatus.email ?? account.email).")
-        }
-    }
-
-    /// Snapshots any signed-in account cleanly and initiates Google OAuth sign-in for another account.
-    public func addAnotherAccount() async {
-        accountActionError = nil
-        guard !canForceStopRemoteRuntime,
-              !state.isActiveSession,
-              state != .preFlight,
-              !isSigningIn,
-              !isSwitchingAccount,
-              activeStopTask == nil else {
-            accountActionError = AppStrings.text(.accountSwitchBlockedBySession, language: settings.language)
-            return
-        }
-
-        refreshPreFlight()
-        guard let colabURL = resolvedColabBinaryURL else {
-            accountActionError = AppError.cliMissing.localizedMessage(language: settings.language)
-            state = .error(.cliMissing)
-            return
-        }
-
-        isSwitchingAccount = true
-        if let currentEmail = authStatus.email {
-            do {
-                try await accountVault.saveActiveToken(forEmail: currentEmail, colabBinaryURL: colabURL)
-                try accountVault.stashActiveSessionsFile(forEmail: currentEmail)
-                pendingRollbackAccountEmail = currentEmail
-                try await authService.signOut(colabBinaryURL: colabURL)
-                try accountVault.clearActiveSessionsFile()
-                authStatus = .signedOut
-                computeUsage = nil
-                existingSessions = []
-            } catch {
-                pendingRollbackAccountEmail = nil
-                isSwitchingAccount = false
-                accountActionError = error.localizedDescription
-                appendLog("[ColabOrchestrator] Failed preparing add-account slot: \(error.localizedDescription)")
-                return
-            }
-        }
-        isSwitchingAccount = false
-
-        await signInToColab()
-    }
-
-    /// Removes a saved account snapshot from Keychain vault and local metadata (signing out if currently active).
-    public func removeSavedAccount(_ account: SavedColabAccount) async {
-        accountActionError = nil
-        let isCurrent = authStatus.email?.caseInsensitiveCompare(account.email) == .orderedSame
-        if isCurrent && (canForceStopRemoteRuntime || state.isActiveSession || state == .preFlight || isSigningIn) {
-            accountActionError = AppStrings.text(.accountSwitchBlockedBySession, language: settings.language)
-            return
-        }
-
-        refreshPreFlight()
-        if let colabURL = resolvedColabBinaryURL {
-            do {
-                try await accountVault.deleteToken(forEmail: account.email, colabBinaryURL: colabURL)
-            } catch {
-                appendLog("[ColabOrchestrator] Warning deleting vault token for '\(account.email)': \(error.localizedDescription)")
-            }
-            if isCurrent {
-                try? await authService.signOut(colabBinaryURL: colabURL)
-            }
-        }
-
-        accountVault.removeStashedSessionsFile(forEmail: account.email)
-        savedAccounts.removeAll { $0.id == account.id }
-        accountStore.saveAccounts(savedAccounts)
-
-        if isCurrent {
-            try? accountVault.clearActiveSessionsFile()
-            authStatus = .signedOut
-            computeUsage = nil
-            existingSessions = []
-        }
-        appendLog("[ColabOrchestrator] Removed saved account '\(account.email)'.")
-    }
-
-    /// Runs interactive `colab whoami` to let the user authenticate Google Colab without provisioning a GPU VM.
-    public func signInToColab() async {
-        accountActionError = nil
-        guard !isSigningIn,
-              !isSwitchingAccount,
-              activeOperationToken == nil,
-              stoppingExistingSessionID == nil,
-              !state.isActiveSession,
-              state != .preFlight,
-              activeStopTask == nil else {
-            appendLog("[ColabOrchestrator] Ignoring signInToColab because another lifecycle operation is already active.")
-            return
-        }
-
-        refreshPreFlight()
-        guard let colabURL = resolvedColabBinaryURL else {
-            authStatus = .signedOut
-            state = .error(.cliMissing)
-            return
-        }
-
-        let opToken = UUID()
-        activeOperationToken = opToken
-        sessionGeneration &+= 1
-        let expectedGeneration = sessionGeneration
-        isSigningIn = true
-        authStatus = .checking
-        authReturnState = .idle
-
-        defer {
-            if activeOperationToken == opToken {
-                activeOperationToken = nil
-            }
-            isSigningIn = false
-            if authReturnState == .idle && sessionGeneration == expectedGeneration {
-                authReturnState = nil
-            }
-        }
-
-        let handleToken = UUID()
-        let streamPair = AsyncStream.makeStream(of: String.self)
-        let handle: any PTYHandleProtocol
-        do {
-            handle = try ptyRunner.spawn(
-                executableURL: colabURL,
-                arguments: ["whoami"],
-                environment: nil
-            ) { chunk in
-                streamPair.continuation.yield(chunk)
-            }
-        } catch {
-            authStatus = .error(error.localizedDescription)
-            state = .error(.colabAuthFailed(detail: error.localizedDescription))
-            return
-        }
-
-        activeInteractiveHandle = handle
-        activeInteractiveHandleToken = handleToken
-        appendLog("[ColabOrchestrator] Starting interactive Google Colab sign-in (`colab whoami`)...")
-
-        let consumerTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            var parser = PTYOutputParser()
-            var openedURLs = Set<URL>()
-            for await chunk in streamPair.stream {
-                guard self.sessionGeneration == expectedGeneration else { break }
-                let cleaned = PTYOutputParser.stripANSI(chunk)
-                if !cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    self.appendLog(cleaned)
-                }
-                let events = parser.feed(chunk, phase: .provisioning)
-                for event in events {
-                    switch event {
-                    case .colabAuthRequired(let authURL):
-                        if openedURLs.insert(authURL).inserted,
-                           PTYOutputParser.shouldAutoOpenBrowser(for: .provisioning, output: chunk) {
-                            _ = self.browserOpener.open(authURL)
-                        }
-                        self.authReturnState = .idle
-                        self.state = .waitingForColabAuth(authURL: authURL)
-                    case .errorDetected(let appError):
-                        self.state = .error(appError)
-                    default:
-                        break
-                    }
-                }
-            }
-        }
-
-        let exitCode = await handle.waitUntilExit()
-        streamPair.continuation.finish()
-        await consumerTask.value
-
-        if activeInteractiveHandleToken == handleToken {
-            activeInteractiveHandle = nil
-            activeInteractiveHandleToken = nil
-        }
-
-        guard !Task.isCancelled, sessionGeneration == expectedGeneration else {
-            if case .waitingForColabAuth = state {
-                state = .idle
-            }
-            return
-        }
-
-        authReturnState = nil
-        if case .waitingForColabAuth = state {
-            state = .idle
-        }
-
-        if activeOperationToken == opToken {
-            activeOperationToken = nil
-        }
-
-        let updatedStatus = await authService.checkAuthStatus(colabBinaryURL: colabURL)
-        guard sessionGeneration == expectedGeneration else { return }
-        authStatus = updatedStatus
-
-        if case .signedIn(let email, let provider, _, _) = updatedStatus {
-            pendingRollbackAccountEmail = nil
-            await finalizeSignedInStatus(email: email, provider: provider, colabURL: colabURL)
-            await checkExistingSessions()
-            appendLog("[ColabOrchestrator] Signed in to Google Colab as \(email).")
-        } else {
-            computeUsage = nil
-            if let rollbackEmail = pendingRollbackAccountEmail {
-                pendingRollbackAccountEmail = nil
-                await restoreRollbackAccount(email: rollbackEmail, colabURL: colabURL)
-            } else if exitCode != 0, case .idle = state {
-                state = .error(.colabAuthFailed(detail: "colab whoami exited with code \(exitCode)"))
-            }
-        }
-    }
-
-    /// Cancels an active interactive Google Colab sign-in without disturbing other state.
-    public func cancelColabSignIn() async {
-        guard isSigningIn else { return }
-        let rollbackEmail = pendingRollbackAccountEmail
-        pendingRollbackAccountEmail = nil
-        sessionGeneration &+= 1
-        activeOperationToken = nil
-        authReturnState = nil
-        let handle = activeInteractiveHandle
-        activeInteractiveHandle = nil
-        activeInteractiveHandleToken = nil
-        isSigningIn = false
-        if case .waitingForColabAuth = state {
-            state = .idle
-        }
-        if let handle {
-            await handle.terminateGracefully(timeout: 2.0)
-        }
-        if let rollbackEmail {
-            if resolvedColabBinaryURL == nil {
-                refreshPreFlight()
-            }
-            if let colabURL = resolvedColabBinaryURL {
-                await restoreRollbackAccount(email: rollbackEmail, colabURL: colabURL)
-                return
-            }
-        }
-        await refreshAuthStatus()
-    }
-
-    /// Signs out of the local `colab-cli` session (`colab logout`).
-    public func signOutOfColab() async {
-        accountActionError = nil
-        guard !isSigningIn,
-              !isSwitchingAccount,
-              activeOperationToken == nil,
-              stoppingExistingSessionID == nil,
-              !canForceStopRemoteRuntime,
-              !state.isActiveSession,
-              state != .preFlight,
-              activeStopTask == nil else {
-            appendLog("[ColabOrchestrator] Ignoring signOutOfColab while a session or sign-in is active.")
-            return
-        }
-
-        refreshPreFlight()
-        guard let colabURL = resolvedColabBinaryURL else {
-            authStatus = .signedOut
-            computeUsage = nil
-            existingSessions = []
-            return
-        }
-
-        if let currentEmail = authStatus.email {
-            try? await accountVault.saveActiveToken(forEmail: currentEmail, colabBinaryURL: colabURL)
-            try? accountVault.stashActiveSessionsFile(forEmail: currentEmail)
-        }
-
-        do {
-            try await authService.signOut(colabBinaryURL: colabURL)
-            try? accountVault.clearActiveSessionsFile()
-            authStatus = .signedOut
-            computeUsage = nil
-            existingSessions = []
-            appendLog("[ColabOrchestrator] Signed out of Google Colab CLI.")
-        } catch {
-            authStatus = .error(error.localizedDescription)
-            accountActionError = error.localizedDescription
-            appendLog("[ColabOrchestrator] Sign-out failed: \(error.localizedDescription)")
-        }
-    }
-
-    private func finalizeSignedInStatus(email: String, provider: String, colabURL: URL) async {
-        let structuredUsage = await authService.fetchComputeUsage(colabBinaryURL: colabURL)
-        computeUsage = structuredUsage
-        do {
-            try await accountVault.saveActiveToken(forEmail: email, colabBinaryURL: colabURL)
-        } catch {
-            appendLog("[ColabOrchestrator] Could not save token snapshot for '\(email)': \(error.localizedDescription)")
-        }
-        upsertSavedAccount(email: email, provider: provider, usage: structuredUsage)
-    }
-
-    private func restoreRollbackAccount(email: String, colabURL: URL) async {
-        do {
-            try await accountVault.restoreToken(forEmail: email, colabBinaryURL: colabURL)
-            try accountVault.restoreSessionsFile(forEmail: email)
-            await refreshAuthStatus()
-            await checkExistingSessions()
-        } catch {
-            appendLog("[ColabOrchestrator] Could not restore prior account '\(email)' after cancel: \(error.localizedDescription)")
-            await refreshAuthStatus()
-        }
-    }
-
-    private func upsertSavedAccount(email: String, provider: String, usage: ColabComputeUsage?) {
-        let normalizedID = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let previous = savedAccounts.first { $0.id == normalizedID }
-        let updated = SavedColabAccount(
-            email: email,
-            provider: provider,
-            lastUsedAt: Date(),
-            lastBalance: usage?.balance ?? previous?.lastBalance,
-            lastUsageRatePerHour: usage?.usageRatePerHour ?? previous?.lastUsageRatePerHour,
-            lastActiveAssignments: usage?.activeAssignments ?? previous?.lastActiveAssignments
-        )
-        savedAccounts.removeAll { $0.id == normalizedID }
-        savedAccounts.insert(updated, at: 0)
-        savedAccounts.sort { $0.lastUsedAt > $1.lastUsedAt }
-        accountStore.saveAccounts(savedAccounts)
-    }
-
     /// Discovers existing remote Colab sessions for Re-attach without provisioning a duplicate VM.
     public func checkExistingSessions() async {
         guard stoppingExistingSessionID == nil else {
@@ -1068,7 +715,7 @@ public final class ColabOrchestrator: ObservableObject {
     }
 
     /// Runs the full PreFlight -> Provision -> Drive Mount -> Single SSH Tunnel -> Ready lifecycle.
-    public func startSession(gpu config: GPUConfig = .default) async {
+    public func startSession(gpu config: GPUConfig = .default, mode: SessionMode? = nil) async {
         guard activeOperationToken == nil,
               stoppingExistingSessionID == nil,
               !state.isActiveSession,
@@ -1101,10 +748,21 @@ public final class ColabOrchestrator: ObservableObject {
             expectedGeneration = sessionGeneration
         }
 
+        let resolvedMode = mode ?? selectedSessionMode
+        selectedSessionMode = resolvedMode
+        activeSessionMode = resolvedMode
+        activeTelemetryLocalPort = nil
+        resetTrainingGuardState()
+
         activeGPUConfig = config
         authReturnState = nil
         lastStopVerification = nil
         tailscaleURL = nil
+        storageHealth = nil
+        lastStorageCleanup = nil
+        bootStageProfiler.reset()
+        bootStageTimings = []
+        lastTotalBootSeconds = nil
         let targetSessionName = validatedSessionName()
 
         state = .preFlight
@@ -1211,7 +869,15 @@ public final class ColabOrchestrator: ObservableObject {
 
         hasActiveRemoteRuntime = true
         activeSessionName = record.id
+        activeSessionMode = .comfyUI
+        activeTelemetryLocalPort = nil
+        resetTrainingGuardState()
         tailscaleURL = nil
+        storageHealth = nil
+        lastStorageCleanup = nil
+        bootStageProfiler.reset()
+        bootStageTimings = []
+        lastTotalBootSeconds = nil
         activeGPUConfig = GPUConfig(gpuType: resolvedGPUType, highMem: false)
 
         await establishTunnelAndBootstrap(
@@ -1261,361 +927,6 @@ public final class ColabOrchestrator: ObservableObject {
         }
     }
 
-    /// Terminates active SSH/PTY handles, halts telemetry, and stops the remote Colab runtime via `colab stop -s`.
-    public func stopSession() async {
-        // Synchronously invalidate any active lifecycle operation and transition to stopping before Task scheduling.
-        sessionGeneration &+= 1
-        activeOperationToken = nil
-        stoppingExistingSessionID = nil
-        authReturnState = nil
-
-        if let existingStopTask = activeStopTask {
-            await existingStopTask.value
-            return
-        }
-
-        await beginCoalescedStop()
-    }
-
-    /// Stops a discovered existing session (used by the Re-attach banner) without disrupting unrelated active state.
-    public func stopExistingSession(_ record: ColabSessionRecord) async {
-        if record.id == activeSessionName && canForceStopRemoteRuntime {
-            await stopSession()
-            return
-        }
-
-        guard activeOperationToken == nil,
-              stoppingExistingSessionID == nil,
-              !isStoppingAllSessions,
-              !state.isActiveSession,
-              state != .preFlight,
-              activeStopTask == nil else {
-            appendLog("[ColabOrchestrator] Ignoring stopExistingSession because a session lifecycle operation is already active.")
-            return
-        }
-
-        let opToken = UUID()
-        let expectedGeneration = sessionGeneration
-        activeOperationToken = opToken
-        stoppingExistingSessionID = record.id
-        defer {
-            if activeOperationToken == opToken {
-                activeOperationToken = nil
-            }
-            if stoppingExistingSessionID == record.id {
-                stoppingExistingSessionID = nil
-            }
-        }
-
-        if resolvedColabBinaryURL == nil {
-            refreshPreFlight()
-        }
-        guard let colabURL = resolvedColabBinaryURL else {
-            if activeOperationToken == opToken && sessionGeneration == expectedGeneration {
-                state = .error(.cliMissing)
-            }
-            return
-        }
-
-        let stopTarget = record.stopIdentifier
-        appendLog("[ColabOrchestrator] Stopping discovered Colab session '\(record.id)' (target: '\(stopTarget)')...")
-        do {
-            let result = try await CommandTimeoutExecutor.run(
-                commandRunner: commandRunner,
-                executableURL: colabURL,
-                arguments: ["stop", "-s", stopTarget],
-                environment: nil,
-                timeoutSeconds: stopTimeoutSeconds
-            )
-            guard !Task.isCancelled,
-                  activeOperationToken == opToken,
-                  sessionGeneration == expectedGeneration else {
-                return
-            }
-
-            let combined = PTYOutputParser.stripANSI(result.stdout + "\n" + result.stderr)
-            let lower = combined.lowercased()
-            let alreadyGone = lower.contains("not found") || lower.contains("no active session")
-
-            guard result.exitCode == 0 || alreadyGone else {
-                let detail = combined.trimmingCharacters(in: .whitespacesAndNewlines)
-                let message = detail.isEmpty ? "exit code \(result.exitCode)" : detail
-                state = .error(.unknown(detail: "colab stop failed: \(message)"))
-                return
-            }
-
-            existingSessions.removeAll { $0.id == record.id || $0.stopIdentifier == stopTarget }
-            await refreshComputeUsage()
-            appendLog("[ColabOrchestrator] Stopped existing session '\(record.id)'.")
-        } catch {
-            guard !Task.isCancelled,
-                  activeOperationToken == opToken,
-                  sessionGeneration == expectedGeneration else {
-                return
-            }
-            state = .error(.unknown(detail: "colab stop failed: \(error.localizedDescription)"))
-        }
-    }
-
-    /// Terminates every active/orphaned Colab session (`colab stop --all` + unassign) and verifies zero runtimes remain.
-    public func stopAllSessions() async {
-        guard !isStoppingAllSessions else { return }
-        isStoppingAllSessions = true
-        defer { isStoppingAllSessions = false }
-
-        sessionGeneration &+= 1
-        let expectedGeneration = sessionGeneration
-        activeOperationToken = nil
-        stoppingExistingSessionID = nil
-        authReturnState = nil
-        lastStopVerification = nil
-
-        if let existingStopTask = activeStopTask {
-            await existingStopTask.value
-            guard !Task.isCancelled, sessionGeneration == expectedGeneration else { return }
-        }
-
-        state = .stopping
-        cancelAuxiliaryTasks()
-        telemetryMonitor?.stopMonitoring()
-        idleWatchdog?.reset()
-        isIdleWatchdogConfigured = false
-
-        await teardownLocalHandles()
-        guard !Task.isCancelled, sessionGeneration == expectedGeneration else { return }
-
-        if resolvedColabBinaryURL == nil {
-            refreshPreFlight()
-        }
-        guard let colabURL = resolvedColabBinaryURL else {
-            lastStopVerification = .unverified(
-                detail: AppError.cliMissing.localizedMessage(language: settings.language),
-                verifiedAt: Date()
-            )
-            state = .error(.cliMissing)
-            return
-        }
-
-        appendLog("[ColabOrchestrator] Stopping & deleting all Colab sessions and server assignments...")
-
-        var discoveredBeforeStop = existingSessions
-        if let freshlyDiscovered = try? await sessionDiscovery.discoverSessions(colabBinaryURL: colabURL) {
-            var seen = Set(freshlyDiscovered.map(\.stopIdentifier))
-            discoveredBeforeStop = freshlyDiscovered
-            for item in existingSessions where !seen.contains(item.stopIdentifier) {
-                discoveredBeforeStop.append(item)
-                seen.insert(item.stopIdentifier)
-            }
-        }
-        guard !Task.isCancelled, sessionGeneration == expectedGeneration else { return }
-
-        var firstFatalError: AppError?
-        var firstFatalDetail: String?
-        var stopAllSucceeded = false
-        var attemptedTargets = Set(discoveredBeforeStop.map(\.stopIdentifier))
-        if let activeName = activeSessionName, !activeName.isEmpty {
-            attemptedTargets.insert(activeName)
-        }
-
-        do {
-            let stopAllResult = try await CommandTimeoutExecutor.run(
-                commandRunner: commandRunner,
-                executableURL: colabURL,
-                arguments: ["stop", "--all"],
-                environment: nil,
-                timeoutSeconds: stopTimeoutSeconds
-            )
-            let combined = PTYOutputParser.stripANSI(stopAllResult.stdout + "\n" + stopAllResult.stderr)
-            let lower = combined.lowercased()
-            let noneActive = lower.contains("no active session") || lower.contains("not found")
-            if stopAllResult.exitCode == 0 || noneActive {
-                stopAllSucceeded = true
-            } else {
-                let detail = combined.trimmingCharacters(in: .whitespacesAndNewlines)
-                let message = detail.isEmpty ? "exit code \(stopAllResult.exitCode)" : detail
-                firstFatalDetail = message
-                firstFatalError = ColabAuthService.containsAuthPromptOrSignedOutMarker(lower)
-                    ? .colabAuthFailed(detail: message)
-                    : .unknown(detail: "colab stop --all failed: \(message)")
-            }
-        } catch {
-            firstFatalDetail = error.localizedDescription
-            firstFatalError = .unknown(detail: "colab stop --all failed: \(error.localizedDescription)")
-        }
-
-        guard !Task.isCancelled, sessionGeneration == expectedGeneration else { return }
-
-        // `colab stop --all` skips server-side orphaned `[?]` assignments; also fall back to per-session `stop -s` if `--all` failed.
-        var individualTargets: [String] = []
-        var seenIndividual = Set<String>()
-        for record in discoveredBeforeStop where record.isOrphaned || !stopAllSucceeded {
-            let target = record.stopIdentifier
-            if !target.isEmpty && seenIndividual.insert(target).inserted {
-                individualTargets.append(target)
-            }
-        }
-        if !stopAllSucceeded, let activeName = activeSessionName, !activeName.isEmpty,
-           seenIndividual.insert(activeName).inserted {
-            individualTargets.append(activeName)
-        }
-
-        for target in individualTargets {
-            appendLog("[ColabOrchestrator] Terminating server assignment '\(target)' via colab stop -s...")
-            do {
-                let singleResult = try await CommandTimeoutExecutor.run(
-                    commandRunner: commandRunner,
-                    executableURL: colabURL,
-                    arguments: ["stop", "-s", target],
-                    environment: nil,
-                    timeoutSeconds: stopTimeoutSeconds
-                )
-                let combined = PTYOutputParser.stripANSI(singleResult.stdout + "\n" + singleResult.stderr)
-                let lower = combined.lowercased()
-                let alreadyGone = lower.contains("not found") || lower.contains("no active session")
-                if singleResult.exitCode != 0 && !alreadyGone && firstFatalError == nil {
-                    let detail = combined.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let message = detail.isEmpty ? "exit code \(singleResult.exitCode)" : detail
-                    firstFatalDetail = message
-                    firstFatalError = ColabAuthService.containsAuthPromptOrSignedOutMarker(lower)
-                        ? .colabAuthFailed(detail: message)
-                        : .unknown(detail: "colab stop -s \(target) failed: \(message)")
-                }
-            } catch {
-                if firstFatalError == nil {
-                    firstFatalDetail = error.localizedDescription
-                    firstFatalError = .unknown(detail: "colab stop -s \(target) failed: \(error.localizedDescription)")
-                }
-            }
-        }
-
-        guard !Task.isCancelled, sessionGeneration == expectedGeneration else { return }
-
-        await finalizePostStopAudit(
-            colabURL: colabURL,
-            attemptedCount: max(attemptedTargets.count, 1),
-            teardownError: firstFatalError,
-            teardownErrorDetail: firstFatalDetail,
-            clearLocalRuntimeState: true
-        )
-    }
-
-    /// Re-queries `colab sessions` and `colab usage` to verify whether zero Colab runtimes remain active.
-    public func verifyNoActiveSessions() async {
-        guard !isStoppingAllSessions,
-              stoppingExistingSessionID == nil,
-              !state.isActiveSession,
-              state != .preFlight,
-              activeStopTask == nil else {
-            return
-        }
-
-        refreshPreFlight()
-        guard let colabURL = resolvedColabBinaryURL else {
-            lastStopVerification = .unverified(
-                detail: AppError.cliMissing.localizedMessage(language: settings.language),
-                verifiedAt: Date()
-            )
-            return
-        }
-
-        await finalizePostStopAudit(
-            colabURL: colabURL,
-            attemptedCount: 0,
-            teardownError: nil,
-            teardownErrorDetail: nil,
-            clearLocalRuntimeState: false
-        )
-    }
-
-    /// Dismisses the post-stop audit verification banner in UI.
-    public func dismissStopVerification() {
-        lastStopVerification = nil
-    }
-
-    private func finalizePostStopAudit(
-        colabURL: URL,
-        attemptedCount: Int,
-        teardownError: AppError?,
-        teardownErrorDetail: String?,
-        clearLocalRuntimeState: Bool
-    ) async {
-        var discoveryError: String?
-        var remaining: [ColabSessionRecord] = []
-        do {
-            remaining = try await sessionDiscovery.discoverSessions(colabBinaryURL: colabURL)
-        } catch {
-            discoveryError = error.localizedDescription
-        }
-
-        var refreshedUsage: ColabComputeUsage?
-        if authStatus != .signedOut {
-            refreshedUsage = await authService.fetchComputeUsage(colabBinaryURL: colabURL)
-            if let refreshedUsage {
-                computeUsage = refreshedUsage
-                if case .signedIn(let email, let provider, _, _) = authStatus {
-                    upsertSavedAccount(email: email, provider: provider, usage: refreshedUsage)
-                }
-            }
-        }
-
-        if clearLocalRuntimeState {
-            activeSessionName = nil
-            activeLocalPort = nil
-            activeLocalURL = nil
-            tailscaleURL = nil
-            telemetry = nil
-        }
-
-        if discoveryError == nil {
-            existingSessions = remaining
-            if clearLocalRuntimeState {
-                hasActiveRemoteRuntime = !remaining.isEmpty
-            }
-        } else if clearLocalRuntimeState {
-            hasActiveRemoteRuntime = (teardownError != nil)
-        }
-
-        let usageAssignments = refreshedUsage?.activeAssignments ?? 0
-        let observedRemainingCount = discoveryError == nil ? remaining.count : existingSessions.count
-        let totalRemaining = max(observedRemainingCount, usageAssignments)
-        let now = Date()
-
-        if let discoveryError {
-            lastStopVerification = .unverified(detail: discoveryError, verifiedAt: now)
-            if clearLocalRuntimeState {
-                state = teardownError.map(AppState.error) ?? .idle
-            }
-            appendLog("[ColabOrchestrator] Post-stop verification failed: \(discoveryError)")
-        } else if totalRemaining > 0 {
-            lastStopVerification = .remainingActive(
-                sessionsCount: remaining.count,
-                assignmentsCount: totalRemaining,
-                burnRatePerHour: refreshedUsage?.usageRatePerHour,
-                verifiedAt: now
-            )
-            if clearLocalRuntimeState {
-                state = teardownError.map(AppState.error) ?? .idle
-            }
-            appendLog("[ColabOrchestrator] Verification warning: \(totalRemaining) active Colab assignment(s) still detected.")
-        } else if let teardownError {
-            lastStopVerification = .unverified(detail: teardownErrorDetail ?? teardownError.localizedMessage(language: settings.language), verifiedAt: now)
-            if clearLocalRuntimeState {
-                state = .error(teardownError)
-            }
-            appendLog("[ColabOrchestrator] Stop completed with warning: \(teardownErrorDetail ?? "unknown")")
-        } else {
-            lastStopVerification = .verifiedClear(
-                terminatedCount: attemptedCount,
-                remainingBalance: refreshedUsage?.balance,
-                verifiedAt: now
-            )
-            if clearLocalRuntimeState {
-                state = .idle
-            }
-            appendLog("[ColabOrchestrator] Verified: 0 active Colab runtimes remaining.")
-        }
-    }
-
     /// Re-applies `settings.idleStopMinutes` to `idleWatchdog` when a session is already `.ready` or `.reconnecting`.
     public func refreshIdleWatchdogConfiguration() {
         switch state {
@@ -1628,267 +939,6 @@ public final class ColabOrchestrator: ObservableObject {
         default:
             break
         }
-    }
-
-    /// Executes `python3 -u -m comfycolab download` over the existing SSH `ControlMaster` socket without opening a duplicate `colab ssh`.
-    public func runModelDownload(_ request: ModelDownloadRequest) async throws {
-        guard case .ready = state else {
-            throw ModelDownloadError.sessionNotReady
-        }
-        guard request.isValid else {
-            throw ModelDownloadError.invalidRequest
-        }
-        if case .batch = request.mode, ModelDownloadRequest.validBatchEntryCount(in: request.batchText) == 0 {
-            throw ModelDownloadError.invalidRequest
-        }
-        guard !isDownloadingModel else {
-            throw ModelDownloadError.downloadAlreadyInProgress
-        }
-        guard let controlPath = activeControlPath,
-              !controlPath.isEmpty,
-              activeTunnelHandle != nil else {
-            throw ModelDownloadError.controlSocketUnavailable
-        }
-        if ptyRunner is PTYProcessRunner,
-           !FileManager.default.fileExists(atPath: controlPath) {
-            throw ModelDownloadError.controlSocketUnavailable
-        }
-
-        let downloadToken = UUID()
-        let expectedGeneration = sessionGeneration
-        let secrets = SSHCommandBuilder.extractedSecrets(from: request)
-        let remoteCommand = SSHCommandBuilder.buildDownloadCommand(
-            request: request,
-            driveDataPath: settings.driveDataPath
-        )
-        let sshArgs = SSHCommandBuilder.buildControlCommandArguments(
-            controlPath: controlPath,
-            remoteCommand: remoteCommand
-        )
-        let redactedCommandPreview = SSHCommandBuilder.redactedLogPreview(remoteCommand, secrets: secrets)
-
-        isDownloadingModel = true
-        modelDownloadLogs.removeAll()
-        modelDownloadStatus = AppStrings.text(.downloaderDownloadingStatus, language: settings.language)
-
-        defer {
-            if activeDownloadToken == downloadToken {
-                activeDownloadHandle = nil
-                activeDownloadToken = nil
-            }
-            cancelledDownloadTokens.remove(downloadToken)
-            isDownloadingModel = false
-        }
-
-        appendLog("[ModelDownloader] Executing via ControlMaster (\(controlPath)): \(redactedCommandPreview)", secrets: secrets)
-
-        let streamPair = AsyncStream.makeStream(of: String.self)
-        let handle: any PTYHandleProtocol
-        do {
-            handle = try ptyRunner.spawn(
-                executableURL: SSHCommandBuilder.sshExecutableURL,
-                arguments: sshArgs,
-                environment: nil
-            ) { chunk in
-                streamPair.continuation.yield(chunk)
-            }
-        } catch {
-            let detail = SSHCommandBuilder.redactedLogPreview(error.localizedDescription, secrets: secrets)
-            modelDownloadStatus = detail
-            appendLog("[ModelDownloader] Failed to spawn SSH ControlMaster command: \(detail)", secrets: secrets)
-            throw ModelDownloadError.commandFailed(exitCode: -1, detail: detail)
-        }
-
-        activeDownloadHandle = handle
-        activeDownloadToken = downloadToken
-
-        var recentRedactedLines: [String] = []
-        let consumerTask = Task { @MainActor in
-            for await chunk in streamPair.stream {
-                let cleaned = PTYOutputParser.stripANSI(chunk)
-                let redacted = SSHCommandBuilder.redactedLogPreview(cleaned, secrets: secrets)
-                let lines = redacted
-                    .split(whereSeparator: \.isNewline)
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                guard !lines.isEmpty else { continue }
-
-                appendLog(redacted, secrets: secrets)
-                modelDownloadLogs.append(contentsOf: lines)
-                if modelDownloadLogs.count > 200 {
-                    modelDownloadLogs.removeFirst(modelDownloadLogs.count - 200)
-                }
-                recentRedactedLines.append(contentsOf: lines)
-                if recentRedactedLines.count > 20 {
-                    recentRedactedLines.removeFirst(recentRedactedLines.count - 20)
-                }
-                if let lastLine = lines.last {
-                    modelDownloadStatus = lastLine
-                }
-            }
-        }
-
-        let exitCode = await withTaskCancellationHandler {
-            await handle.waitUntilExit()
-        } onCancel: {
-            Task {
-                await handle.terminateGracefully(timeout: 3.0)
-            }
-        }
-
-        streamPair.continuation.finish()
-        await consumerTask.value
-
-        let wasCancelled = cancelledDownloadTokens.remove(downloadToken) != nil ||
-            Task.isCancelled ||
-            sessionGeneration != expectedGeneration ||
-            state == .stopping ||
-            state == .idle
-
-        if wasCancelled {
-            let cancelMessage = ModelDownloadError.cancelled.localizedMessage(language: settings.language)
-            modelDownloadStatus = cancelMessage
-            appendLog("[ModelDownloader] \(cancelMessage)", secrets: secrets)
-            throw ModelDownloadError.cancelled
-        }
-
-        guard exitCode == 0 else {
-            let rawDetail = recentRedactedLines.last ?? "exit code \(exitCode)"
-            let safeDetail = SSHCommandBuilder.redactedLogPreview(rawDetail, secrets: secrets)
-            modelDownloadStatus = ModelDownloadError.commandFailed(exitCode: exitCode, detail: safeDetail)
-                .localizedMessage(language: settings.language)
-            appendLog("[ModelDownloader] Download exited with code \(exitCode): \(safeDetail)", secrets: secrets)
-            throw ModelDownloadError.commandFailed(exitCode: exitCode, detail: safeDetail)
-        }
-
-        let doneMessage = AppStrings.text(.downloaderSuccessStatus, language: settings.language)
-        modelDownloadStatus = doneMessage
-        appendLog("[ModelDownloader] \(doneMessage)", secrets: secrets)
-    }
-
-    /// Cancels an active model download over the ControlMaster channel without stopping the Colab GPU runtime.
-    public func cancelModelDownload() {
-        guard isDownloadingModel, let token = activeDownloadToken else {
-            return
-        }
-        cancelledDownloadTokens.insert(token)
-        let handle = activeDownloadHandle
-        activeDownloadHandle = nil
-        activeDownloadToken = nil
-        if let handle {
-            Task {
-                await handle.terminateGracefully(timeout: 3.0)
-            }
-        }
-    }
-
-    private func stopActiveRuntimeForRestart() async {
-        if let existingStopTask = activeStopTask {
-            await existingStopTask.value
-            return
-        }
-
-        authReturnState = nil
-        await beginCoalescedStop()
-    }
-
-    private func beginCoalescedStop() async {
-        let sessionToStop = activeSessionName ?? validatedSessionName()
-        let shouldStopRemote = canForceStopRemoteRuntime
-
-        state = .stopping
-        cancelAuxiliaryTasks()
-        telemetryMonitor?.stopMonitoring()
-        idleWatchdog?.reset()
-        isIdleWatchdogConfigured = false
-
-        let stopToken = UUID()
-        let task = Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer {
-                if self.activeStopTaskToken == stopToken {
-                    self.activeStopTask = nil
-                    self.activeStopTaskToken = nil
-                }
-            }
-            await self.performStopTeardown(sessionToStop: sessionToStop, shouldStopRemote: shouldStopRemote)
-        }
-        activeStopTask = task
-        activeStopTaskToken = stopToken
-        await task.value
-    }
-
-    private func teardownLocalHandles() async {
-        if let downloadHandle = activeDownloadHandle {
-            if let token = activeDownloadToken {
-                cancelledDownloadTokens.insert(token)
-            }
-            activeDownloadHandle = nil
-            activeDownloadToken = nil
-            await downloadHandle.terminateGracefully(timeout: 3.0)
-        }
-
-        await terminateActiveTunnelIfNeeded()
-
-        if let interactive = activeInteractiveHandle {
-            activeInteractiveHandle = nil
-            activeInteractiveHandleToken = nil
-            await interactive.terminateGracefully(timeout: 3.0)
-        }
-    }
-
-    private func performStopTeardown(sessionToStop: String, shouldStopRemote: Bool) async {
-        await teardownLocalHandles()
-
-        if shouldStopRemote {
-            // Preserve remote runtime tracking across failed stop attempts (e.g., if stopped mid-provisioning).
-            hasActiveRemoteRuntime = true
-            if resolvedColabBinaryURL == nil {
-                refreshPreFlight()
-            }
-            guard let colabURL = resolvedColabBinaryURL else {
-                state = .error(.cliMissing)
-                return
-            }
-
-            appendLog("[ColabOrchestrator] Stopping Colab session '\(sessionToStop)'...")
-            do {
-                let result = try await CommandTimeoutExecutor.run(
-                    commandRunner: commandRunner,
-                    executableURL: colabURL,
-                    arguments: ["stop", "-s", sessionToStop],
-                    environment: nil,
-                    timeoutSeconds: stopTimeoutSeconds
-                )
-                let combined = PTYOutputParser.stripANSI(result.stdout + "\n" + result.stderr)
-                let lower = combined.lowercased()
-                let alreadyGone = lower.contains("not found") || lower.contains("no active session")
-
-                guard result.exitCode == 0 || alreadyGone else {
-                    let detail = combined.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let message = detail.isEmpty ? "exit code \(result.exitCode)" : detail
-                    if ColabAuthService.containsAuthPromptOrSignedOutMarker(lower) {
-                        state = .error(.colabAuthFailed(detail: message))
-                    } else {
-                        state = .error(.unknown(detail: "colab stop failed: \(message)"))
-                    }
-                    return
-                }
-            } catch {
-                state = .error(.unknown(detail: "colab stop failed: \(error.localizedDescription)"))
-                return
-            }
-        }
-
-        hasActiveRemoteRuntime = false
-        activeSessionName = nil
-        activeLocalPort = nil
-        activeLocalURL = nil
-        tailscaleURL = nil
-        telemetry = nil
-        existingSessions.removeAll { $0.id == sessionToStop }
-        state = .idle
-        appendLog("[ColabOrchestrator] Session stopped cleanly.")
     }
 
     /// Cleanly terminates the prior SSH tunnel, waits cooldown, and reconnects with `--force` without killing VM ComfyUI.
@@ -1931,11 +981,12 @@ public final class ColabOrchestrator: ObservableObject {
         await handleUnexpectedTunnelDisconnect()
     }
 
-    /// Updates live telemetry snapshot and forwards it to the idle watchdog.
+    /// Updates live telemetry snapshot, runs training auto-stop checks, and forwards to the idle watchdog.
     public func applyTelemetrySnapshot(_ snapshot: TelemetrySnapshot) {
         switch state {
         case .ready:
             telemetry = snapshot
+            processTrainingGuardTelemetry(snapshot)
             idleWatchdog?.recordSnapshot(snapshot, isReconnecting: false)
         case .reconnecting:
             telemetry = snapshot
@@ -1959,12 +1010,14 @@ public final class ColabOrchestrator: ObservableObject {
         localPort: Int = 8188,
         sessionName: String? = nil,
         colabBinaryURL: URL = URL(fileURLWithPath: "/usr/local/bin/colab"),
-        tunnelHandle: (any PTYHandleProtocol)? = nil
+        tunnelHandle: (any PTYHandleProtocol)? = nil,
+        sessionMode: SessionMode = .comfyUI
     ) {
         let name = sessionName ?? validatedSessionName()
         let url = URL(string: "http://127.0.0.1:\(localPort)")!
         resolvedColabBinaryURL = colabBinaryURL
         activeSessionName = name
+        activeSessionMode = sessionMode
         hasActiveRemoteRuntime = true
         activeLocalPort = localPort
         activeLocalURL = url
@@ -1995,6 +1048,7 @@ public final class ColabOrchestrator: ObservableObject {
         if let handle = resolvedHandle {
             activeTunnelHandle = handle
             activeControlPath = controlPath
+            driveFileService.bindConnection(controlPath: controlPath, driveRootPath: settings.driveDataPath)
             activeTunnelGeneration &+= 1
             let generation = activeTunnelGeneration
             let dummyStream = AsyncStream.makeStream(of: String.self)
@@ -2013,7 +1067,7 @@ public final class ColabOrchestrator: ObservableObject {
 
     // MARK: - Private Lifecycle Helpers
 
-    private func validatedSessionName() -> String {
+    func validatedSessionName() -> String {
         let trimmed = settings.sessionName.trimmingCharacters(in: .whitespacesAndNewlines)
         return AppSettings.isValidSessionName(trimmed) ? trimmed : AppSettings.defaultSessionName
     }
@@ -2278,13 +1332,23 @@ public final class ColabOrchestrator: ObservableObject {
                 return
             }
 
+            let telemetryLocalPort: Int? = (activeSessionMode.isTraining || initialForceSSH)
+                ? SSHCommandBuilder.findSecondaryAvailablePort(
+                    in: settings.localPortProbeRange,
+                    excluding: localPort,
+                    probe: portProbe
+                )
+                : nil
+
             let localURL = URL(string: "http://127.0.0.1:\(localPort)")!
             let controlPath = SSHCommandBuilder.defaultControlPath(sessionName: sessionName)
             SSHCommandBuilder.removeStaleControlSocket(at: controlPath)
             let authKey = settings.enableTailscaleHybrid ? tailscaleKeyStore.loadAuthKey() : nil
             let remoteCommand = SSHCommandBuilder.buildRemoteBootstrapShellCommand(
                 settings: settings,
-                tailscaleAuthKey: authKey
+                tailscaleAuthKey: authKey,
+                gpuType: gpuType,
+                sessionMode: activeSessionMode
             )
             let sshArgs = SSHCommandBuilder.buildTunnelArguments(
                 colabBinaryPath: colabBinaryURL.path,
@@ -2293,9 +1357,12 @@ public final class ColabOrchestrator: ObservableObject {
                 remotePort: SSHCommandBuilder.defaultRemotePort,
                 controlPath: controlPath,
                 forceSSH: attemptForceSSH,
-                remoteCommand: remoteCommand
+                remoteCommand: remoteCommand,
+                telemetryLocalPort: telemetryLocalPort
             )
 
+            bootStageProfiler.beginSession(initialStage: initialStage)
+            bootStageTimings = bootStageProfiler.timings
             state = .bootstrapping(stage: initialStage, progress: initialStage.progress)
 
             let streamPair = AsyncStream.makeStream(of: String.self)
@@ -2318,6 +1385,7 @@ public final class ColabOrchestrator: ObservableObject {
             activeTunnelHandle = handle
             activeControlPath = controlPath
             activeLocalPort = localPort
+            activeTelemetryLocalPort = telemetryLocalPort
             activeTunnelGeneration &+= 1
             let generation = activeTunnelGeneration
 
@@ -2326,6 +1394,7 @@ public final class ColabOrchestrator: ObservableObject {
             var openedAuthURLs: Set<URL> = []
             var detectedError: AppError?
             let probeGate = ReadinessProbeGate(initiallyOpen: initialForceSSH)
+            let readinessModeBox = ReadinessModeBox(initialKind: activeSessionMode.kind)
 
             let consumerTask = Task { @MainActor in
                 var probeOpened = initialForceSSH
@@ -2353,6 +1422,8 @@ public final class ColabOrchestrator: ObservableObject {
                                 probeOpened = true
                                 probeGate.open()
                             }
+                            bootStageProfiler.recordStage(stage)
+                            bootStageTimings = bootStageProfiler.timings
                             if case .bootstrapping = state {
                                 state = .bootstrapping(stage: stage, progress: stage.progress)
                             } else if case .waitingForColabAuth = state {
@@ -2383,6 +1454,20 @@ public final class ColabOrchestrator: ObservableObject {
                                 tailscaleURL = detectedURL
                                 appendLog("[ColabOrchestrator] Tailscale Direct URL ready: \(detectedURL.absoluteString)")
                             }
+                        case .sessionMetadataDetected(let kind, let engine):
+                            readinessModeBox.set(kind)
+                            switch kind {
+                            case .comfyUI:
+                                activeSessionMode = .comfyUI
+                            case .loraTraining:
+                                var config = activeSessionMode.trainingConfig
+                                    ?? selectedSessionMode.trainingConfig
+                                    ?? LoRATrainingConfig()
+                                if let engine {
+                                    config.engine = engine
+                                }
+                                activeSessionMode = .loraTraining(config)
+                            }
                         default:
                             break
                         }
@@ -2398,7 +1483,8 @@ public final class ColabOrchestrator: ObservableObject {
                 probeInterval: probeInterval,
                 attemptTimeout: nil,
                 healthProbe: healthProbe,
-                probeGate: probeGate
+                probeGate: probeGate,
+                readinessModeBox: readinessModeBox
             )
 
             if activeInteractiveHandleToken == handleToken {
@@ -2416,15 +1502,25 @@ public final class ColabOrchestrator: ObservableObject {
 
             switch outcome {
             case .ready:
+                bootStageProfiler.complete()
+                bootStageTimings = bootStageProfiler.timings
+                lastTotalBootSeconds = bootStageProfiler.totalBootSeconds
                 activeLocalURL = localURL
+                driveFileService.bindConnection(controlPath: controlPath, driveRootPath: settings.driveDataPath)
                 state = .ready(localURL: localURL)
                 if autoOpenBrowserOnReady && settings.openMode == .externalBrowser {
                     _ = browserOpener.open(preferredWorkspaceURL ?? localURL)
                 }
+                let telemetryBaseURL: URL = {
+                    guard activeSessionMode.isTraining else { return localURL }
+                    let port = telemetryLocalPort ?? localPort
+                    return URL(string: "http://127.0.0.1:\(port)") ?? localURL
+                }()
                 startSteadyStateMonitoring(
                     handle: handle,
                     generation: generation,
                     localURL: localURL,
+                    telemetryURL: telemetryBaseURL,
                     streamContinuation: streamPair.continuation,
                     consumerTask: consumerTask
                 )
@@ -2465,6 +1561,7 @@ public final class ColabOrchestrator: ObservableObject {
         handle: any PTYHandleProtocol,
         generation: UInt64,
         localURL: URL,
+        telemetryURL: URL? = nil,
         streamContinuation: AsyncStream<String>.Continuation,
         consumerTask: Task<Void, Never>,
         isReconnect: Bool = false
@@ -2473,7 +1570,7 @@ public final class ColabOrchestrator: ObservableObject {
         taskBag.cancel(usagePollTaskID)
 
         telemetryMonitor?.startMonitoring(
-            baseURL: localURL,
+            baseURL: telemetryURL ?? localURL,
             onSnapshot: { [weak self] snapshot in
                 self?.applyTelemetrySnapshot(snapshot)
             },
@@ -2514,6 +1611,9 @@ public final class ColabOrchestrator: ObservableObject {
         let usageTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.refreshComputeUsage()
+            if !isReconnect {
+                await self.refreshStorageHealth()
+            }
             let intervalNs = UInt64(pollInterval * 1_000_000_000)
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: intervalNs)
@@ -2580,13 +1680,29 @@ public final class ColabOrchestrator: ObservableObject {
                 return
             }
 
+            let telemetryLocalPort: Int? = {
+                guard activeSessionMode.isTraining else { return nil }
+                if let prevTelemetry = activeTelemetryLocalPort,
+                   prevTelemetry != localPort,
+                   portProbe.isPortAvailable(prevTelemetry) {
+                    return prevTelemetry
+                }
+                return SSHCommandBuilder.findSecondaryAvailablePort(
+                    in: settings.localPortProbeRange,
+                    excluding: localPort,
+                    probe: portProbe
+                )
+            }()
+
             let localURL = URL(string: "http://127.0.0.1:\(localPort)")!
             let controlPath = SSHCommandBuilder.defaultControlPath(sessionName: sessionName)
             SSHCommandBuilder.removeStaleControlSocket(at: controlPath)
             let authKey = settings.enableTailscaleHybrid ? tailscaleKeyStore.loadAuthKey() : nil
             let remoteCommand = SSHCommandBuilder.buildRemoteBootstrapShellCommand(
                 settings: settings,
-                tailscaleAuthKey: authKey
+                tailscaleAuthKey: authKey,
+                gpuType: activeGPUConfig.gpuType,
+                sessionMode: activeSessionMode
             )
             let sshArgs = SSHCommandBuilder.buildTunnelArguments(
                 colabBinaryPath: colabURL.path,
@@ -2595,7 +1711,8 @@ public final class ColabOrchestrator: ObservableObject {
                 remotePort: SSHCommandBuilder.defaultRemotePort,
                 controlPath: controlPath,
                 forceSSH: true,
-                remoteCommand: remoteCommand
+                remoteCommand: remoteCommand,
+                telemetryLocalPort: telemetryLocalPort
             )
 
             let streamPair = AsyncStream.makeStream(of: String.self)
@@ -2616,20 +1733,40 @@ public final class ColabOrchestrator: ObservableObject {
             activeTunnelHandle = handle
             activeControlPath = controlPath
             activeLocalPort = localPort
+            activeTelemetryLocalPort = telemetryLocalPort
             activeTunnelGeneration &+= 1
             let generation = activeTunnelGeneration
 
             var parser = PTYOutputParser(gpuType: activeGPUConfig.gpuType)
+            let readinessModeBox = ReadinessModeBox(initialKind: activeSessionMode.kind)
             let consumerTask = Task { @MainActor in
                 for await chunk in streamPair.stream {
                     guard isCurrentSessionGeneration(expectedGeneration) else { break }
                     appendLog(chunk)
                     let signals = parser.feed(chunk, phase: .bootstrapping)
                     for signal in signals {
-                        if case .tailscaleURLDetected(let detectedURL) = signal,
-                           tailscaleURL != detectedURL {
-                            tailscaleURL = detectedURL
-                            appendLog("[ColabOrchestrator] Tailscale Direct URL ready: \(detectedURL.absoluteString)")
+                        switch signal {
+                        case .tailscaleURLDetected(let detectedURL):
+                            if tailscaleURL != detectedURL {
+                                tailscaleURL = detectedURL
+                                appendLog("[ColabOrchestrator] Tailscale Direct URL ready: \(detectedURL.absoluteString)")
+                            }
+                        case .sessionMetadataDetected(let kind, let engine):
+                            readinessModeBox.set(kind)
+                            switch kind {
+                            case .comfyUI:
+                                activeSessionMode = .comfyUI
+                            case .loraTraining:
+                                var config = activeSessionMode.trainingConfig
+                                    ?? selectedSessionMode.trainingConfig
+                                    ?? LoRATrainingConfig()
+                                if let engine {
+                                    config.engine = engine
+                                }
+                                activeSessionMode = .loraTraining(config)
+                            }
+                        default:
+                            break
                         }
                     }
                 }
@@ -2643,7 +1780,8 @@ public final class ColabOrchestrator: ObservableObject {
                 localURL: localURL,
                 probeInterval: probeInterval,
                 attemptTimeout: attemptTimeout,
-                healthProbe: healthProbe
+                healthProbe: healthProbe,
+                readinessModeBox: readinessModeBox
             )
 
             guard isCurrentSessionGeneration(expectedGeneration) else {
@@ -2656,12 +1794,19 @@ public final class ColabOrchestrator: ObservableObject {
             switch outcome {
             case .ready:
                 activeLocalURL = localURL
+                driveFileService.bindConnection(controlPath: controlPath, driveRootPath: settings.driveDataPath)
                 state = .ready(localURL: localURL)
                 appendLog("[ColabOrchestrator] Reconnected SSH tunnel cleanly on port \(localPort).")
+                let telemetryBaseURL: URL = {
+                    guard activeSessionMode.isTraining else { return localURL }
+                    let port = telemetryLocalPort ?? localPort
+                    return URL(string: "http://127.0.0.1:\(port)") ?? localURL
+                }()
                 startSteadyStateMonitoring(
                     handle: handle,
                     generation: generation,
                     localURL: localURL,
+                    telemetryURL: telemetryBaseURL,
                     streamContinuation: streamPair.continuation,
                     consumerTask: consumerTask,
                     isReconnect: true
@@ -2687,7 +1832,8 @@ public final class ColabOrchestrator: ObservableObject {
         probeInterval: TimeInterval,
         attemptTimeout: TimeInterval?,
         healthProbe: any LocalHealthProbing,
-        probeGate: ReadinessProbeGate? = nil
+        probeGate: ReadinessProbeGate? = nil,
+        readinessModeBox: ReadinessModeBox? = nil
     ) async -> TunnelAttemptOutcome {
         let coordinator = TunnelRaceCoordinator()
         activeRaceCoordinator = coordinator
@@ -2716,7 +1862,13 @@ public final class ColabOrchestrator: ObservableObject {
                         }
                         try? await Task.sleep(nanoseconds: UInt64(probeInterval * 1_000_000_000))
                         if Task.isCancelled { return }
-                        if await healthProbe.isComfyUIReady(at: localURL) {
+                        let isReady: Bool
+                        if readinessModeBox?.get() == .loraTraining {
+                            isReady = await healthProbe.isWebSurfaceReady(at: localURL)
+                        } else {
+                            isReady = await healthProbe.isComfyUIReady(at: localURL)
+                        }
+                        if isReady {
                             coordinator.resumeOnce(with: .ready)
                             return
                         }
@@ -2742,7 +1894,8 @@ public final class ColabOrchestrator: ObservableObject {
         SSHCommandBuilder.removeStaleControlSocket(at: pathToRemove)
     }
 
-    private func terminateActiveTunnelIfNeeded() async {
+    func terminateActiveTunnelIfNeeded() async {
+        driveFileService.clearConnection()
         taskBag.cancel(tunnelMonitorTaskID)
         tunnelMonitorTaskID = nil
         activeTunnelGeneration &+= 1
@@ -2756,11 +1909,12 @@ public final class ColabOrchestrator: ObservableObject {
         SSHCommandBuilder.removeStaleControlSocket(at: previousControlPath)
     }
 
-    private func cancelAuxiliaryTasks() {
+    func cancelAuxiliaryTasks() {
         taskBag.cancelAll()
         tunnelMonitorTaskID = nil
         driveTimeoutTaskID = nil
         usagePollTaskID = nil
+        trainingAutoStopTaskID = nil
         activeRaceCoordinator?.cancel()
         activeRaceCoordinator = nil
         reconnectTask?.cancel()
@@ -2768,7 +1922,7 @@ public final class ColabOrchestrator: ObservableObject {
         reconnectTaskToken = nil
     }
 
-    private func appendLog(_ rawText: String, secrets: [String] = []) {
+    func appendLog(_ rawText: String, secrets: [String] = []) {
         let cleaned = PTYOutputParser.stripANSI(rawText)
         let redacted = SSHCommandBuilder.redactedLogPreview(cleaned, secrets: secrets)
         let lines = redacted.split(whereSeparator: \.isNewline).map(String.init)

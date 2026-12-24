@@ -5,6 +5,7 @@ Quản lý cấu trúc lưu trữ phẳng, liên kết Symlink Google Drive, Wor
 import os
 import shutil
 import json
+import tempfile
 from .config import (
     DEFAULT_COMFYUI_DIR,
     DEFAULT_DRIVE_DATA_DIR,
@@ -192,6 +193,148 @@ def setup_io_directories(data_dir=DEFAULT_DRIVE_DATA_DIR, comfyui_dir=DEFAULT_CO
 
     print("✅ Đã liên kết: Input & Output <-> Google Drive (Chuẩn lõi ComfyUI - Preview mượt mà 100%)")
     return drive_input_path, drive_output_path
+
+def _is_junk_filename(name, file_path):
+    if '%20' in name or '%2B' in name or '%2b' in name or name.endswith(('.tmp', '.temp', '.bak', '.DS_Store')):
+        return True
+    if name.endswith('.json'):
+        try:
+            if os.path.getsize(file_path) == 0:
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def _collect_cleanup_targets(data_dir=DEFAULT_DRIVE_DATA_DIR, temp_dir=None, pip_cache_dir="/root/.cache/pip"):
+    """Thu thập danh sách tệp/thư mục rác an toàn có thể dọn mà không ảnh hưởng models hay workflows."""
+    targets = []
+    seen = set()
+
+    if data_dir and os.path.isdir(data_dir):
+        for sub in ("user", "input", "output", "backup"):
+            sub_dir = os.path.join(data_dir, sub)
+            if not os.path.isdir(sub_dir):
+                continue
+            for root, _, files in os.walk(sub_dir):
+                for f in files:
+                    fp = os.path.join(root, f)
+                    if fp in seen:
+                        continue
+                    if _is_junk_filename(f, fp):
+                        try:
+                            size = os.path.getsize(fp)
+                        except OSError:
+                            size = 0
+                        targets.append((fp, size, False))
+                        seen.add(fp)
+
+    resolved_tmp = temp_dir if temp_dir is not None else tempfile.gettempdir()
+    if resolved_tmp and os.path.isdir(resolved_tmp):
+        try:
+            with os.scandir(resolved_tmp) as it:
+                for entry in it:
+                    name = entry.name
+                    if name.startswith("comfycolab_batch.") and entry.is_file(follow_symlinks=False):
+                        try:
+                            size = entry.stat(follow_symlinks=False).st_size
+                        except OSError:
+                            size = 0
+                        targets.append((entry.path, size, False))
+                    elif name.startswith("comfyreel_stage_") and entry.is_dir(follow_symlinks=False):
+                        dir_size = 0
+                        for root, _, files in os.walk(entry.path):
+                            for f in files:
+                                try:
+                                    dir_size += os.path.getsize(os.path.join(root, f))
+                                except OSError:
+                                    pass
+                        targets.append((entry.path, dir_size, True))
+        except OSError:
+            pass
+
+    if pip_cache_dir and os.path.isdir(pip_cache_dir):
+        for root, _, files in os.walk(pip_cache_dir):
+            for f in files:
+                fp = os.path.join(root, f)
+                try:
+                    size = os.path.getsize(fp)
+                except OSError:
+                    size = 0
+                targets.append((fp, size, False))
+
+    return targets
+
+
+def _safe_disk_usage(path):
+    target = path
+    while target and not os.path.exists(target):
+        parent = os.path.dirname(target)
+        if parent == target:
+            break
+        target = parent
+    if not target or not os.path.exists(target):
+        return 0, 0
+    try:
+        usage = shutil.disk_usage(target)
+        return int(usage.free), int(usage.total)
+    except OSError:
+        return 0, 0
+
+
+def inspect_storage_health(data_dir=DEFAULT_DRIVE_DATA_DIR, temp_dir=None, pip_cache_dir="/root/.cache/pip"):
+    """Kiểm tra dung lượng trống Drive/NVMe và thống kê tệp rác/cache có thể dọn."""
+    drive_free, drive_total = _safe_disk_usage(data_dir)
+    nvme_root = "/content" if os.path.exists("/content") else os.getcwd()
+    nvme_free, nvme_total = _safe_disk_usage(nvme_root)
+    targets = _collect_cleanup_targets(data_dir=data_dir, temp_dir=temp_dir, pip_cache_dir=pip_cache_dir)
+    return {
+        "drive_free_bytes": drive_free,
+        "drive_total_bytes": drive_total,
+        "nvme_free_bytes": nvme_free,
+        "nvme_total_bytes": nvme_total,
+        "reclaimable_junk_count": len(targets),
+        "reclaimable_junk_bytes": sum(item[1] for item in targets),
+    }
+
+
+def cleanup_junk_and_caches(
+    data_dir=DEFAULT_DRIVE_DATA_DIR,
+    dry_run=False,
+    temp_dir=None,
+    pip_cache_dir="/root/.cache/pip",
+):
+    """Dọn tệp rác và cache pip an toàn (hỗ trợ dry_run trước khi xóa thật)."""
+    targets = _collect_cleanup_targets(data_dir=data_dir, temp_dir=temp_dir, pip_cache_dir=pip_cache_dir)
+    sample_paths = [path for path, _, _ in targets[:10]]
+    if dry_run:
+        return {
+            "dry_run": True,
+            "removed_count": len(targets),
+            "freed_bytes": sum(size for _, size, _ in targets),
+            "sample_paths": sample_paths,
+        }
+
+    removed_count = 0
+    freed_bytes = 0
+    for path, size, is_dir in targets:
+        try:
+            if is_dir:
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+            removed_count += 1
+            freed_bytes += size
+        except OSError:
+            pass
+
+    return {
+        "dry_run": False,
+        "removed_count": removed_count,
+        "freed_bytes": freed_bytes,
+        "sample_paths": sample_paths,
+    }
+
 
 def cleanup_duplicate_encoded_files(target_dir):
     """Dọn dẹp các tệp bị lỗi mã hóa tên URL (%20, %2B) và tệp rác (.tmp, 0-byte) trên Drive."""

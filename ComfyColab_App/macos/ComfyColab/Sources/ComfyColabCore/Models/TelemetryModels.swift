@@ -1,5 +1,62 @@
 import Foundation
 
+/// Execution status reported by `telemetry_agent.py` during LoRA training runs.
+public enum TrainingJobState: String, Codable, Equatable, Hashable, Sendable {
+    case idle
+    case training
+    case syncing
+    case completed
+    case failed
+
+    public var isActiveWork: Bool {
+        self == .training || self == .syncing
+    }
+}
+
+/// Snapshot of an active or recently finished LoRA training run on Colab.
+public struct TrainingStatusSnapshot: Equatable, Codable, Sendable {
+    public let state: TrainingJobState
+    public let engine: LoRATrainingEngine?
+    public let activeJobName: String?
+    public let currentStep: Int
+    public let totalSteps: Int
+    public let lastExportedLora: String?
+    public let gpuUtilizationPercent: Double?
+
+    private enum CodingKeys: String, CodingKey {
+        case state
+        case engine
+        case activeJobName = "active_job"
+        case currentStep = "step"
+        case totalSteps = "total_steps"
+        case lastExportedLora = "last_exported_lora"
+        case gpuUtilizationPercent = "gpu_util_percent"
+    }
+
+    public init(
+        state: TrainingJobState,
+        engine: LoRATrainingEngine? = nil,
+        activeJobName: String? = nil,
+        currentStep: Int = 0,
+        totalSteps: Int = 0,
+        lastExportedLora: String? = nil,
+        gpuUtilizationPercent: Double? = nil
+    ) {
+        self.state = state
+        self.engine = engine
+        self.activeJobName = activeJobName
+        self.currentStep = max(0, currentStep)
+        self.totalSteps = max(0, totalSteps)
+        self.lastExportedLora = lastExportedLora
+        self.gpuUtilizationPercent = gpuUtilizationPercent
+    }
+
+    public var progressRatio: Double? {
+        guard totalSteps > 0 else { return nil }
+        return min(1.0, Double(currentStep) / Double(totalSteps))
+    }
+}
+
 /// Immutable telemetry snapshot produced every 5s while `AppState == .ready`.
 public struct TelemetrySnapshot: Equatable, Codable, Sendable {
     public let gpuName: String
@@ -10,6 +67,8 @@ public struct TelemetrySnapshot: Equatable, Codable, Sendable {
     public let queueRunningCount: Int
     public let queuePendingCount: Int
     public let idleSeconds: TimeInterval
+    public let trainingStatus: TrainingStatusSnapshot?
+    public let storageHealth: StorageHealthSnapshot?
     public let fetchedAt: Date
 
     public init(
@@ -21,6 +80,8 @@ public struct TelemetrySnapshot: Equatable, Codable, Sendable {
         queueRunningCount: Int,
         queuePendingCount: Int,
         idleSeconds: TimeInterval,
+        trainingStatus: TrainingStatusSnapshot? = nil,
+        storageHealth: StorageHealthSnapshot? = nil,
         fetchedAt: Date = Date()
     ) {
         let trimmedGPU = gpuName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -33,12 +94,15 @@ public struct TelemetrySnapshot: Equatable, Codable, Sendable {
         let pending = max(0, queuePendingCount)
         self.queueRunningCount = running
         self.queuePendingCount = pending
-        self.idleSeconds = (running + pending > 0) ? 0 : max(0, idleSeconds)
+        self.trainingStatus = trainingStatus
+        self.storageHealth = storageHealth
+        let activeWork = (running + pending > 0) || (trainingStatus?.state.isActiveWork == true)
+        self.idleSeconds = activeWork ? 0 : max(0, idleSeconds)
         self.fetchedAt = fetchedAt
     }
 
     public var hasActiveQueueWork: Bool {
-        queueRunningCount + queuePendingCount > 0
+        (queueRunningCount + queuePendingCount > 0) || (trainingStatus?.state.isActiveWork == true)
     }
 
     public var vramUsageRatio: Double {

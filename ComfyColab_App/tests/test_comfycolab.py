@@ -2,6 +2,7 @@ import ast
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -9,7 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from comfycolab import cli, launch_and_run
@@ -1288,12 +1289,14 @@ class TestHeadlessAndPreMountDrive(unittest.TestCase):
             os.makedirs(os.path.join(repo_mono, "ComfyColab_App", "comfycolab"), exist_ok=True)
             pid_file = os.path.join(tmp_dir, "server.pid")
             log_file = os.path.join(tmp_dir, "comfyui.log")
+            session_meta_file = os.path.join(tmp_dir, "session_meta.json")
 
             env = os.environ.copy()
             env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
             env["COMFYCOLAB_REPO_DIR"] = repo_mono
             env["COMFYCOLAB_PID_FILE"] = pid_file
             env["COMFYCOLAB_LOG_FILE"] = log_file
+            env["COMFYCOLAB_SESSION_META_FILE"] = session_meta_file
 
             res1 = subprocess.run(
                 [
@@ -1548,22 +1551,19 @@ def get_annotated_filepath(name, default_dir=None):
             # 4) sqlite3.backup() sync copies committed rows atomically to Drive & daemon skips unchanged mtime
             self.assertTrue(sync_comfyreel_sqlite_once(local_db, drive_db))
             self.assertTrue(os.path.isfile(drive_db))
-            check_conn = sqlite3.connect(drive_db)
-            rows = check_conn.execute("SELECT name FROM projects").fetchall()
-            check_conn.close()
+            with closing(sqlite3.connect(drive_db)) as check_conn:
+                rows = check_conn.execute("SELECT name FROM projects").fetchall()
             self.assertEqual(rows, [("demo",)])
 
             # Add row to local_db and run daemon brief cycle -> flush on stop
-            wconn = sqlite3.connect(local_db)
-            wconn.execute("INSERT INTO projects (name) VALUES ('demo2')")
-            wconn.commit()
-            wconn.close()
+            with closing(sqlite3.connect(local_db)) as wconn:
+                wconn.execute("INSERT INTO projects (name) VALUES ('demo2')")
+                wconn.commit()
             start_comfyreel_sqlite_sync_daemon(local_db, drive_db, interval=0.05)
             time.sleep(0.12)
             stop_sync_daemons(join_timeout=1.0)
-            check_conn2 = sqlite3.connect(drive_db)
-            rows2 = check_conn2.execute("SELECT name FROM projects ORDER BY id").fetchall()
-            check_conn2.close()
+            with closing(sqlite3.connect(drive_db)) as check_conn2:
+                rows2 = check_conn2.execute("SELECT name FROM projects ORDER BY id").fetchall()
             self.assertEqual(rows2, [("demo",), ("demo2",)])
 
             # 5) CLI flags opt-in plumbing
@@ -1958,6 +1958,135 @@ def get_annotated_filepath(name, default_dir=None):
         ast.parse(code)
         self.assertIn("Install_ComfyReel = False", code)
         self.assertIn("install_comfyreel=Install_ComfyReel", code)
+
+    def test_canonical_model_folders_match_swift_and_remote_bootstrap_syntax(self):
+        with open(os.path.join(CONFIG_DIR, "model_folders.json"), "r", encoding="utf-8") as f:
+            json_folders = [
+                entry[len("models/"):] if entry.startswith("models/") else entry
+                for entry in json.load(f)
+            ]
+
+        telemetry_swift_path = os.path.join(
+            REPO_ROOT,
+            "macos",
+            "ComfyColab",
+            "Sources",
+            "ComfyColabCore",
+            "Models",
+            "TelemetryModels.swift",
+        )
+        with open(telemetry_swift_path, "r", encoding="utf-8") as f:
+            swift_src = f.read()
+
+        match = re.search(
+            r"public static let canonicalFolders:\s*\[String\]\s*=\s*\[(.*?)\]",
+            swift_src,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match, "canonicalFolders array not found in TelemetryModels.swift")
+        swift_folders = re.findall(r'"([^"]+)"', match.group(1))
+        self.assertEqual(swift_folders, json_folders)
+
+        if shutil.which("bash"):
+            bootstrap_path = os.path.join(REPO_ROOT, "scripts", "remote_bootstrap.sh")
+            res = subprocess.run(["bash", "-n", bootstrap_path], capture_output=True, text=True, check=False)
+            self.assertEqual(res.returncode, 0, f"bash -n failed: {res.stderr}")
+
+    def test_storage_health_cleanup_and_sageattention_flag(self):
+        from comfycolab.environment import install_comfyui_requirements
+        from comfycolab.storage import cleanup_junk_and_caches, inspect_storage_health
+
+        tmp_dir = tempfile.mkdtemp(prefix="storage_cleanup_")
+        try:
+            drive_dir = os.path.join(tmp_dir, "drive")
+            tmp_work = os.path.join(tmp_dir, "tmp")
+            pip_cache = os.path.join(tmp_dir, "pip_cache")
+            os.makedirs(os.path.join(drive_dir, "user", "default", "workflows"), exist_ok=True)
+            os.makedirs(os.path.join(drive_dir, "models", "loras"), exist_ok=True)
+            os.makedirs(tmp_work, exist_ok=True)
+            os.makedirs(pip_cache, exist_ok=True)
+
+            valid_wf = os.path.join(drive_dir, "user", "default", "workflows", "my_wf.json")
+            valid_lora = os.path.join(drive_dir, "models", "loras", "style.safetensors")
+            junk_tmp = os.path.join(drive_dir, "user", "stale.tmp")
+            junk_encoded = os.path.join(drive_dir, "user", "bad%20wf.json")
+            junk_zero_json = os.path.join(drive_dir, "user", "empty.json")
+            junk_batch = os.path.join(tmp_work, "comfycolab_batch.abc123")
+            pip_blob = os.path.join(pip_cache, "wheel.whl")
+
+            for p, data in [
+                (valid_wf, b'{"nodes": []}'),
+                (valid_lora, b"safetensors-data"),
+                (junk_tmp, b"12345"),
+                (junk_encoded, b"67890"),
+                (junk_zero_json, b""),
+                (junk_batch, b"batch-junk"),
+                (pip_blob, b"pip-cache-bytes"),
+            ]:
+                with open(p, "wb") as f:
+                    f.write(data)
+
+            health = inspect_storage_health(data_dir=drive_dir, temp_dir=tmp_work, pip_cache_dir=pip_cache)
+            self.assertGreater(health["drive_total_bytes"], 0)
+            self.assertGreater(health["nvme_total_bytes"], 0)
+            self.assertEqual(health["reclaimable_junk_count"], 5)
+            self.assertEqual(health["reclaimable_junk_bytes"], 5 + 5 + 0 + 10 + 15)
+
+            dry = cleanup_junk_and_caches(data_dir=drive_dir, dry_run=True, temp_dir=tmp_work, pip_cache_dir=pip_cache)
+            self.assertTrue(dry["dry_run"])
+            self.assertEqual(dry["removed_count"], 5)
+            self.assertTrue(os.path.exists(junk_tmp))
+
+            cleaned = cleanup_junk_and_caches(data_dir=drive_dir, dry_run=False, temp_dir=tmp_work, pip_cache_dir=pip_cache)
+            self.assertFalse(cleaned["dry_run"])
+            self.assertEqual(cleaned["removed_count"], 5)
+            self.assertTrue(os.path.exists(valid_wf))
+            self.assertTrue(os.path.exists(valid_lora))
+            self.assertFalse(os.path.exists(junk_tmp))
+            self.assertFalse(os.path.exists(junk_encoded))
+            self.assertFalse(os.path.exists(junk_zero_json))
+            self.assertFalse(os.path.exists(junk_batch))
+            self.assertFalse(os.path.exists(pip_blob))
+
+            # CLI wiring for doctor --storage, cleanup --dry-run, and serve-headless --no-enable-sageattention
+            buf_doc = io.StringIO()
+            with redirect_stdout(buf_doc):
+                rc_doc = cli.main(["doctor", "--data-dir", drive_dir, "--storage"])
+            self.assertEqual(rc_doc, 0)
+            doc_json = json.loads(buf_doc.getvalue())
+            self.assertIn("storage", doc_json)
+            self.assertIn("drive_free_bytes", doc_json["storage"])
+
+            buf_clean = io.StringIO()
+            with redirect_stdout(buf_clean):
+                rc_clean = cli.main(["cleanup", "--drive-path", drive_dir, "--dry-run"])
+            self.assertEqual(rc_clean, 0)
+            clean_json = json.loads(buf_clean.getvalue())
+            self.assertTrue(clean_json["dry_run"])
+
+            with patch("comfycolab.launch_headless", return_value=0) as mock_headless:
+                rc_sage = cli.main(["serve-headless", "--no-enable-sageattention"])
+            self.assertEqual(rc_sage, 0)
+            self.assertFalse(mock_headless.call_args.kwargs["enable_sageattention"])
+
+            # Verify enable_sageattention=False skips sageattention install even on sm_80+
+            reqs_dir = os.path.join(tmp_dir, "reqs")
+            os.makedirs(reqs_dir, exist_ok=True)
+            with open(os.path.join(reqs_dir, "requirements.txt"), "w", encoding="utf-8") as f:
+                f.write("numpy\n")
+            calls = []
+
+            def fake_run(cmd, **kwargs):
+                calls.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with patch("comfycolab.environment.importlib.util.find_spec", side_effect=lambda name: None if name == "sageattention" else object()), \
+                 patch("comfycolab.environment._get_gpu_compute_capability", return_value=(8, 0)), \
+                 patch("comfycolab.environment.subprocess.run", side_effect=fake_run):
+                install_comfyui_requirements(reqs_dir, enable_sageattention=False)
+            self.assertFalse(any("sageattention" in c for c in calls))
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

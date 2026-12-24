@@ -10,10 +10,12 @@ Kho mã nguồn này lưu trữ song song **2 phiên bản** của hệ sinh th�
 | Thư mục | Phiên bản | Mô tả | Chạy trực tiếp |
 | :--- | :--- | :--- | :--- |
 | [comfyColab_Notebook/](comfyColab_Notebook/README.md) | **v1 (Notebook + Tailscale)** | Mã nguồn Google Colab Notebook (`ComfyUI_Colab_Ultra.ipynb`, `ComfyUI_Model_Downloader.ipynb`, engine `comfycolab`, `Tailscale/SSH/Cloudflare`). Chạy được trên cả Google Colab Free và trả phí. | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/nguyenducvuongg/ComfyUIonColab/blob/main/comfyColab_Notebook/ComfyUI_Colab_Ultra.ipynb) |
-| [ComfyColab_App/](ComfyColab_App/README.md) | **v2.5.0 (macOS App + Headless Engine)** | Ứng dụng desktop macOS native (**SwiftUI Black Tech Noir + Liquid Glass + swiftui-flx**) với **Always-Latest + Fast Manifest Diff** (`ComfyUI`, `Pixaroma`, `ComfyReel`, Custom Nodes), ngắt & xóa toàn bộ phiên Colab, nén SSH `-C`, **Tailscale Hybrid Serve (`*.ts.net` + Phone VCam QR)**, kiểm tra cập nhật GitHub Releases, **ComfyReel Dual Workspace**, `Compute Units` telemetry & bảo vệ chống lộ secrets. | [![Download macOS DMG](https://img.shields.io/github/v/release/nguyenducvuongg/ComfyUIonColab?label=T%E1%BA%A3i%20macOS%20.dmg)](https://github.com/nguyenducvuongg/ComfyUIonColab/releases/latest) |
+| [ComfyColab_App/](ComfyColab_App/README.md) | **v3.0.0 (macOS App + Headless Engine)** | Ứng dụng desktop macOS native (**SwiftUI Black Tech Noir + Liquid Glass + swiftui-flx**) với **LoRA Training Studio (`Ostris AI-Toolkit` + `Kohya_ss`, chọn trước khi nối GPU)**, **Google Drive Explorer tương tác** (duyệt cây thư mục, upload kéo-thả, sửa caption, chọn Dataset LoRA), **Optimization Suite** (Boot Profile, VRAM Preset, SageAttention, `~CU/h`, Storage Health + dọn cache 1 chạm), **Always-Latest + Fast Manifest Diff**, Tailscale Hybrid Serve & bảo vệ secrets. | [![Download macOS DMG](https://img.shields.io/github/v/release/nguyenducvuongg/ComfyUIonColab?label=T%E1%BA%A3i%20macOS%20.dmg)](https://github.com/nguyenducvuongg/ComfyUIonColab/releases/latest) |
 
-## Tài liệu thiết kế & kế hoạch v2
+## Tài liệu thiết kế & kế hoạch v3 / v2
 
-* Spec Kit: [specs/001-comfycolab-macos-v2/spec.md](specs/001-comfycolab-macos-v2/spec.md)
-* Superpowers Implementation Plan v2: [docs/superpowers/plans/2026-12-06-comfycolab-macos-v2.md](docs/superpowers/plans/2026-12-06-comfycolab-macos-v2.md)
+* v3.0 Roadmap Design Spec: [docs/superpowers/specs/2026-12-24-comfycolab-macos-v3-roadmap-design.md](docs/superpowers/specs/2026-12-24-comfycolab-macos-v3-roadmap-design.md)
+* v3.0 Implementation Plan: [docs/superpowers/plans/2026-12-24-comfycolab-macos-v3-roadmap.md](docs/superpowers/plans/2026-12-24-comfycolab-macos-v3-roadmap.md)
+* Spec Kit (v2): [specs/001-comfycolab-macos-v2/spec.md](specs/001-comfycolab-macos-v2/spec.md)
+* Superpowers Implementation Plan (v2): [docs/superpowers/plans/2026-12-06-comfycolab-macos-v2.md](docs/superpowers/plans/2026-12-06-comfycolab-macos-v2.md)
 * Constitution: [.specify/memory/constitution.md](.specify/memory/constitution.md)

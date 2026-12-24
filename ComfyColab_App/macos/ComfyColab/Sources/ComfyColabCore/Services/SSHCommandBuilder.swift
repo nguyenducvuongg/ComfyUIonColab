@@ -40,6 +40,7 @@ public struct SocketPortProbe: PortProbing, Sendable {
 public enum SSHCommandBuilder {
     public static let sshExecutableURL = URL(fileURLWithPath: "/usr/bin/ssh")
     public static let defaultRemotePort = 8188
+    public static let defaultTelemetryPort = 8199
     public static let defaultBootstrapScriptURL =
         "https://raw.githubusercontent.com/nguyenducvuongg/ComfyUIonColab/main/ComfyColab_App/scripts/remote_bootstrap.sh"
 
@@ -80,6 +81,21 @@ public enum SSHCommandBuilder {
         probe: any PortProbing = SocketPortProbe()
     ) -> Int? {
         findFreeLocalPort(in: range) { probe.isPortAvailable($0) }
+    }
+
+    /// Finds a distinct secondary local TCP port (outside `excluding`) for auxiliary forwarding (e.g., telemetry).
+    public static func findSecondaryAvailablePort(
+        in primaryRange: ClosedRange<Int> = 8188...8199,
+        excluding primaryPort: Int,
+        probe: any PortProbing = SocketPortProbe()
+    ) -> Int? {
+        if let inRange = findFreeLocalPort(in: primaryRange, isAvailable: { $0 != primaryPort && probe.isPortAvailable($0) }) {
+            return inRange
+        }
+        let fallbackStart = min(65535, primaryRange.upperBound + 1)
+        let fallbackEnd = min(65535, fallbackStart + 15)
+        guard fallbackStart <= fallbackEnd else { return nil }
+        return findFreeLocalPort(in: fallbackStart...fallbackEnd) { $0 != primaryPort && probe.isPortAvailable($0) }
     }
 
     /// Returns a compact Unix socket path under `/tmp` well within macOS `sun_path` limits.
@@ -140,7 +156,9 @@ public enum SSHCommandBuilder {
         remotePort: Int = defaultRemotePort,
         controlPath: String? = nil,
         forceSSH: Bool = false,
-        remoteCommand: String? = nil
+        remoteCommand: String? = nil,
+        telemetryLocalPort: Int? = nil,
+        telemetryRemotePort: Int = defaultTelemetryPort
     ) -> [String] {
         let escapedColabPath = shellEscapeTokenIfNeeded(colabBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines))
         let escapedSessionName = shellEscapeTokenIfNeeded(sessionName.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -155,7 +173,16 @@ public enum SSHCommandBuilder {
         var args = [
             "-T",
             "-C",
-            "-L", "127.0.0.1:\(localPort):127.0.0.1:\(remotePort)",
+            "-L", "127.0.0.1:\(localPort):127.0.0.1:\(remotePort)"
+        ]
+
+        if let telemetryLocalPort, telemetryLocalPort != localPort {
+            args.append(contentsOf: [
+                "-L", "127.0.0.1:\(telemetryLocalPort):127.0.0.1:\(telemetryRemotePort)"
+            ])
+        }
+
+        args.append(contentsOf: [
             "-o", "ProxyCommand=\(proxyCommand)",
             "-o", "StrictHostKeyChecking=no",
             "-o", "UserKnownHostsFile=/dev/null",
@@ -164,7 +191,7 @@ public enum SSHCommandBuilder {
             "-o", "IPQoS=throughput",
             "-o", "ServerAliveInterval=30",
             "-o", "ServerAliveCountMax=3"
-        ]
+        ])
 
         if let controlPath = controlPath?.trimmingCharacters(in: .whitespacesAndNewlines), !controlPath.isEmpty {
             args.append(contentsOf: [
@@ -197,35 +224,94 @@ public enum SSHCommandBuilder {
         ]
     }
 
+    /// Merges GPU-matched `VRAMOptimizationPreset` flags into `extraArgs` without duplicating user-specified flags.
+    public static func mergedExtraArgs(
+        settings: AppSettings,
+        gpuType: GPUType = .t4,
+        explicitExtraArgs: String? = nil
+    ) -> String {
+        let rawBase = (explicitExtraArgs ?? settings.extraArgs)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let presetFlags = settings.vramPreset.resolvedComfyArgs(for: gpuType)
+        guard !presetFlags.isEmpty else {
+            return rawBase
+        }
+
+        let base = rawBase.isEmpty ? "--preview-method auto --enable-cors-header" : rawBase
+        let tokens = base.split(whereSeparator: \.isWhitespace).map(String.init)
+        let vramModeSet: Set<String> = ["--lowvram", "--normalvram", "--highvram", "--novram", "--gpu-only", "--cpu"]
+        let precisionSet: Set<String> = ["--bf16-unet", "--fp16-unet", "--fp8_e4m3fn-unet", "--fp8_e5m2-unet"]
+
+        let hasExplicitVRAMFlag = tokens.contains { vramModeSet.contains($0) }
+        let hasExplicitPrecisionFlag = tokens.contains { precisionSet.contains($0) }
+
+        var additions: [String] = []
+        for flag in presetFlags {
+            if vramModeSet.contains(flag) && hasExplicitVRAMFlag {
+                continue
+            }
+            if precisionSet.contains(flag) && hasExplicitPrecisionFlag {
+                continue
+            }
+            if !tokens.contains(flag) {
+                additions.append(flag)
+            }
+        }
+        guard !additions.isEmpty else {
+            return base
+        }
+        return ([base] + additions).joined(separator: " ")
+    }
+
     /// Builds the remote `bash -lc` bootstrap command with single-quote-escaped paths and flags.
     public static func buildRemoteBootstrapShellCommand(
         settings: AppSettings,
         remotePort: Int = defaultRemotePort,
         extraArgs: String? = nil,
         tailscaleAuthKey: String? = nil,
-        bootstrapScriptURL: String = defaultBootstrapScriptURL
+        bootstrapScriptURL: String = defaultBootstrapScriptURL,
+        gpuType: GPUType = .t4,
+        sessionMode: SessionMode = .comfyUI,
+        telemetryRemotePort: Int = defaultTelemetryPort
     ) -> String {
         var flags: [String] = [
             "--drive-path", shellSingleQuote(settings.driveDataPath),
             "--port", "\(remotePort)",
-            "--update-nodes", settings.updateNodes ? "1" : "0",
-            "--install-video-nodes", settings.installVideoNodes ? "1" : "0",
-            "--use-backup", settings.useDriveBackup ? "1" : "0",
-            "--sync-output-input", settings.enableOutputToInputSync ? "1" : "0",
-            "--install-comfyreel", settings.installComfyReel ? "1" : "0",
+            "--session-mode", shellSingleQuote(sessionMode.kind.rawValue),
+            "--telemetry-port", "\(telemetryRemotePort)",
             "--enable-tailscale", settings.enableTailscaleHybrid ? "1" : "0"
         ]
+
+        switch sessionMode {
+        case .loraTraining(let trainingConfig):
+            flags.append(contentsOf: [
+                "--training-engine", shellSingleQuote(trainingConfig.engine.rawValue),
+                "--persist-hf-cache", trainingConfig.persistHuggingFaceCache ? "1" : "0"
+            ])
+        case .comfyUI:
+            let useSageAttention = settings.enableSageAttention && gpuType.supportsSageAttention
+            flags.append(contentsOf: [
+                "--update-nodes", settings.updateNodes ? "1" : "0",
+                "--install-video-nodes", settings.installVideoNodes ? "1" : "0",
+                "--use-backup", settings.useDriveBackup ? "1" : "0",
+                "--sync-output-input", settings.enableOutputToInputSync ? "1" : "0",
+                "--install-comfyreel", settings.installComfyReel ? "1" : "0",
+                "--enable-sageattention", useSageAttention ? "1" : "0"
+            ])
+            let resolvedExtraArgs = mergedExtraArgs(
+                settings: settings,
+                gpuType: gpuType,
+                explicitExtraArgs: extraArgs
+            )
+            if !resolvedExtraArgs.isEmpty {
+                flags.append(contentsOf: ["--extra-args", shellSingleQuote(resolvedExtraArgs)])
+            }
+        }
 
         let resolvedHostname = settings.tailscaleHostname.trimmingCharacters(in: .whitespacesAndNewlines)
         if settings.enableTailscaleHybrid {
             let safeHostname = resolvedHostname.isEmpty ? AppSettings.defaultTailscaleHostname : resolvedHostname
             flags.append(contentsOf: ["--tailscale-hostname", shellSingleQuote(safeHostname)])
-        }
-
-        let resolvedExtraArgs = (extraArgs ?? settings.extraArgs)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if !resolvedExtraArgs.isEmpty {
-            flags.append(contentsOf: ["--extra-args", shellSingleQuote(resolvedExtraArgs)])
         }
 
         var envPrefix = ""
@@ -238,6 +324,48 @@ public enum SSHCommandBuilder {
         let innerCommand =
             "set -o pipefail; curl -fsSL \(shellSingleQuote(bootstrapScriptURL)) | \(envPrefix)bash -s -- \(flags.joined(separator: " "))"
         return "bash -lc \(shellSingleQuote(innerCommand))"
+    }
+
+    /// Builds `comfycolab doctor --storage` payload executed over SSH `ControlMaster`.
+    public static func buildDoctorStorageCommand(
+        driveDataPath: String = AppSettings.defaultDriveDataPath
+    ) -> String {
+        let engineResolve =
+            "ENGINE_DIR='/content/ComfyUIonColab/ComfyColab_App'; [ -d \"$ENGINE_DIR/comfycolab\" ] || ENGINE_DIR='/content/ComfyUIonColab'"
+        let inner = "\(engineResolve); PYTHONPATH=\"$ENGINE_DIR\" python3 -u -m comfycolab doctor --storage --data-dir \(shellSingleQuote(driveDataPath))"
+        return "bash -lc \(shellSingleQuote(inner))"
+    }
+
+    /// Builds `comfycolab cleanup` payload executed over SSH `ControlMaster`.
+    public static func buildCleanupCommand(
+        driveDataPath: String = AppSettings.defaultDriveDataPath,
+        dryRun: Bool
+    ) -> String {
+        let engineResolve =
+            "ENGINE_DIR='/content/ComfyUIonColab/ComfyColab_App'; [ -d \"$ENGINE_DIR/comfycolab\" ] || ENGINE_DIR='/content/ComfyUIonColab'"
+        let dryFlag = dryRun ? " --dry-run" : ""
+        let inner = "\(engineResolve); PYTHONPATH=\"$ENGINE_DIR\" python3 -u -m comfycolab cleanup --drive-path \(shellSingleQuote(driveDataPath))\(dryFlag)"
+        return "bash -lc \(shellSingleQuote(inner))"
+    }
+
+    /// Builds `comfycolab drive-fs <subcommand>` shell payload for interactive Drive Explorer operations.
+    public static func buildDriveFSCommand(
+        driveDataPath: String = AppSettings.defaultDriveDataPath,
+        subcommand: String,
+        arguments: [String] = []
+    ) -> String {
+        let engineResolve =
+            "ENGINE_DIR='/content/ComfyUIonColab/ComfyColab_App'; [ -d \"$ENGINE_DIR/comfycolab\" ] || ENGINE_DIR='/content/ComfyUIonColab'"
+        var cliParts = [
+            shellSingleQuote(subcommand),
+            "--drive-path",
+            shellSingleQuote(driveDataPath)
+        ]
+        for arg in arguments {
+            cliParts.append(shellSingleQuote(arg))
+        }
+        let inner = "\(engineResolve); PYTHONPATH=\"$ENGINE_DIR\" python3 -u -m comfycolab drive-fs \(cliParts.joined(separator: " "))"
+        return "bash -lc \(shellSingleQuote(inner))"
     }
 
     /// Builds a remote `python3 -u -m comfycolab download` shell payload for single or batch downloads.

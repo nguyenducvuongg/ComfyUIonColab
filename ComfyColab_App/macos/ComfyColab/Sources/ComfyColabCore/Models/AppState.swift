@@ -11,8 +11,10 @@ public enum BootstrapStage: String, Codable, CaseIterable, Equatable, Hashable, 
     case REPO_SYNC
     case DRIVE_CHECK
     case COMFY_CORE
+    case TRAINING_ENV
     case SYMLINKS
     case PATCHES
+    case TRAINING_SYNC
     case CUSTOM_NODES
     case LAUNCHING
     case READY
@@ -25,10 +27,14 @@ public enum BootstrapStage: String, Codable, CaseIterable, Equatable, Hashable, 
             return 0.20
         case .COMFY_CORE:
             return 0.35
+        case .TRAINING_ENV:
+            return 0.45
         case .SYMLINKS:
             return 0.50
         case .PATCHES:
             return 0.60
+        case .TRAINING_SYNC:
+            return 0.70
         case .CUSTOM_NODES:
             return 0.75
         case .LAUNCHING:
@@ -46,10 +52,14 @@ public enum BootstrapStage: String, Codable, CaseIterable, Equatable, Hashable, 
             return .stageDriveCheck
         case .COMFY_CORE:
             return .stageComfyCore
+        case .TRAINING_ENV:
+            return .stageTrainingEnv
         case .SYMLINKS:
             return .stageSymlinks
         case .PATCHES:
             return .stagePatches
+        case .TRAINING_SYNC:
+            return .stageTrainingSync
         case .CUSTOM_NODES:
             return .stageCustomNodes
         case .LAUNCHING:

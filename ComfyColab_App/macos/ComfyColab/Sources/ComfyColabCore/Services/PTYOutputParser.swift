@@ -13,6 +13,7 @@ public enum PTYSignal: Equatable, Hashable, Sendable {
     case driveAuthRequired(URL?, DrivePromptKind)
     case driveAuthPropagated
     case bootstrapStage(BootstrapStage)
+    case sessionMetadataDetected(mode: SessionKind, engine: LoRATrainingEngine?)
     case tailscaleURLDetected(URL)
     case errorDetected(AppError)
 }
@@ -21,6 +22,7 @@ public enum PTYSignal: Equatable, Hashable, Sendable {
 public struct PTYOutputParser: Sendable {
     private static let oauthURLRegex = compileRegex(#"https://accounts\.google\.com/o/oauth2/[^\s\)\]>\"']+"#)
     private static let stageMarkerRegex = compileRegex(#"\[COMFYCOLAB_STAGE:([A-Z0-9_]+)\]"#)
+    private static let sessionMetaRegex = compileRegex(#"\[COMFYCOLAB_SESSION_META:([^\]]+)\]"#)
     private static let tailscaleURLRegex = compileRegex(#"\[COMFYCOLAB_TAILSCALE_URL:([^\]]+)\]"#)
     private static let sessionLineRegex = compileRegex(#"^\[([^\]]+)\]\s+([^|]+?)\s*\|\s*(.+)$"#)
     private static let httpStatusRegex = compileRegex(#"\bHTTP\s+(502|503|504)\b"#)
@@ -32,6 +34,7 @@ public struct PTYOutputParser: Sendable {
     private var pendingEscapeSequence = ""
     private var currentLine = ""
     private var currentLineStageCursor = 0
+    private var currentLineSessionMetaCursor = 0
     private var currentLineTailscaleCursor = 0
     private var currentLineMatchedColabHeader = false
     private var currentLineMatchedDriveHeader = false
@@ -185,6 +188,7 @@ public struct PTYOutputParser: Sendable {
     private mutating func resetCurrentLineState() {
         currentLine = ""
         currentLineStageCursor = 0
+        currentLineSessionMetaCursor = 0
         currentLineTailscaleCursor = 0
         currentLineMatchedColabHeader = false
         currentLineMatchedDriveHeader = false
@@ -198,6 +202,7 @@ public struct PTYOutputParser: Sendable {
         var signals: [PTYSignal] = []
 
         signals.append(contentsOf: extractNewStageMarkers())
+        signals.append(contentsOf: extractNewSessionMetadata())
         signals.append(contentsOf: extractNewTailscaleURLs())
 
         if currentLine.contains("To authorize colab-cli"), !currentLineMatchedColabHeader {
@@ -299,6 +304,43 @@ public struct PTYOutputParser: Sendable {
             if let rawRange = Range(match.range(at: 1), in: currentLine),
                let stage = BootstrapStage(rawValue: String(currentLine[rawRange])) {
                 emitted.append(.bootstrapStage(stage))
+            }
+        }
+
+        return emitted
+    }
+
+    private mutating func extractNewSessionMetadata() -> [PTYSignal] {
+        guard let regex = Self.sessionMetaRegex else {
+            return []
+        }
+        let nsRange = NSRange(currentLine.startIndex..<currentLine.endIndex, in: currentLine)
+        let matches = regex.matches(in: currentLine, range: nsRange)
+        var emitted: [PTYSignal] = []
+
+        for match in matches {
+            let matchEnd = match.range.location + match.range.length
+            guard matchEnd > currentLineSessionMetaCursor else { continue }
+            currentLineSessionMetaCursor = matchEnd
+
+            guard let bodyRange = Range(match.range(at: 1), in: currentLine) else { continue }
+            let rawBody = String(currentLine[bodyRange])
+            var parsedMode: SessionKind?
+            var parsedEngine: LoRATrainingEngine?
+
+            for pair in rawBody.split(separator: ";") {
+                let kv = pair.split(separator: "=", maxSplits: 1)
+                guard kv.count == 2 else { continue }
+                let key = kv[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let val = kv[1].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if key == "mode" {
+                    parsedMode = SessionKind(rawValue: val)
+                } else if key == "engine" {
+                    parsedEngine = LoRATrainingEngine(rawValue: val)
+                }
+            }
+            if let parsedMode {
+                emitted.append(.sessionMetadataDetected(mode: parsedMode, engine: parsedEngine))
             }
         }
 

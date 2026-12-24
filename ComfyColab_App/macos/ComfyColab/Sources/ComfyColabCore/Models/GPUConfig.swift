@@ -24,6 +24,34 @@ public enum GPUType: String, Codable, CaseIterable, Equatable, Hashable, Sendabl
             return "H100 (80 GB VRAM)"
         }
     }
+
+    /// True on Ampere+ architectures (`sm_80`+) where SageAttention binary wheels are supported.
+    public var supportsSageAttention: Bool {
+        switch self {
+        case .t4:
+            return false
+        case .l4, .g4, .a100, .h100:
+            return true
+        }
+    }
+
+    /// Approximate Colab Compute Units consumption rate per hour (reference estimate only).
+    public func estimatedComputeUnitsPerHour(highMem: Bool) -> Double {
+        let base: Double
+        switch self {
+        case .t4:
+            base = 1.96
+        case .l4:
+            base = 4.82
+        case .g4:
+            base = 5.50
+        case .a100:
+            base = 11.77
+        case .h100:
+            base = 22.00
+        }
+        return highMem ? (base * 1.12) : base
+    }
 }
 
 /// Hardware allocation parameters for provisioning a Colab GPU runtime.

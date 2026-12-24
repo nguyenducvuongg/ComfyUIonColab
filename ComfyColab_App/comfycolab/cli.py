@@ -22,7 +22,7 @@ from .config import (
 from .environment import find_tcmalloc_path, get_pytorch_cuda_index_url
 
 
-def run_doctor(data_dir=DEFAULT_DRIVE_DATA_DIR):
+def run_doctor(data_dir=DEFAULT_DRIVE_DATA_DIR, include_storage=False):
     """Kiểm tra nhanh trạng thái môi trường và công cụ."""
     tools = ["git", "uv", "aria2c", "ffmpeg", "unzip", "zstd", "tar", "sshd", "tailscale", "tailscaled"]
     tool_status = {t: bool(shutil.which(t) or (t == "sshd" and os.path.exists("/usr/sbin/sshd"))) for t in tools}
@@ -39,8 +39,46 @@ def run_doctor(data_dir=DEFAULT_DRIVE_DATA_DIR):
         report["local_disk_free_gb"] = round(usage.free / (1024 ** 3), 2)
     except Exception:
         pass
+    if include_storage:
+        from .storage import inspect_storage_health
+
+        report["storage"] = inspect_storage_health(data_dir=data_dir)
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
+
+
+def run_cleanup(parsed):
+    """Dọn tệp rác và cache pip trên Drive/VM một cách an toàn."""
+    from .storage import cleanup_junk_and_caches
+
+    result = cleanup_junk_and_caches(data_dir=parsed.drive_path, dry_run=parsed.dry_run)
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def run_drive_fs(parsed):
+    """Thực thi thao tác cây thư mục Drive qua ControlMaster."""
+    from .drive_fs import run_drive_fs_cli
+
+    return int(run_drive_fs_cli(parsed))
+
+
+def run_serve_training(parsed):
+    """Cài đặt và khởi chạy LoRA Training Studio headless."""
+    from .training import launch_training_headless
+
+    return int(
+        launch_training_headless(
+            engine=parsed.engine,
+            drive_path=parsed.drive_path,
+            port=parsed.port,
+            telemetry_port=parsed.telemetry_port,
+            enable_tailscale=parsed.enable_tailscale,
+            tailscale_hostname=parsed.tailscale_hostname,
+            persist_hf_cache=parsed.persist_hf_cache,
+            detach=parsed.detach,
+        )
+    )
 
 
 def run_serve_headless(parsed):
@@ -58,6 +96,7 @@ def run_serve_headless(parsed):
             install_comfyreel=parsed.install_comfyreel,
             enable_tailscale=parsed.enable_tailscale,
             tailscale_hostname=parsed.tailscale_hostname,
+            enable_sageattention=parsed.enable_sageattention,
             port=parsed.port,
             detach=parsed.detach,
             extra_args=parsed.extra_args,
@@ -130,6 +169,69 @@ def main(argv=None):
 
     doc_p = sub.add_parser("doctor", help="Kiểm tra trạng thái hệ thống & công cụ")
     doc_p.add_argument("--data-dir", default=DEFAULT_DRIVE_DATA_DIR)
+    doc_p.add_argument("--storage", action="store_true", dest="include_storage", default=False)
+
+    cleanup_p = sub.add_parser("cleanup", help="Dọn tệp rác và cache pip trên Drive/VM")
+    cleanup_p.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    cleanup_p.add_argument("--dry-run", action="store_true", dest="dry_run", default=False)
+
+    dfs_p = sub.add_parser("drive-fs", help="Thao tác cây thư mục Google Drive qua JSON/stream")
+    dfs_sub = dfs_p.add_subparsers(dest="fs_action", required=True)
+
+    dfs_list = dfs_sub.add_parser("list")
+    dfs_list.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    dfs_list.add_argument("--path", default="")
+    dfs_list.add_argument("--search", default="")
+
+    dfs_mkdir = dfs_sub.add_parser("mkdir")
+    dfs_mkdir.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    dfs_mkdir.add_argument("--path", required=True)
+
+    dfs_rename = dfs_sub.add_parser("rename")
+    dfs_rename.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    dfs_rename.add_argument("--path", required=True)
+    dfs_rename.add_argument("--new-name", required=True)
+
+    dfs_move = dfs_sub.add_parser("move")
+    dfs_move.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    dfs_move.add_argument("--path", required=True)
+    dfs_move.add_argument("--dest-dir", default="")
+
+    dfs_delete = dfs_sub.add_parser("delete")
+    dfs_delete.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    dfs_delete.add_argument("--path", required=True)
+    dfs_delete.add_argument("--recursive", action="store_true", default=False)
+
+    dfs_preview = dfs_sub.add_parser("preview")
+    dfs_preview.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    dfs_preview.add_argument("--path", required=True)
+    dfs_preview.add_argument("--max-bytes", type=int, default=131072)
+    dfs_preview.add_argument("--thumb-size", type=int, default=512)
+
+    dfs_write = dfs_sub.add_parser("write-text")
+    dfs_write.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    dfs_write.add_argument("--path", required=True)
+
+    dfs_raw = dfs_sub.add_parser("read-raw")
+    dfs_raw.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    dfs_raw.add_argument("--path", required=True)
+
+    dfs_tar = dfs_sub.add_parser("receive-tar")
+    dfs_tar.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    dfs_tar.add_argument("--dest", default="")
+
+    train_p = sub.add_parser("serve-training", help="Cài đặt và chạy LoRA Training Studio headless")
+    train_p.add_argument("--engine", choices=["ai_toolkit", "kohya_ss"], default="ai_toolkit")
+    train_p.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    train_p.add_argument("--port", type=int, default=8188)
+    train_p.add_argument("--telemetry-port", type=int, default=8199)
+    train_p.add_argument("--persist-hf-cache", action="store_true", dest="persist_hf_cache", default=True)
+    train_p.add_argument("--no-persist-hf-cache", action="store_false", dest="persist_hf_cache")
+    train_p.add_argument("--enable-tailscale", action="store_true", dest="enable_tailscale", default=False)
+    train_p.add_argument("--no-enable-tailscale", action="store_false", dest="enable_tailscale")
+    train_p.add_argument("--tailscale-hostname", default=DEFAULT_TAILSCALE_HOSTNAME)
+    train_p.add_argument("--detach", action="store_true", dest="detach", default=False)
+    train_p.add_argument("--no-detach", action="store_false", dest="detach")
 
     conn_p = sub.add_parser("connect", help="Kết nối từ máy cá nhân tới Colab qua SSH-Tailscale")
     conn_p.add_argument("args", nargs=argparse.REMAINDER)
@@ -150,6 +252,8 @@ def main(argv=None):
     serve_p.add_argument("--no-install-comfyreel", action="store_false", dest="install_comfyreel")
     serve_p.add_argument("--enable-tailscale", action="store_true", dest="enable_tailscale", default=False)
     serve_p.add_argument("--no-enable-tailscale", action="store_false", dest="enable_tailscale")
+    serve_p.add_argument("--enable-sageattention", action="store_true", dest="enable_sageattention", default=True)
+    serve_p.add_argument("--no-enable-sageattention", action="store_false", dest="enable_sageattention")
     serve_p.add_argument("--tailscale-hostname", default=DEFAULT_TAILSCALE_HOSTNAME)
     serve_p.add_argument("--detach", action="store_true", dest="detach", default=False)
     serve_p.add_argument("--no-detach", action="store_false", dest="detach")
@@ -191,7 +295,13 @@ def main(argv=None):
 
     parsed = parser.parse_args(normalized_argv)
     if parsed.command == "doctor":
-        return run_doctor(parsed.data_dir)
+        return run_doctor(parsed.data_dir, include_storage=parsed.include_storage)
+    if parsed.command == "cleanup":
+        return run_cleanup(parsed)
+    if parsed.command == "drive-fs":
+        return run_drive_fs(parsed)
+    if parsed.command == "serve-training":
+        return run_serve_training(parsed)
     if parsed.command == "connect":
         from scripts.local_connect import main as connect_main
         return connect_main(parsed.args)

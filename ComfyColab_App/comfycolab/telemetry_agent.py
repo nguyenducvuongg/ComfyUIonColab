@@ -1,0 +1,355 @@
+"""
+Lightweight HTTP telemetry agent (stdlib only) exposing `/health`, `/system_stats`, and `/queue`
+over `127.0.0.1:<port>` for LoRA Training Studio (and auxiliary storage health inspection).
+"""
+
+import argparse
+import glob
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from .config import DEFAULT_DRIVE_DATA_DIR
+
+DEFAULT_TELEMETRY_PORT = 8199
+DEFAULT_TRAINING_STATUS_FILE = "/tmp/comfycolab_training_status.json"
+DEFAULT_TELEMETRY_PID_FILE = "/tmp/comfycolab_telemetry.pid"
+
+TRAINER_CMDLINE_PATTERNS = (
+    "run.py",
+    "flux_train_network.py",
+    "sdxl_train_network.py",
+    "train_network.py",
+    "sd3_train_network.py",
+    "accelerate",
+)
+
+
+def read_linux_meminfo_bytes(meminfo_path="/proc/meminfo"):
+    """Đọc tổng RAM và RAM trống khả dụng từ `/proc/meminfo` (trả về (0, 0) ngoài Linux)."""
+    if not os.path.isfile(meminfo_path):
+        return 0, 0
+    total_kb = 0
+    avail_kb = 0
+    free_kb = 0
+    try:
+        with open(meminfo_path, "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    total_kb = int(line.split()[1])
+                elif line.startswith("MemAvailable:"):
+                    avail_kb = int(line.split()[1])
+                elif line.startswith("MemFree:"):
+                    free_kb = int(line.split()[1])
+    except Exception:
+        return 0, 0
+    resolved_free_kb = avail_kb if avail_kb > 0 else free_kb
+    return total_kb * 1024, resolved_free_kb * 1024
+
+
+def query_nvidia_smi():
+    """Truy vấn GPU name, VRAM total/used/free (bytes) và % GPU util qua `nvidia-smi`."""
+    try:
+        res = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-gpu=name,memory.total,memory.used,memory.free,utilization.gpu",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if res.returncode != 0 or not res.stdout.strip():
+            return None
+        first_line = res.stdout.strip().splitlines()[0]
+        parts = [p.strip() for p in first_line.split(",")]
+        if len(parts) < 5:
+            return None
+        name = parts[0] or "Colab GPU"
+        total_mb = float(parts[1])
+        used_mb = float(parts[2])
+        free_mb = float(parts[3])
+        util_pct = float(parts[4])
+        return {
+            "name": name,
+            "type": "cuda",
+            "vram_total": int(total_mb * 1024 * 1024),
+            "vram_used": int(used_mb * 1024 * 1024),
+            "vram_free": int(free_mb * 1024 * 1024),
+            "gpu_util_percent": max(0.0, min(100.0, util_pct)),
+        }
+    except Exception:
+        return None
+
+
+def detect_active_trainer_process(proc_root="/proc"):
+    """Kiểm tra có tiến trình train LoRA đang chạy thực tế trên VM hay không."""
+    if not os.path.isdir(proc_root):
+        return None
+    for cmd_path in glob.glob(os.path.join(proc_root, "[0-9]*", "cmdline")):
+        try:
+            with open(cmd_path, "rb") as f:
+                raw = f.read(4096)
+            if not raw:
+                continue
+            cmdline = raw.replace(b"\x00", b" ").decode("utf-8", errors="ignore")
+            if "telemetry_agent" in cmdline or "sync_daemon" in cmdline:
+                continue
+            lower = cmdline.lower()
+            for pat in TRAINER_CMDLINE_PATTERNS:
+                if pat in lower and ("python" in lower or "accelerate" in lower or "train" in lower or "config" in lower):
+                    return pat
+        except OSError:
+            continue
+    return None
+
+
+def collect_system_stats(data_dir=DEFAULT_DRIVE_DATA_DIR, gpu_info_override=None):
+    """Tổng hợp JSON theo đúng schema `/system_stats` của ComfyUI + storage health."""
+    from .storage import inspect_storage_health
+
+    ram_total, ram_free = read_linux_meminfo_bytes()
+    gpu = gpu_info_override if gpu_info_override is not None else query_nvidia_smi()
+    if gpu is None:
+        gpu = {
+            "name": "Colab GPU",
+            "type": "cuda",
+            "vram_total": 0,
+            "vram_free": 0,
+            "gpu_util_percent": 0.0,
+        }
+    storage = inspect_storage_health(data_dir=data_dir)
+    return {
+        "system": {
+            "os": sys.platform,
+            "ram_total": ram_total,
+            "ram_free": ram_free,
+        },
+        "devices": [
+            {
+                "name": gpu.get("name", "Colab GPU"),
+                "type": gpu.get("type", "cuda"),
+                "vram_total": int(gpu.get("vram_total", 0)),
+                "vram_free": int(gpu.get("vram_free", 0)),
+            }
+        ],
+        "storage": storage,
+    }
+
+
+def collect_queue_payload(
+    status_file=DEFAULT_TRAINING_STATUS_FILE,
+    engine="ai_toolkit",
+    gpu_info_override=None,
+    active_trainer_override=None,
+):
+    """Tổng hợp JSON `/queue` tương thích `TelemetryService` kèm `training_status` chi tiết."""
+    status_data = {}
+    if status_file and os.path.isfile(status_file):
+        try:
+            with open(status_file, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    status_data = loaded
+        except Exception:
+            status_data = {}
+
+    gpu = gpu_info_override if gpu_info_override is not None else query_nvidia_smi()
+    gpu_util = float(gpu.get("gpu_util_percent", 0.0)) if gpu else 0.0
+    trainer_proc = (
+        active_trainer_override
+        if active_trainer_override is not None
+        else detect_active_trainer_process()
+    )
+
+    state = str(status_data.get("state") or "idle").strip().lower()
+    if state not in ("idle", "training", "syncing", "completed", "failed"):
+        state = "idle"
+
+    if (trainer_proc or gpu_util >= 15.0) and state in ("idle", "completed"):
+        state = "training"
+
+    is_active_work = state in ("training", "syncing")
+    training_status = {
+        "state": state,
+        "engine": status_data.get("engine") or engine,
+        "active_job": status_data.get("active_job") or trainer_proc,
+        "step": int(status_data.get("step") or 0),
+        "total_steps": int(status_data.get("total_steps") or 0),
+        "last_exported_lora": status_data.get("last_exported_lora"),
+        "gpu_util_percent": gpu_util,
+    }
+
+    return {
+        "queue_running": [training_status] if is_active_work else [],
+        "queue_pending": [],
+        "training_status": training_status,
+    }
+
+
+def create_telemetry_server(
+    port=DEFAULT_TELEMETRY_PORT,
+    mode="lora_training",
+    engine="ai_toolkit",
+    web_port=8188,
+    data_dir=DEFAULT_DRIVE_DATA_DIR,
+    status_file=DEFAULT_TRAINING_STATUS_FILE,
+):
+    """Tạo instance `ThreadingHTTPServer` cho telemetry agent (dễ kiểm thử unit test)."""
+    config = {
+        "mode": mode,
+        "engine": engine,
+        "web_port": int(web_port),
+        "data_dir": data_dir,
+        "status_file": status_file,
+    }
+
+    class TelemetryHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def _write_json(self, status_code, payload):
+            encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status_code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+
+        def do_GET(self):
+            path = self.path.split("?", 1)[0]
+            if path == "/health":
+                from .tunnel import check_port_open
+
+                self._write_json(
+                    200,
+                    {
+                        "ok": True,
+                        "mode": config["mode"],
+                        "engine": config["engine"],
+                        "web_port": config["web_port"],
+                        "web_ready": bool(check_port_open(config["web_port"])),
+                    },
+                )
+            elif path == "/system_stats":
+                self._write_json(200, collect_system_stats(data_dir=config["data_dir"]))
+            elif path == "/queue":
+                self._write_json(
+                    200,
+                    collect_queue_payload(
+                        status_file=config["status_file"],
+                        engine=config["engine"],
+                    ),
+                )
+            else:
+                self._write_json(404, {"error": "not found"})
+
+    return ThreadingHTTPServer(("127.0.0.1", int(port)), TelemetryHandler)
+
+
+def start_telemetry_agent_detached(
+    port=DEFAULT_TELEMETRY_PORT,
+    mode="lora_training",
+    engine="ai_toolkit",
+    web_port=8188,
+    data_dir=DEFAULT_DRIVE_DATA_DIR,
+    status_file=DEFAULT_TRAINING_STATUS_FILE,
+    pid_file=DEFAULT_TELEMETRY_PID_FILE,
+    log_file="/tmp/comfycolab_telemetry.log",
+):
+    """Khởi chạy telemetry agent trong tiến trình tách rời và lưu PID."""
+    from .sync_daemon import _is_pid_alive, _read_pid_file
+    from .tunnel import check_port_open
+
+    existing_pid = _read_pid_file(pid_file)
+    if existing_pid and _is_pid_alive(existing_pid) and check_port_open(port):
+        return existing_pid
+
+    cmd = [
+        sys.executable,
+        "-u",
+        "-m",
+        "comfycolab.telemetry_agent",
+        "--port",
+        str(int(port)),
+        "--mode",
+        str(mode),
+        "--engine",
+        str(engine),
+        "--web-port",
+        str(int(web_port)),
+        "--drive-path",
+        str(data_dir),
+        "--status-file",
+        str(status_file),
+        "--pid-file",
+        str(pid_file),
+    ]
+    log_dir = os.path.dirname(os.path.abspath(log_file))
+    if log_dir:
+        os.makedirs(log_dir, exist_ok=True)
+    with open(log_file, "ab") as log_handle:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=log_handle,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+    pid_dir = os.path.dirname(os.path.abspath(pid_file))
+    if pid_dir:
+        os.makedirs(pid_dir, exist_ok=True)
+    with open(pid_file, "w", encoding="utf-8") as f:
+        f.write(f"{proc.pid}\n")
+
+    deadline = time.time() + 5.0
+    while time.time() < deadline:
+        if proc.poll() is not None or check_port_open(port):
+            break
+        time.sleep(0.1)
+    return proc.pid
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="ComfyColab Universal Telemetry Agent")
+    parser.add_argument("--port", type=int, default=DEFAULT_TELEMETRY_PORT)
+    parser.add_argument("--mode", default="lora_training")
+    parser.add_argument("--engine", default="ai_toolkit")
+    parser.add_argument("--web-port", type=int, default=8188)
+    parser.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    parser.add_argument("--status-file", default=DEFAULT_TRAINING_STATUS_FILE)
+    parser.add_argument("--pid-file", default=DEFAULT_TELEMETRY_PID_FILE)
+    args = parser.parse_args(argv)
+
+    pid_dir = os.path.dirname(os.path.abspath(args.pid_file))
+    if pid_dir:
+        os.makedirs(pid_dir, exist_ok=True)
+    with open(args.pid_file, "w", encoding="utf-8") as f:
+        f.write(f"{os.getpid()}\n")
+
+    server = create_telemetry_server(
+        port=args.port,
+        mode=args.mode,
+        engine=args.engine,
+        web_port=args.web_port,
+        data_dir=args.drive_path,
+        status_file=args.status_file,
+    )
+    try:
+        server.serve_forever(poll_interval=0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

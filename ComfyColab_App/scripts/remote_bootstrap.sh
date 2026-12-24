@@ -5,12 +5,18 @@ REPO_URL="${COMFYCOLAB_REPO_URL:-https://github.com/nguyenducvuongg/ComfyUIonCol
 REPO_DIR="${COMFYCOLAB_REPO_DIR:-/content/ComfyUIonColab}"
 PID_FILE="${COMFYCOLAB_PID_FILE:-/tmp/comfycolab_server.pid}"
 LOG_FILE="${COMFYCOLAB_LOG_FILE:-/tmp/comfyui.log}"
+TRAINING_LOG_FILE="${COMFYCOLAB_TRAINING_LOG_FILE:-/tmp/comfycolab_training.log}"
+SESSION_META_FILE="${COMFYCOLAB_SESSION_META_FILE:-/tmp/comfycolab_session.json}"
 TAILSCALE_PID_FILE="${COMFYCOLAB_TAILSCALE_PID_FILE:-/tmp/comfycolab_tailscaled.pid}"
 TAILSCALE_URL_FILE="${COMFYCOLAB_TAILSCALE_URL_FILE:-/tmp/comfycolab_tailscale_url.txt}"
 
 DRIVE_PATH="/content/drive/MyDrive/ComfyUI_Data"
 COMFYUI_DIR="/content/ComfyUI"
 PORT="8188"
+TELEMETRY_PORT="8199"
+SESSION_MODE="comfyui"
+TRAINING_ENGINE="ai_toolkit"
+PERSIST_HF_CACHE="1"
 UPDATE_NODES="1"
 INSTALL_VIDEO_NODES="1"
 USE_BACKUP="1"
@@ -18,6 +24,7 @@ SYNC_OUTPUT_INPUT="1"
 INSTALL_COMFYREEL="0"
 ENABLE_TAILSCALE="0"
 TAILSCALE_HOSTNAME="colab-comfy"
+ENABLE_SAGEATTENTION="1"
 EXTRA_ARGS="--preview-method auto --enable-cors-header"
 
 while [ "$#" -gt 0 ]; do
@@ -28,6 +35,16 @@ while [ "$#" -gt 0 ]; do
     --comfyui-dir=*) COMFYUI_DIR="${1#*=}"; shift ;;
     --port) PORT="$2"; shift 2 ;;
     --port=*) PORT="${1#*=}"; shift ;;
+    --telemetry-port) TELEMETRY_PORT="$2"; shift 2 ;;
+    --telemetry-port=*) TELEMETRY_PORT="${1#*=}"; shift ;;
+    --session-mode) SESSION_MODE="$2"; shift 2 ;;
+    --session-mode=*) SESSION_MODE="${1#*=}"; shift ;;
+    --training-engine) TRAINING_ENGINE="$2"; shift 2 ;;
+    --training-engine=*) TRAINING_ENGINE="${1#*=}"; shift ;;
+    --persist-hf-cache)
+      if [ "$#" -ge 2 ] && [[ "$2" != --* ]]; then PERSIST_HF_CACHE="$2"; shift 2; else PERSIST_HF_CACHE="1"; shift; fi ;;
+    --persist-hf-cache=*) PERSIST_HF_CACHE="${1#*=}"; shift ;;
+    --no-persist-hf-cache) PERSIST_HF_CACHE="0"; shift ;;
     --extra-args) EXTRA_ARGS="$2"; shift 2 ;;
     --extra-args=*) EXTRA_ARGS="${1#*=}"; shift ;;
     --update-nodes)
@@ -56,6 +73,10 @@ while [ "$#" -gt 0 ]; do
     --no-enable-tailscale) ENABLE_TAILSCALE="0"; shift ;;
     --tailscale-hostname) TAILSCALE_HOSTNAME="$2"; shift 2 ;;
     --tailscale-hostname=*) TAILSCALE_HOSTNAME="${1#*=}"; shift ;;
+    --enable-sageattention)
+      if [ "$#" -ge 2 ] && [[ "$2" != --* ]]; then ENABLE_SAGEATTENTION="$2"; shift 2; else ENABLE_SAGEATTENTION="1"; shift; fi ;;
+    --enable-sageattention=*) ENABLE_SAGEATTENTION="${1#*=}"; shift ;;
+    --no-enable-sageattention) ENABLE_SAGEATTENTION="0"; shift ;;
     *)
       echo "Unknown argument: $1" >&2
       exit 2
@@ -72,10 +93,42 @@ to_bool_flag() {
   esac
 }
 
+detect_active_session_mode() {
+  if [ -f "${SESSION_META_FILE}" ]; then
+    python3 - "${SESSION_META_FILE}" <<'PY' 2>/dev/null || printf '%s' "${SESSION_MODE}"
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    data = json.load(f)
+print(data.get("mode") or "comfyui")
+PY
+  else
+    printf '%s' "${SESSION_MODE}"
+  fi
+}
+
+detect_active_session_engine() {
+  if [ -f "${SESSION_META_FILE}" ]; then
+    python3 - "${SESSION_META_FILE}" <<'PY' 2>/dev/null || printf ''
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    data = json.load(f)
+print(data.get("engine") or "")
+PY
+  else
+    printf ''
+  fi
+}
+
 server_healthy() {
+  local active_mode="${1:-comfyui}"
   if command -v curl >/dev/null 2>&1; then
-    curl -sf "http://127.0.0.1:${PORT}/system_stats" >/dev/null 2>&1
-    return $?
+    if [ "${active_mode}" = "lora_training" ]; then
+      curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:${PORT}/" | grep -Eq '^[23][0-9]{2}$'
+      return $?
+    else
+      curl -sf "http://127.0.0.1:${PORT}/system_stats" >/dev/null 2>&1
+      return $?
+    fi
   elif command -v ss >/dev/null 2>&1; then
     ss -ltn 2>/dev/null | grep -Eq "[:.]${PORT}[[:space:]]"
     return $?
@@ -106,7 +159,27 @@ fi
 
 if [ -f "${PID_FILE}" ]; then
   SERVER_PID="$(tr -d '[:space:]' < "${PID_FILE}" || true)"
-  if [ -n "${SERVER_PID}" ] && kill -0 "${SERVER_PID}" 2>/dev/null && server_healthy; then
+  ACTIVE_MODE="$(detect_active_session_mode)"
+  ACTIVE_ENGINE="$(detect_active_session_engine)"
+  if [ -n "${SERVER_PID}" ] && kill -0 "${SERVER_PID}" 2>/dev/null && server_healthy "${ACTIVE_MODE}"; then
+    if [ "${ACTIVE_MODE}" = "lora_training" ]; then
+      echo "[COMFYCOLAB_SESSION_META:mode=lora_training;engine=${ACTIVE_ENGINE:-${TRAINING_ENGINE}}]"
+      PYTHONPATH="${ENGINE_DIR}" python3 -u - "${DRIVE_PATH}" "${PORT}" "${TELEMETRY_PORT}" "${ACTIVE_ENGINE:-${TRAINING_ENGINE}}" <<'PY' || true
+import sys
+from comfycolab.telemetry_agent import start_telemetry_agent_detached
+start_telemetry_agent_detached(
+    port=int(sys.argv[3]),
+    mode="lora_training",
+    engine=sys.argv[4],
+    web_port=int(sys.argv[2]),
+    data_dir=sys.argv[1],
+)
+PY
+      ACTIVE_LOG_FILE="${TRAINING_LOG_FILE}"
+    else
+      echo "[COMFYCOLAB_SESSION_META:mode=comfyui]"
+      ACTIVE_LOG_FILE="${LOG_FILE}"
+    fi
     echo "[COMFYCOLAB_STAGE:REATTACHED]"
     HOT_STARTED_TS=0
     if [ "$(to_bool_flag "${ENABLE_TAILSCALE}" "1" "0")" = "1" ]; then
@@ -137,24 +210,38 @@ PY
       fi
     fi
     echo "[COMFYCOLAB_STAGE:READY]"
-    touch "${LOG_FILE}"
-    exec tail -n 100 -F "${LOG_FILE}"
+    touch "${ACTIVE_LOG_FILE}"
+    exec tail -n 100 -F "${ACTIVE_LOG_FILE}"
   fi
 fi
 
-PYTHONPATH="${ENGINE_DIR}" python3 -u -m comfycolab serve-headless \
-  --drive-path "${DRIVE_PATH}" \
-  --comfyui-dir "${COMFYUI_DIR}" \
-  --port "${PORT}" \
-  "$(to_bool_flag "${UPDATE_NODES}" "--update-nodes" "--no-update-nodes")" \
-  "$(to_bool_flag "${INSTALL_VIDEO_NODES}" "--install-video-nodes" "--no-install-video-nodes")" \
-  "$(to_bool_flag "${USE_BACKUP}" "--use-backup" "--no-backup")" \
-  "$(to_bool_flag "${SYNC_OUTPUT_INPUT}" "--sync-output-input" "--no-sync-output-input")" \
-  "$(to_bool_flag "${INSTALL_COMFYREEL}" "--install-comfyreel" "--no-install-comfyreel")" \
-  "$(to_bool_flag "${ENABLE_TAILSCALE}" "--enable-tailscale" "--no-enable-tailscale")" \
-  --tailscale-hostname "${TAILSCALE_HOSTNAME}" \
-  --detach \
-  --extra-args="${EXTRA_ARGS}"
-
-touch "${LOG_FILE}"
-exec tail -n 100 -F "${LOG_FILE}"
+if [ "${SESSION_MODE}" = "lora_training" ]; then
+  PYTHONPATH="${ENGINE_DIR}" python3 -u -m comfycolab serve-training \
+    --engine "${TRAINING_ENGINE}" \
+    --drive-path "${DRIVE_PATH}" \
+    --port "${PORT}" \
+    --telemetry-port "${TELEMETRY_PORT}" \
+    "$(to_bool_flag "${PERSIST_HF_CACHE}" "--persist-hf-cache" "--no-persist-hf-cache")" \
+    "$(to_bool_flag "${ENABLE_TAILSCALE}" "--enable-tailscale" "--no-enable-tailscale")" \
+    --tailscale-hostname "${TAILSCALE_HOSTNAME}" \
+    --detach
+  touch "${TRAINING_LOG_FILE}"
+  exec tail -n 100 -F "${TRAINING_LOG_FILE}"
+else
+  PYTHONPATH="${ENGINE_DIR}" python3 -u -m comfycolab serve-headless \
+    --drive-path "${DRIVE_PATH}" \
+    --comfyui-dir "${COMFYUI_DIR}" \
+    --port "${PORT}" \
+    "$(to_bool_flag "${UPDATE_NODES}" "--update-nodes" "--no-update-nodes")" \
+    "$(to_bool_flag "${INSTALL_VIDEO_NODES}" "--install-video-nodes" "--no-install-video-nodes")" \
+    "$(to_bool_flag "${USE_BACKUP}" "--use-backup" "--no-backup")" \
+    "$(to_bool_flag "${SYNC_OUTPUT_INPUT}" "--sync-output-input" "--no-sync-output-input")" \
+    "$(to_bool_flag "${INSTALL_COMFYREEL}" "--install-comfyreel" "--no-install-comfyreel")" \
+    "$(to_bool_flag "${ENABLE_TAILSCALE}" "--enable-tailscale" "--no-enable-tailscale")" \
+    "$(to_bool_flag "${ENABLE_SAGEATTENTION}" "--enable-sageattention" "--no-enable-sageattention")" \
+    --tailscale-hostname "${TAILSCALE_HOSTNAME}" \
+    --detach \
+    --extra-args="${EXTRA_ARGS}"
+  touch "${LOG_FILE}"
+  exec tail -n 100 -F "${LOG_FILE}"
+fi

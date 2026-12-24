@@ -30,7 +30,11 @@
 - **Tự Động Kiểm Tra & Cập Nhật Từ GitHub Releases (Check for Updates):**
   - Tự động kiểm tra bản phát hành mới từ GitHub Releases khi khởi động (có thể bật/tắt trong **Cài đặt**) hoặc thủ công qua menu **ComfyColab ▸ Kiểm tra cập nhật...** / nút trong **Cài đặt** & **Menu Bar**.
   - Khi có phiên bản mới, app tải tệp `.dmg` trực tiếp từ host tin cậy của GitHub, kiểm tra toàn vẹn `SHA-256` (`SHA256SUMS.txt`), xác thực chữ ký `codesign` và tự thay thế `.app` + khởi động lại (khóa thao tác khi phiên GPU đang chạy).
-- **Cải Tiến Mới Nhất v2.5.0 (Always-Latest, Tailscale Hybrid, Kill-All Sessions & Tech Noir):**
+- **Cải Tiến Mới Nhất v3.0.0 (LoRA Training Studio, Drive Explorer & Optimization Suite):**
+  - **LoRA Training Studio (Chọn 1 trong 2 chế độ trước khi nối GPU):** Hỗ trợ cả **Ostris AI-Toolkit** (mặc định cho Flux, Wan 2.1/2.2, Qwen-Image, SD3.5/LTX) và **Kohya_ss GUI** (tối ưu cho SDXL, Pony/Illustrious, SD 1.5) trong `uv venv` cô lập trên cổng `:8188`, dồn 100% VRAM cho train LoRA, ghép kênh telemetry qua cổng phụ `-L :8199`, đồng bộ checkpoint `.safetensors` về `MyDrive/ComfyUI_Data/models/loras/` và **Training Guard** (chống ngắt nhầm khi đang train + tự dừng GPU kèm đếm ngược/hủy được & thông báo macOS khi xong).
+  - **Interactive Google Drive Explorer (`ControlMaster`):** Tab **Drive** cho phép duyệt cây thư mục lazy-load, kéo-thả tệp hoặc thư mục dataset từ Finder, xem ảnh xem trước, sửa trực tiếp caption `.txt`/`.yaml`/`.json`, tải về, đổi tên/di chuyển/xóa (chặn xóa nhầm thư mục hệ thống) và chọn nhanh thư mục làm **Dataset LoRA**.
+  - **Visible Optimization Suite:** Tùy chọn **Boot Profile** (`Nhanh` / `Cân bằng` / `Đầy đủ` / `Tùy chỉnh`), **VRAM Preset** (`Auto` / `LowVRAM` / `NormalVRAM` / `HighVRAM`), bật/tắt **SageAttention** theo GPU, ước lượng tiêu hao `~CU/h`, đo thời gian từng giai đoạn boot, thẻ **Optimization Advisor** gợi ý tối ưu 1 chạm và **Storage Health + Cleanup** dọn rác/cache NVMe & Drive an toàn.
+- **Cải Tiến v2.5.0 (Always-Latest, Tailscale Hybrid, Kill-All Sessions & Tech Noir):**
   - **Tailscale Hybrid Serve & Route Switcher (`Opt-In`):** Tùy chọn chạy song song `tailscaled` (userspace networking) + `tailscale serve` cùng đường hầm OpenSSH (giữ nguyên telemetry GPU, Model Downloader & ComfyReel SQLite Sync). Nhập **Tailscale Auth Key** an toàn vào **macOS Keychain** (`com.comfycolab.tailscale`), cấu hình hostname (`colab-comfy`) và chuyển đổi tức thì giữa tuyến **SSH Tunnel** và **Tailscale Direct (`https://*.ts.net`)** ngay trên thanh công cụ `ComfyWebView` & `ComfyReelPopoutView`.
   - **Phone VCam QR Sheet:** Tạo mã QR HTTPS (`CoreImage`) chuẩn Secure Context ngay trong app để mở nhanh **ComfyReel VCam (`/comfyreel/`)** hoặc **ComfyUI (`/`)** trực tiếp trên điện thoại cùng mạng Tailscale.
   - **Giao diện Black Tech Noir (`swiftui-flx`):** Nền đen thuần `#000000`, lưới vi điểm kỹ thuật `24pt` và điểm nhấn Cyan công nghệ `#22D3EE`.
@@ -39,7 +43,7 @@
 
 ### 📥 Tải Trực Tiếp Bản Cài Đặt (macOS `.dmg`)
 
-- Tải bản phát hành mới nhất tại: [GitHub Releases (`ComfyColab-2.5.0-macOS.dmg`)](https://github.com/nguyenducvuongg/ComfyUIonColab/releases/latest)
+- Tải bản phát hành mới nhất tại: [GitHub Releases (`ComfyColab-3.0.0-macOS.dmg`)](https://github.com/nguyenducvuongg/ComfyUIonColab/releases/latest)
 
 ---
 
@@ -100,7 +104,7 @@ Làm theo liên kết Google OAuth hiện trên terminal để đăng nhập 1 l
 ```bash
 cd ComfyColab_App/macos/ComfyColab
 bash scripts/build_app.sh      # Tạo build/ComfyColab.app (Release qua XcodeGen + xcodebuild)
-bash scripts/build_dmg.sh      # Tạo và kiểm chứng build/ComfyColab-2.5.0-macOS.dmg + SHA256SUMS.txt
+bash scripts/build_dmg.sh      # Tạo và kiểm chứng build/ComfyColab-3.0.0-macOS.dmg + SHA256SUMS.txt
 open build/ComfyColab.app
 ```
 
@@ -108,7 +112,7 @@ Script `scripts/build_app.sh` và `scripts/build_dmg.sh` sẽ tự động:
 1. Sinh dự án Xcode từ [project.yml](macos/ComfyColab/project.yml) bằng `xcodegen generate` (tích hợp `ComfyColabCore.framework`, `AppIcon.appiconset`, `Info.plist`, `ComfyColab.entitlements`).
 2. Build cấu hình **Release** bằng `xcodebuild` (`SWIFT_STRICT_CONCURRENCY = complete`) vào `build/ComfyColab.app` (hoặc fallback sang `swift build -c release` nếu máy không có `xcodebuild`).
 3. Ký ad-hoc không bật App Sandbox cho cả `ComfyColabCore.framework` và `ComfyColab.app` (`com.apple.security.app-sandbox = false`), kiểm tra `codesign --verify --deep --strict`.
-4. (`build_dmg.sh`) Đóng gói `build/ComfyColab-2.5.0-macOS.dmg` kèm liên kết `/Applications` và `build/SHA256SUMS.txt`, kiểm tra toàn vẹn bằng `hdiutil verify`, mount thử và xác thực chữ ký trong ảnh đĩa.
+4. (`build_dmg.sh`) Đóng gói `build/ComfyColab-3.0.0-macOS.dmg` kèm liên kết `/Applications` và `build/SHA256SUMS.txt`, kiểm tra toàn vẹn bằng `hdiutil verify`, mount thử và xác thực chữ ký trong ảnh đĩa.
 
 ### Mở & Phát Triển Trực Tiếp Trong Xcode
 
@@ -171,12 +175,13 @@ python3 -m unittest discover -s tests -v
 - **First-Time Google OAuth & Drive Auth:** Use the in-app **Account & Environment** sidebar tab (`Đăng nhập Google Colab` / `colab whoami`) or run `colab whoami` in Terminal beforehand. The in-app `AuthPromptSheet` automatically opens Google OAuth (`token_usage=remote`) for pasting the authorization code (stored in macOS Keychain by `google-colab-cli`), followed by the 120s-bounded Google Drive mount permission flow (`colab drivemount`) when starting a GPU session.
 - **Always-Latest + Fast Manifest Diff:** Defaults `updateNodes = true` so ComfyUI Core, `ComfyUI-Pixaroma`, `ComfyReel` (`origin/HEAD` by default, optional emergency `COMFYCOLAB_COMFYREEL_COMMIT` env pin), default custom nodes, and user-installed custom nodes always track their latest upstream commits with lightweight `git ls-remote` pre-checks against `custom_nodes_manifest.json` (12 parallel workers) plus SHA-256 `requirements.txt` stamp caching (`.comfycolab_core_reqs.sha256`).
 - **Tailscale Hybrid, Route Switcher & Phone VCam QR:** Opt-in parallel `tailscaled` + `tailscale serve` mode running alongside OpenSSH (Auth Key stored securely in macOS Keychain `com.comfycolab.tailscale`), toolbar switching between SSH Tunnel and `https://*.ts.net`, and a native `CoreImage` QR modal (`PhoneVCamQRSheet`) for instant mobile VCam access to `/comfyreel/` or `/`.
+- **Pre-Connect LoRA Training Studio & Drive Explorer (v3.0.0):** Choose **ComfyUI Studio** vs **LoRA Training Studio** (`Ostris AI-Toolkit` + `Kohya_ss` in isolated `uv` venvs on `:8188` with multiplexed `-L :8199` telemetry, atomic checkpoint export to `models/loras/`, and Training Guard auto-stop), browse/upload/edit Drive captions over `ControlMaster`, and use the visible Optimization Suite (Boot Profiles, VRAM Presets, SageAttention toggle, `~CU/h` estimates, Advisor hints, and NVMe/Drive cleanup).
 - **Direct `.dmg` Download & In-App Check for Updates:** Download prebuilt `.dmg` releases from [GitHub Releases](https://github.com/nguyenducvuongg/ComfyUIonColab/releases/latest). The app checks GitHub Releases automatically (toggleable in Settings) or on-demand via **ComfyColab ▸ Check for Updates...**, downloads the `.dmg`, verifies `SHA256SUMS.txt` and `codesign --verify --deep --strict`, and swaps & relaunches the `.app` when no GPU session is active.
 - **XcodeGen, Build, `.dmg` Packaging & Gatekeeper:**
   ```bash
   cd ComfyColab_App/macos/ComfyColab
   xcodegen generate          # Optional: opens ComfyColab.xcodeproj in Xcode
-  bash scripts/build_dmg.sh  # Builds Release .app + build/ComfyColab-2.5.0-macOS.dmg + SHA256SUMS.txt
+  bash scripts/build_dmg.sh  # Builds Release .app + build/ComfyColab-3.0.0-macOS.dmg + SHA256SUMS.txt
   open build/ComfyColab.app
   ```
   The app bundle embeds `ComfyColabCore.framework`, `AppIcon.appiconset`, and is ad-hoc signed without App Sandbox (`com.apple.security.app-sandbox = false`). If macOS Gatekeeper blocks launch after downloading, use **Right-click → Open** or run `xattr -cr build/ComfyColab.app`.

@@ -23,8 +23,10 @@ public enum AppStringKey: CaseIterable, Sendable {
     case stageRepoSync
     case stageDriveCheck
     case stageComfyCore
+    case stageTrainingEnv
     case stageSymlinks
     case stagePatches
+    case stageTrainingSync
     case stageCustomNodes
     case stageLaunching
     case stageReady
@@ -32,6 +34,7 @@ public enum AppStringKey: CaseIterable, Sendable {
     // Navigation & Sections
     case navOverview
     case navWorkspace
+    case navDrive
     case navLogs
 
     // Pre-Flight Checks
@@ -368,6 +371,71 @@ public enum AppStringKey: CaseIterable, Sendable {
     case workspaceHideToolbarButton
     case workspaceShowToolbarButton
     case toolbarModelsShort
+
+    // Optimization Suite (Phase 2)
+    case bootProfileLabel
+    case bootProfileFast
+    case bootProfileBalanced
+    case bootProfileFull
+    case bootProfileCustom
+    case vramPresetLabel
+    case vramPresetAuto
+    case vramPresetLow
+    case vramPresetNormal
+    case vramPresetHigh
+    case vramPresetManual
+    case sageAttentionToggle
+    case sageAttentionUnsupportedHint
+    case optimizationAdvisorTitle
+    case storageHealthLabel
+    case storageCleanupButton
+    case storageCleanupConfirmTitle
+    case storageCleanupConfirmAction
+    case storageCleanupDoneStatus
+    case bootTotalDurationLabel
+
+    // Drive Explorer (Phase 3)
+    case driveExplorerTitle
+    case driveDisconnectedTitle
+    case driveDisconnectedBody
+    case driveUploadFilesButton
+    case driveUploadFolderButton
+    case driveNewFolderButton
+    case driveRefreshButton
+    case driveSearchPlaceholder
+    case driveDownloadButton
+    case driveRenameButton
+    case driveDeleteButton
+    case driveCopyPathButton
+    case driveSaveTextButton
+    case driveProtectedBadge
+    case driveUseAsDatasetButton
+    case driveEmptyFolderHint
+    case driveNewFolderTitle
+    case driveRenameTitle
+    case driveDeleteConfirmTitle
+
+    // LoRA Training Studio (Phase 4)
+    case sessionModeLabel
+    case sessionModeComfyTitle
+    case sessionModeComfySubtitle
+    case sessionModeTrainingTitle
+    case sessionModeTrainingSubtitle
+    case startTrainingButton
+    case trainingModelFamilyLabel
+    case trainingEngineLabel
+    case trainingEngineRecommendedBadge
+    case trainingDatasetPathLabel
+    case trainingAutoStopToggle
+    case trainingPersistHFCacheToggle
+    case trainingGuardBannerTitle
+    case trainingCancelAutoStopButton
+    case trainingStatusLabel
+    case trainingStatusIdle
+    case trainingStatusRunning
+    case trainingStatusSyncing
+    case trainingStatusCompleted
+    case trainingExportedLoraLabel
 }
 
 /// Provides Vietnamese (primary) and English (secondary) copy for every UI string.
@@ -401,14 +469,17 @@ public enum AppStrings {
         case .stageRepoSync: return "Đồng bộ mã nguồn ComfyUIonColab..."
         case .stageDriveCheck: return "Kiểm tra kho dữ liệu MyDrive/ComfyUI_Data..."
         case .stageComfyCore: return "Cài đặt nhân ComfyUI và thư viện hệ thống..."
+        case .stageTrainingEnv: return "Cài đặt môi trường LoRA Training (venv cô lập)..."
         case .stageSymlinks: return "Liên kết models, input, output và workflows..."
         case .stagePatches: return "Áp dụng bản vá tương thích và tối ưu..."
+        case .stageTrainingSync: return "Chuẩn bị thư mục dataset, preset và đồng bộ checkpoint..."
         case .stageCustomNodes: return "Khôi phục và cập nhật Custom Nodes..."
         case .stageLaunching: return "Khởi động máy chủ ComfyUI trên GPU..."
         case .stageReady: return "Máy chủ ComfyUI đã sẵn sàng"
 
         case .navOverview: return "Tổng quan phiên"
         case .navWorkspace: return "Không gian ComfyUI"
+        case .navDrive: return "Thư mục Drive"
         case .navLogs: return "Nhật ký hệ thống"
 
         case .preFlightTitle: return "Kiểm tra môi trường máy Mac"
@@ -730,6 +801,68 @@ public enum AppStrings {
         case .workspaceHideToolbarButton: return "Thu gọn thanh điều hướng Web"
         case .workspaceShowToolbarButton: return "Hiện thanh điều hướng Web"
         case .toolbarModelsShort: return "Tải Model"
+
+        case .bootProfileLabel: return "Hồ sơ khởi động"
+        case .bootProfileFast: return "Siêu tốc"
+        case .bootProfileBalanced: return "Cân bằng"
+        case .bootProfileFull: return "Đầy đủ"
+        case .bootProfileCustom: return "Tùy chỉnh"
+        case .vramPresetLabel: return "Tối ưu VRAM"
+        case .vramPresetAuto: return "Tự động"
+        case .vramPresetLow: return "Low VRAM"
+        case .vramPresetNormal: return "Normal"
+        case .vramPresetHigh: return "High + BF16"
+        case .vramPresetManual: return "Thủ công"
+        case .sageAttentionToggle: return "Bật SageAttention (GPU L4/A100/H100)"
+        case .sageAttentionUnsupportedHint: return "T4 (Turing) không hỗ trợ binary SageAttention; hệ thống tự bỏ qua."
+        case .optimizationAdvisorTitle: return "Gợi ý tối ưu thông minh"
+        case .storageHealthLabel: return "Lưu trữ Drive & NVMe"
+        case .storageCleanupButton: return "Dọn rác"
+        case .storageCleanupConfirmTitle: return "Xác nhận dọn tệp rác & cache?"
+        case .storageCleanupConfirmAction: return "Dọn ngay"
+        case .storageCleanupDoneStatus: return "Đã dọn rác thành công"
+        case .bootTotalDurationLabel: return "Tổng thời gian boot"
+
+        case .driveExplorerTitle: return "Trình quản lý thư mục Google Drive"
+        case .driveDisconnectedTitle: return "Chưa kết nối tới Google Drive"
+        case .driveDisconnectedBody: return "Khởi chạy GPU Colab hoặc nối lại phiên đang hoạt động để duyệt tệp, tải lên dataset và chỉnh sửa caption trực tiếp."
+        case .driveUploadFilesButton: return "Tải tệp lên"
+        case .driveUploadFolderButton: return "Tải thư mục"
+        case .driveNewFolderButton: return "Thư mục mới"
+        case .driveRefreshButton: return "Làm mới"
+        case .driveSearchPlaceholder: return "Lọc theo tên..."
+        case .driveDownloadButton: return "Tải về Mac"
+        case .driveRenameButton: return "Đổi tên"
+        case .driveDeleteButton: return "Xóa"
+        case .driveCopyPathButton: return "Chép đường dẫn Colab"
+        case .driveSaveTextButton: return "Lưu thay đổi"
+        case .driveProtectedBadge: return "Hệ thống"
+        case .driveUseAsDatasetButton: return "Chọn làm Dataset LoRA"
+        case .driveEmptyFolderHint: return "Thư mục trống. Kéo thả tệp hoặc thư mục dataset từ Finder vào đây để tải lên."
+        case .driveNewFolderTitle: return "Tạo thư mục mới"
+        case .driveRenameTitle: return "Đổi tên mục đã chọn"
+        case .driveDeleteConfirmTitle: return "Xóa mục này trên Google Drive?"
+
+        case .sessionModeLabel: return "Chế độ phiên (chọn trước khi nối GPU)"
+        case .sessionModeComfyTitle: return "ComfyUI Studio"
+        case .sessionModeComfySubtitle: return "Tạo ảnh/video, Workflows, Pixaroma & ComfyReel"
+        case .sessionModeTrainingTitle: return "LoRA Training Studio"
+        case .sessionModeTrainingSubtitle: return "Dành 100% VRAM cho train LoRA (AI-Toolkit + Kohya_ss)"
+        case .startTrainingButton: return "Khởi chạy GPU & Train LoRA"
+        case .trainingModelFamilyLabel: return "Dòng model muốn train"
+        case .trainingEngineLabel: return "Engine Training"
+        case .trainingEngineRecommendedBadge: return "Khuyên dùng"
+        case .trainingDatasetPathLabel: return "Thư mục Dataset"
+        case .trainingAutoStopToggle: return "Training Guard: Tự dừng GPU sau khi train & xuất LoRA xong"
+        case .trainingPersistHFCacheToggle: return "Lưu HF model cache trên Google Drive (tránh tải lại)"
+        case .trainingGuardBannerTitle: return "Train LoRA hoàn tất — GPU sẽ tự dừng sau"
+        case .trainingCancelAutoStopButton: return "Hủy tự dừng"
+        case .trainingStatusLabel: return "Trạng thái Train LoRA"
+        case .trainingStatusIdle: return "Đang chờ job"
+        case .trainingStatusRunning: return "Đang train"
+        case .trainingStatusSyncing: return "Đang đồng bộ Drive"
+        case .trainingStatusCompleted: return "Hoàn tất"
+        case .trainingExportedLoraLabel: return "LoRA đã xuất"
         }
     }
 
@@ -753,14 +886,17 @@ public enum AppStrings {
         case .stageRepoSync: return "Syncing ComfyUIonColab repository..."
         case .stageDriveCheck: return "Checking MyDrive/ComfyUI_Data storage..."
         case .stageComfyCore: return "Installing ComfyUI core and dependencies..."
+        case .stageTrainingEnv: return "Setting up isolated LoRA Training environment..."
         case .stageSymlinks: return "Linking models, input, output, and workflows..."
         case .stagePatches: return "Applying compatibility and performance patches..."
+        case .stageTrainingSync: return "Preparing datasets, presets, and checkpoint sync..."
         case .stageCustomNodes: return "Restoring and updating Custom Nodes..."
         case .stageLaunching: return "Starting ComfyUI server on GPU..."
         case .stageReady: return "ComfyUI server is ready"
 
         case .navOverview: return "Session Overview"
         case .navWorkspace: return "ComfyUI Workspace"
+        case .navDrive: return "Drive Explorer"
         case .navLogs: return "System Logs"
 
         case .preFlightTitle: return "macOS Environment Check"
@@ -1082,6 +1218,68 @@ public enum AppStrings {
         case .workspaceHideToolbarButton: return "Hide Web Bar"
         case .workspaceShowToolbarButton: return "Show Web Bar"
         case .toolbarModelsShort: return "Models"
+
+        case .bootProfileLabel: return "Boot Profile"
+        case .bootProfileFast: return "Fast"
+        case .bootProfileBalanced: return "Balanced"
+        case .bootProfileFull: return "Full"
+        case .bootProfileCustom: return "Custom"
+        case .vramPresetLabel: return "VRAM Preset"
+        case .vramPresetAuto: return "Auto"
+        case .vramPresetLow: return "Low VRAM"
+        case .vramPresetNormal: return "Normal"
+        case .vramPresetHigh: return "High + BF16"
+        case .vramPresetManual: return "Manual"
+        case .sageAttentionToggle: return "Enable SageAttention (L4/A100/H100)"
+        case .sageAttentionUnsupportedHint: return "T4 (Turing) does not support SageAttention binary wheels; skipped automatically."
+        case .optimizationAdvisorTitle: return "Smart Optimization Hints"
+        case .storageHealthLabel: return "Drive & NVMe Storage"
+        case .storageCleanupButton: return "Clean Junk"
+        case .storageCleanupConfirmTitle: return "Clean junk & stale cache files?"
+        case .storageCleanupConfirmAction: return "Clean Now"
+        case .storageCleanupDoneStatus: return "Cleanup completed"
+        case .bootTotalDurationLabel: return "Total boot time"
+
+        case .driveExplorerTitle: return "Google Drive Explorer"
+        case .driveDisconnectedTitle: return "Google Drive Not Connected"
+        case .driveDisconnectedBody: return "Start a Colab GPU session or re-attach an active runtime to browse Drive, upload LoRA datasets, and edit captions."
+        case .driveUploadFilesButton: return "Upload Files"
+        case .driveUploadFolderButton: return "Upload Folder"
+        case .driveNewFolderButton: return "New Folder"
+        case .driveRefreshButton: return "Refresh"
+        case .driveSearchPlaceholder: return "Filter by name..."
+        case .driveDownloadButton: return "Download"
+        case .driveRenameButton: return "Rename"
+        case .driveDeleteButton: return "Delete"
+        case .driveCopyPathButton: return "Copy Colab Path"
+        case .driveSaveTextButton: return "Save Text"
+        case .driveProtectedBadge: return "Protected"
+        case .driveUseAsDatasetButton: return "Use as LoRA Dataset"
+        case .driveEmptyFolderHint: return "Folder is empty. Drag & drop files or dataset folders from Finder here to upload."
+        case .driveNewFolderTitle: return "Create New Folder"
+        case .driveRenameTitle: return "Rename Selected Item"
+        case .driveDeleteConfirmTitle: return "Delete this item from Google Drive?"
+
+        case .sessionModeLabel: return "Session Workload (Choose Before GPU)"
+        case .sessionModeComfyTitle: return "ComfyUI Studio"
+        case .sessionModeComfySubtitle: return "Image/Video workflows, Pixaroma & ComfyReel"
+        case .sessionModeTrainingTitle: return "LoRA Training Studio"
+        case .sessionModeTrainingSubtitle: return "100% GPU VRAM for LoRA training (AI-Toolkit + Kohya_ss)"
+        case .startTrainingButton: return "Start GPU & LoRA Training"
+        case .trainingModelFamilyLabel: return "Target Model Family"
+        case .trainingEngineLabel: return "Training Engine"
+        case .trainingEngineRecommendedBadge: return "Recommended"
+        case .trainingDatasetPathLabel: return "Dataset Folder"
+        case .trainingAutoStopToggle: return "Training Guard: Auto-stop GPU after LoRA export completes"
+        case .trainingPersistHFCacheToggle: return "Persist HF cache on Google Drive"
+        case .trainingGuardBannerTitle: return "LoRA Training Finished — Auto-stopping GPU in"
+        case .trainingCancelAutoStopButton: return "Cancel Auto-Stop"
+        case .trainingStatusLabel: return "LoRA Training"
+        case .trainingStatusIdle: return "Waiting for job"
+        case .trainingStatusRunning: return "Training"
+        case .trainingStatusSyncing: return "Syncing Drive"
+        case .trainingStatusCompleted: return "Completed"
+        case .trainingExportedLoraLabel: return "Exported LoRA"
         }
     }
 }

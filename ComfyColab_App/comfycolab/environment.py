@@ -227,7 +227,7 @@ def filter_torch_requirements(lines):
     ]
 
 
-def install_comfyui_requirements(comfyui_dir=DEFAULT_COMFYUI_DIR):
+def install_comfyui_requirements(comfyui_dir=DEFAULT_COMFYUI_DIR, enable_sageattention=True):
     """Cài đặt requirements.txt của ComfyUI bằng uv (lọc torch & cache SHA-256 tránh cài lại trùng)."""
     req_file = os.path.join(comfyui_dir, "requirements.txt")
     cuda_index = get_pytorch_cuda_index_url()
@@ -294,8 +294,8 @@ def install_comfyui_requirements(comfyui_dir=DEFAULT_COMFYUI_DIR):
         print("  📥 Đang cài đặt thư viện sampling cốt lõi torchsde...")
         subprocess.run(["uv", "pip", "install", "--system", "torchsde"], capture_output=True, check=False)
 
-    # Chỉ thử cài SageAttention trên GPU Ampere trở lên (sm_80+: A100, L4, RTX 30/40) và nếu chưa có
-    if importlib.util.find_spec("sageattention") is None:
+    # Chỉ thử cài SageAttention trên GPU Ampere trở lên (sm_80+: A100, L4, RTX 30/40) và nếu được bật
+    if enable_sageattention and importlib.util.find_spec("sageattention") is None:
         cc = _get_gpu_compute_capability()
         if cc is not None and cc[0] >= 8:
             subprocess.run(["uv", "pip", "install", "--system", "--only-binary=:all:", "sageattention"], capture_output=True, check=False)

@@ -177,17 +177,50 @@ struct SettingsView: View {
 
             FLXCardContent {
                 VStack(alignment: .leading, spacing: FLXSpacing.sm) {
+                    FLXFieldLabel(AppStrings.text(.bootProfileLabel, language: language)) {
+                        HStack(spacing: 6) {
+                            ForEach(BootProfile.selectableCases) { profile in
+                                let active = (draftSettings.bootProfile == .custom ? BootProfile.inferred(from: draftSettings) : draftSettings.bootProfile) == profile
+                                FLXButton(
+                                    profile.title(language: language),
+                                    variant: active ? .primary : .secondary
+                                ) {
+                                    draftSettings = profile.applying(to: draftSettings)
+                                }
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+
                     FLXToggle(
                         AppStrings.text(.settingsUpdateNodes, language: language),
-                        isOn: $draftSettings.updateNodes
+                        isOn: Binding(
+                            get: { draftSettings.updateNodes },
+                            set: { val in
+                                draftSettings.updateNodes = val
+                                draftSettings.bootProfile = BootProfile.inferred(from: draftSettings)
+                            }
+                        )
                     )
                     FLXToggle(
                         AppStrings.text(.settingsInstallVideoNodes, language: language),
-                        isOn: $draftSettings.installVideoNodes
+                        isOn: Binding(
+                            get: { draftSettings.installVideoNodes },
+                            set: { val in
+                                draftSettings.installVideoNodes = val
+                                draftSettings.bootProfile = BootProfile.inferred(from: draftSettings)
+                            }
+                        )
                     )
                     FLXToggle(
                         AppStrings.text(.settingsUseDriveBackup, language: language),
-                        isOn: $draftSettings.useDriveBackup
+                        isOn: Binding(
+                            get: { draftSettings.useDriveBackup },
+                            set: { val in
+                                draftSettings.useDriveBackup = val
+                                draftSettings.bootProfile = BootProfile.inferred(from: draftSettings)
+                            }
+                        )
                     )
                     FLXToggle(
                         AppStrings.text(.settingsOutputToInputSync, language: language),
@@ -196,7 +229,13 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         FLXToggle(
                             AppStrings.text(.settingsInstallComfyReel, language: language),
-                            isOn: $draftSettings.installComfyReel
+                            isOn: Binding(
+                                get: { draftSettings.installComfyReel },
+                                set: { val in
+                                    draftSettings.installComfyReel = val
+                                    draftSettings.bootProfile = BootProfile.inferred(from: draftSettings)
+                                }
+                            )
                         )
                         Text(AppStrings.text(.settingsInstallComfyReelNote, language: language))
                             .font(.system(size: 11))
@@ -204,6 +243,23 @@ struct SettingsView: View {
                             .padding(.leading, 20)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+
+                    Divider().overlay(LiquidGlassPalette.borderSubtle)
+
+                    FLXFieldLabel(AppStrings.text(.vramPresetLabel, language: language)) {
+                        Picker(AppStrings.text(.vramPresetLabel, language: language), selection: $draftSettings.vramPreset) {
+                            ForEach(VRAMOptimizationPreset.allCases) { preset in
+                                Text(preset.title(language: language)).tag(preset)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                    }
+
+                    FLXToggle(
+                        AppStrings.text(.sageAttentionToggle, language: language),
+                        isOn: $draftSettings.enableSageAttention
+                    )
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

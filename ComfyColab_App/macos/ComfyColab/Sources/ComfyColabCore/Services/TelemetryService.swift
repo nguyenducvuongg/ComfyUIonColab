@@ -237,6 +237,18 @@ public final class TelemetryService: TelemetryMonitoring {
         let vramFree = int64Value(primaryDevice?["vram_free"]) ?? vramTotal
         let vramUsed = max(0, vramTotal - vramFree)
 
+        var decodedTrainingStatus: TrainingStatusSnapshot?
+        if let trainingObj = queueDict["training_status"] as? [String: Any],
+           let trainingData = try? JSONSerialization.data(withJSONObject: trainingObj, options: []) {
+            decodedTrainingStatus = try? JSONDecoder().decode(TrainingStatusSnapshot.self, from: trainingData)
+        }
+
+        var decodedStorage: StorageHealthSnapshot?
+        if let storageObj = statsDict["storage"] as? [String: Any],
+           let storageData = try? JSONSerialization.data(withJSONObject: storageObj, options: []) {
+            decodedStorage = try? JSONDecoder().decode(StorageHealthSnapshot.self, from: storageData)
+        }
+
         return TelemetrySnapshot(
             gpuName: gpuName,
             vramUsedBytes: vramUsed,
@@ -246,6 +258,8 @@ public final class TelemetryService: TelemetryMonitoring {
             queueRunningCount: runningArray?.count ?? 0,
             queuePendingCount: pendingArray?.count ?? 0,
             idleSeconds: idleSeconds,
+            trainingStatus: decodedTrainingStatus,
+            storageHealth: decodedStorage,
             fetchedAt: fetchedAt
         )
     }

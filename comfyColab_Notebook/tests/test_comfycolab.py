@@ -7,7 +7,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from unittest.mock import patch
 
 from comfycolab import cli, launch_and_run
@@ -680,7 +680,7 @@ class TestSSHTailscaleAndLocalConnect(unittest.TestCase):
 
             self.assertTrue(os.path.isfile(local_db))
             self.assertTrue(sync_comfyreel_sqlite_once(local_db, drive_db))
-            with sqlite3.connect(drive_db) as dconn:
+            with closing(sqlite3.connect(drive_db)) as dconn:
                 rows = dconn.execute("SELECT name FROM items").fetchall()
             self.assertEqual(rows, [("ok",)])
 

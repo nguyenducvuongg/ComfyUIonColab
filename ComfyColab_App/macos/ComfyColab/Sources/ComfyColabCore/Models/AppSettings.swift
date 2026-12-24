@@ -21,6 +21,93 @@ public enum AppLanguage: String, Codable, CaseIterable, Equatable, Hashable, Sen
     }
 }
 
+/// Pre-launch boot speed vs freshness preset exposed directly in the macOS UI.
+public enum BootProfile: String, Codable, CaseIterable, Equatable, Hashable, Sendable, Identifiable {
+    case fast
+    case balanced
+    case full
+    case custom
+
+    public var id: String { rawValue }
+
+    /// Standard presets shown in UI segmented controls.
+    public static let selectableCases: [BootProfile] = [.fast, .balanced, .full]
+
+    /// Applies profile toggles while preserving user connection/path preferences.
+    public func applying(to settings: AppSettings) -> AppSettings {
+        var updated = settings
+        updated.bootProfile = self
+        switch self {
+        case .fast:
+            updated.updateNodes = false
+            updated.installVideoNodes = false
+            updated.useDriveBackup = true
+            updated.installComfyReel = false
+        case .balanced:
+            updated.updateNodes = true
+            updated.installVideoNodes = true
+            updated.useDriveBackup = true
+            updated.installComfyReel = false
+        case .full:
+            updated.updateNodes = true
+            updated.installVideoNodes = true
+            updated.useDriveBackup = true
+            updated.installComfyReel = true
+        case .custom:
+            break
+        }
+        return updated
+    }
+
+    /// Infers matching preset from current boolean toggles (or `.custom` when customized).
+    public static func inferred(from settings: AppSettings) -> BootProfile {
+        if !settings.updateNodes && !settings.installVideoNodes && settings.useDriveBackup && !settings.installComfyReel {
+            return .fast
+        }
+        if settings.updateNodes && settings.installVideoNodes && settings.useDriveBackup && !settings.installComfyReel {
+            return .balanced
+        }
+        if settings.updateNodes && settings.installVideoNodes && settings.useDriveBackup && settings.installComfyReel {
+            return .full
+        }
+        return .custom
+    }
+}
+
+/// GPU-matched ComfyUI memory & precision preset.
+public enum VRAMOptimizationPreset: String, Codable, CaseIterable, Equatable, Hashable, Sendable, Identifiable {
+    case auto
+    case lowVRAM
+    case normalVRAM
+    case highVRAM
+    case manual
+
+    public var id: String { rawValue }
+
+    /// Resolves recommended ComfyUI launch flags for `gpu`.
+    public func resolvedComfyArgs(for gpu: GPUType) -> [String] {
+        switch self {
+        case .auto:
+            switch gpu {
+            case .t4:
+                return ["--lowvram"]
+            case .l4, .g4:
+                return ["--normalvram"]
+            case .a100, .h100:
+                return ["--highvram", "--bf16-unet"]
+            }
+        case .lowVRAM:
+            return ["--lowvram"]
+        case .normalVRAM:
+            return ["--normalvram"]
+        case .highVRAM:
+            return ["--highvram", "--bf16-unet"]
+        case .manual:
+            return []
+        }
+    }
+}
+
 /// Persisted user preferences stored under `com.comfycolab.app`.
 public struct AppSettings: Codable, Equatable, Sendable {
     public static let userDefaultsKey = "com.comfycolab.app.settings"
@@ -46,6 +133,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var language: AppLanguage
     public var extraArgs: String
     public var autoCheckForUpdates: Bool
+    public var bootProfile: BootProfile
+    public var vramPreset: VRAMOptimizationPreset
+    public var enableSageAttention: Bool
 
     public static let `default` = AppSettings()
 
@@ -66,6 +156,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case language
         case extraArgs
         case autoCheckForUpdates
+        case bootProfile
+        case vramPreset
+        case enableSageAttention
     }
 
     public init(
@@ -84,7 +177,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         openMode: OpenMode = .externalBrowser,
         language: AppLanguage = .vi,
         extraArgs: String = "",
-        autoCheckForUpdates: Bool = true
+        autoCheckForUpdates: Bool = true,
+        bootProfile: BootProfile = .balanced,
+        vramPreset: VRAMOptimizationPreset = .auto,
+        enableSageAttention: Bool = true
     ) {
         self.sessionName = sessionName
         self.driveDataPath = driveDataPath
@@ -102,6 +198,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.language = language
         self.extraArgs = extraArgs
         self.autoCheckForUpdates = autoCheckForUpdates
+        self.bootProfile = bootProfile
+        self.vramPreset = vramPreset
+        self.enableSageAttention = enableSageAttention
     }
 
     public init(from decoder: Decoder) throws {
@@ -123,6 +222,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.language = try container.decodeIfPresent(AppLanguage.self, forKey: .language) ?? defaults.language
         self.extraArgs = try container.decodeIfPresent(String.self, forKey: .extraArgs) ?? defaults.extraArgs
         self.autoCheckForUpdates = try container.decodeIfPresent(Bool.self, forKey: .autoCheckForUpdates) ?? defaults.autoCheckForUpdates
+        self.bootProfile = try container.decodeIfPresent(BootProfile.self, forKey: .bootProfile) ?? defaults.bootProfile
+        self.vramPreset = try container.decodeIfPresent(VRAMOptimizationPreset.self, forKey: .vramPreset) ?? defaults.vramPreset
+        self.enableSageAttention = try container.decodeIfPresent(Bool.self, forKey: .enableSageAttention) ?? defaults.enableSageAttention
     }
 
     /// Range of 12 local TCP ports probed when binding the SSH tunnel (`preferredLocalPort...(preferredLocalPort + 11)`).

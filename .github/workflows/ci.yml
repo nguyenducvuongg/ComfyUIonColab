@@ -31,6 +31,17 @@ jobs:
       - name: Compile Python modules (${{ matrix.version-dir }})
         working-directory: ${{ matrix.version-dir }}
         run: python -m py_compile comfycolab/*.py scripts/*.py tests/*.py
+      - name: Validate shell bootstrap syntax
+        if: matrix.version-dir == 'ComfyColab_App'
+        run: bash -n ComfyColab_App/scripts/remote_bootstrap.sh
       - name: Run unit tests (${{ matrix.version-dir }})
         working-directory: ${{ matrix.version-dir }}
-        run: python -m unittest discover -s tests -v
+        run: python -W default::ResourceWarning -m unittest discover -s tests -v
+
+  verify-swift:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Swift Core unit tests (strict concurrency)
+        working-directory: ComfyColab_App/macos/ComfyColab
+        run: swift test -Xswiftc -strict-concurrency=complete

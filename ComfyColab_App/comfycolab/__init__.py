@@ -69,6 +69,7 @@ def launch_setup(
     sync_output_input=True,
     start_sync_daemons_in_process=True,
     install_comfyreel=False,
+    enable_sageattention=True,
 ):
     """
     Hàm khởi chạy toàn bộ quy trình thiết lập môi trường, Google Drive,
@@ -94,7 +95,7 @@ def launch_setup(
         sys_future.result()
 
     # 3. Cài đặt requirements lõi của ComfyUI
-    install_comfyui_requirements(comfyui_dir)
+    install_comfyui_requirements(comfyui_dir, enable_sageattention=enable_sageattention)
 
     # 4. Thiết lập Symlink thư mục Models trên Drive
     print("[COMFYCOLAB_STAGE:SYMLINKS]", flush=True)
@@ -264,6 +265,7 @@ def launch_headless(
     install_comfyreel=False,
     enable_tailscale=False,
     tailscale_hostname=DEFAULT_TAILSCALE_HOSTNAME,
+    enable_sageattention=True,
     port=8188,
     detach=True,
     extra_args="--preview-method auto --enable-cors-header",
@@ -284,8 +286,21 @@ def launch_headless(
         sync_output_input=sync_output_input,
         start_sync_daemons_in_process=not detach,
         install_comfyreel=install_comfyreel,
+        enable_sageattention=enable_sageattention,
     )
     print("[COMFYCOLAB_STAGE:LAUNCHING]", flush=True)
+    try:
+        from .training import write_session_metadata
+
+        write_session_metadata(
+            mode="comfyui",
+            engine=None,
+            web_port=port,
+            drive_path=drive_path,
+        )
+        print("[COMFYCOLAB_SESSION_META:mode=comfyui]", flush=True)
+    except Exception:
+        pass
     rc = start_comfyui_and_tunnel(
         method="None",
         port=port,
