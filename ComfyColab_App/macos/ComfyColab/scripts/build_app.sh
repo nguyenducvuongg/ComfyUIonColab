@@ -41,6 +41,8 @@ if command -v xcodebuild >/dev/null 2>&1 && [[ -f "${PROJECT_YML}" ]]; then
 fi
 
 if command -v xcodebuild >/dev/null 2>&1 && [[ -d "${XCODEPROJ}" ]]; then
+  BUILT_APP="${DERIVED_DATA}/Build/Products/Release/${APP_NAME}.app"
+  rm -rf "${BUILT_APP}"
   echo "==> Building ${APP_NAME} (Release) via xcodebuild..."
   xcodebuild \
     -project "${XCODEPROJ}" \
@@ -50,8 +52,6 @@ if command -v xcodebuild >/dev/null 2>&1 && [[ -d "${XCODEPROJ}" ]]; then
     CODE_SIGN_IDENTITY="-" \
     CODE_SIGNING_ALLOWED=YES \
     build
-
-  BUILT_APP="${DERIVED_DATA}/Build/Products/Release/${APP_NAME}.app"
   if [[ ! -d "${BUILT_APP}" ]]; then
     echo "Error: Built Xcode product not found at ${BUILT_APP}" >&2
     exit 1
@@ -76,6 +76,7 @@ if command -v xcodebuild >/dev/null 2>&1 && [[ -d "${XCODEPROJ}" ]]; then
   codesign --force --sign - "${FRAMEWORK_DIR}"
   codesign --force --sign - --entitlements "${ENTITLEMENTS}" "${APP_BUNDLE}"
   codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
+  touch "${APP_BUNDLE}"
 else
   CONTENTS_DIR="${APP_BUNDLE}/Contents"
   MACOS_DIR="${CONTENTS_DIR}/MacOS"

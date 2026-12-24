@@ -476,12 +476,41 @@ struct ComfyColabApp: App {
     }
 }
 
+@MainActor
 private struct MenuBarStatusLabel: View {
     @ObservedObject var orchestrator: ColabOrchestrator
 
+    private static let menuBarLogoImage: NSImage? = {
+        guard let source = NSImage(named: NSImage.Name("BrandAvatar"))
+            ?? Bundle.main.image(forResource: NSImage.Name("BrandAvatar"))
+            ?? NSImage(named: NSImage.Name("AppIcon"))
+            ?? Bundle.main.image(forResource: NSImage.Name("AppIcon")) else {
+            return nil
+        }
+        let targetSize = NSSize(width: 18, height: 18)
+        let rendered = NSImage(size: targetSize, flipped: false) { rect in
+            let path = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
+            path.addClip()
+            source.draw(
+                in: rect,
+                from: .zero,
+                operation: .sourceOver,
+                fraction: 1.0
+            )
+            return true
+        }
+        rendered.isTemplate = false
+        return rendered
+    }()
+
     var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: iconName)
+        HStack(spacing: 5) {
+            if let logo = Self.menuBarLogoImage {
+                Image(nsImage: logo)
+                    .renderingMode(.original)
+            } else {
+                Image(systemName: iconName)
+            }
             if let badge = compactLabel {
                 Text(badge)
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())

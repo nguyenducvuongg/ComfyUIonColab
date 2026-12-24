@@ -350,7 +350,10 @@ struct BrandAvatarIconView: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         Group {
-            if let nsImage = NSImage(named: NSImage.Name("BrandAvatar")) {
+            if let nsImage = NSImage(named: NSImage.Name("BrandAvatar"))
+                ?? Bundle.main.image(forResource: NSImage.Name("BrandAvatar"))
+                ?? NSImage(named: NSImage.Name("AppIcon"))
+                ?? Bundle.main.image(forResource: NSImage.Name("AppIcon")) {
                 Image(nsImage: nsImage)
                     .resizable()
                     .interpolation(.high)

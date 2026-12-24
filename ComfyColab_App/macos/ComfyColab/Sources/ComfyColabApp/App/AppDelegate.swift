@@ -38,10 +38,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.appearance = NSAppearance(named: .darkAqua)
+        applyBrandApplicationIcon()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.appearance = NSAppearance(named: .darkAqua)
+        applyBrandApplicationIcon()
         AppNotificationDispatcher.requestAuthorizationIfBundled()
 
         sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -52,6 +54,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor [weak self] in
                 self?.handleSystemWillSleep()
             }
+        }
+    }
+
+    private func applyBrandApplicationIcon() {
+        if let icon = NSImage(named: NSImage.Name("AppIcon"))
+            ?? Bundle.main.image(forResource: NSImage.Name("AppIcon"))
+            ?? NSImage(named: NSImage.Name("BrandAvatar"))
+            ?? Bundle.main.image(forResource: NSImage.Name("BrandAvatar")) {
+            NSApp.applicationIconImage = icon
         }
     }
 

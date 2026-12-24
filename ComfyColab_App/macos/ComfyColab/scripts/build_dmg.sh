@@ -36,6 +36,7 @@ trap cleanup EXIT
 
 echo "==> Staging ${APP_NAME}.app + /Applications symlink..."
 ditto "${APP_BUNDLE}" "${STAGE_DIR}/${APP_NAME}.app"
+touch "${STAGE_DIR}/${APP_NAME}.app"
 ln -s /Applications "${STAGE_DIR}/Applications"
 
 rm -f "${DMG_PATH}"

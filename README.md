@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="ComfyColab_App/assets/comfycolab-avatar.png" alt="ComfyColab Logo" width="96" />
+</p>
+
 # ComfyColab Monorepo (`comfyColab_Notebook` & `ComfyColab_App`)
 
 Kho mã nguồn này lưu trữ song song **2 phiên bản** của hệ sinh thái ComfyUI trên Google Colab với dữ liệu đồng bộ chung tại `MyDrive/ComfyUI_Data/`:

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/comfycolab-avatar.png" alt="ComfyColab Logo" width="96" />
+</p>
+
 # ComfyColab v2 — Ứng Dụng Desktop macOS Native & Headless Engine
 
 > **Bối cảnh kho mã nguồn kép (Dual-Version Repository):** Thư mục `ComfyColab_App/` là phiên bản v2 gồm ứng dụng desktop macOS native (**SwiftUI Dark-Mode-Only + Apple Liquid Glass**) và engine Python `comfycolab` chạy chế độ headless. Phiên bản Notebook gốc [../comfyColab_Notebook/](../comfyColab_Notebook/README.md) (Google Colab Notebook + Tailscale/SSH/Cloudflare) được giữ song song và dùng chung kho dữ liệu Google Drive `MyDrive/ComfyUI_Data/`.
