@@ -2,17 +2,19 @@ import AppKit
 import CryptoKit
 import Foundation
 
-/// Parsed Semantic Version (`major.minor.patch[-prerelease]`) with SemVer precedence ordering.
+/// Parsed Semantic Version (`major.minor.patch[letter][-prerelease]`) with SemVer precedence ordering.
 public struct SemanticVersion: Comparable, Equatable, Sendable, CustomStringConvertible {
     public let major: Int
     public let minor: Int
     public let patch: Int
+    public let patchLetter: String?
     public let prerelease: String?
 
-    public init(major: Int, minor: Int, patch: Int, prerelease: String? = nil) {
+    public init(major: Int, minor: Int, patch: Int, patchLetter: String? = nil, prerelease: String? = nil) {
         self.major = major
         self.minor = minor
         self.patch = patch
+        self.patchLetter = patchLetter
         self.prerelease = prerelease
     }
 
@@ -44,7 +46,27 @@ public struct SemanticVersion: Comparable, Equatable, Sendable, CustomStringConv
 
         var parsedNumbers: [Int] = []
         parsedNumbers.reserveCapacity(3)
-        for part in components {
+        var parsedPatchLetter: String?
+
+        for (index, part) in components.enumerated() {
+            if index == 2,
+               let lastChar = part.last,
+               lastChar.isASCII,
+               lastChar >= "a",
+               lastChar <= "z" {
+                let digitsPart = part.dropLast()
+                guard !digitsPart.isEmpty,
+                      digitsPart.allSatisfy(\.isASCII),
+                      digitsPart.allSatisfy(\.isNumber),
+                      let number = Int(digitsPart),
+                      number >= 0 else {
+                    return nil
+                }
+                parsedNumbers.append(number)
+                parsedPatchLetter = String(lastChar)
+                continue
+            }
+
             guard !part.isEmpty, part.allSatisfy(\.isASCII), part.allSatisfy(\.isNumber),
                   let number = Int(part), number >= 0 else {
                 return nil
@@ -55,20 +77,35 @@ public struct SemanticVersion: Comparable, Equatable, Sendable, CustomStringConv
         self.major = parsedNumbers[0]
         self.minor = parsedNumbers[1]
         self.patch = parsedNumbers.count == 3 ? parsedNumbers[2] : 0
+        self.patchLetter = parsedPatchLetter
         self.prerelease = prerelease
     }
 
     public var description: String {
+        let base = "\(major).\(minor).\(patch)\(patchLetter ?? "")"
         if let prerelease {
-            return "\(major).\(minor).\(patch)-\(prerelease)"
+            return "\(base)-\(prerelease)"
         }
-        return "\(major).\(minor).\(patch)"
+        return base
     }
 
     public static func < (lhs: SemanticVersion, rhs: SemanticVersion) -> Bool {
         if lhs.major != rhs.major { return lhs.major < rhs.major }
         if lhs.minor != rhs.minor { return lhs.minor < rhs.minor }
         if lhs.patch != rhs.patch { return lhs.patch < rhs.patch }
+
+        switch (lhs.patchLetter, rhs.patchLetter) {
+        case (nil, nil):
+            break
+        case (nil, .some):
+            return true
+        case (.some, nil):
+            return false
+        case let (.some(lLetter), .some(rLetter)):
+            if lLetter != rLetter {
+                return lLetter < rLetter
+            }
+        }
 
         switch (lhs.prerelease, rhs.prerelease) {
         case (nil, nil):

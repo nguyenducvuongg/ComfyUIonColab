@@ -32,7 +32,32 @@ final class AppUpdateServiceTests: XCTestCase {
         XCTAssertNil(SemanticVersion(string: "2"))
         XCTAssertNil(SemanticVersion(string: "2.0.0.1"))
         XCTAssertNil(SemanticVersion(string: "2.0a"))
+        XCTAssertNil(SemanticVersion(string: "3.0.1ab"))
+        XCTAssertNil(SemanticVersion(string: "3.0.1A"))
+        XCTAssertNil(SemanticVersion(string: "3.0.a"))
         XCTAssertNil(SemanticVersion(string: "2.0.0-"))
+
+        let v301Pre = SemanticVersion(string: "3.0.1-beta.1")
+        let v301 = SemanticVersion(string: "3.0.1")
+        let v301aPre = SemanticVersion(string: "3.0.1a-beta.1")
+        let v301a = SemanticVersion(string: "v3.0.1a")
+        let v301aPlain = SemanticVersion(string: "3.0.1a")
+        let v301b = SemanticVersion(string: "3.0.1b")
+        let v302 = SemanticVersion(string: "3.0.2")
+
+        XCTAssertEqual(v301a, v301aPlain)
+        XCTAssertEqual(v301a?.patchLetter, "a")
+        XCTAssertEqual(v301a?.description, "3.0.1a")
+        XCTAssertEqual(v301aPre?.description, "3.0.1a-beta.1")
+        if let v301Pre, let v301, let v301aPre, let v301a, let v301b, let v302 {
+            XCTAssertTrue(v301Pre < v301)
+            XCTAssertTrue(v301 < v301aPre)
+            XCTAssertTrue(v301aPre < v301a)
+            XCTAssertTrue(v301a < v301b)
+            XCTAssertTrue(v301b < v302)
+        } else {
+            XCTFail("Expected patch-letter semantic versions to parse")
+        }
     }
 
     func testTrustedGitHubDownloadURLAndParseLatestRelease() throws {
@@ -73,6 +98,28 @@ final class AppUpdateServiceTests: XCTestCase {
         XCTAssertEqual(parsed.dmgSizeBytes, 3_145_728)
         XCTAssertNotNil(parsed.checksumAssetURL)
         XCTAssertNotNil(parsed.publishedAt)
+
+        let patchLetterJSON = Data(#"""
+        {
+          "tag_name": "v3.0.1a",
+          "name": "ComfyColab v3.0.1a",
+          "body": "### Highlights\n- New C3 app icon",
+          "html_url": "https://github.com/nguyenducvuongg/ComfyUIonColab/releases/tag/v3.0.1a",
+          "draft": false,
+          "prerelease": false,
+          "assets": [
+            {
+              "name": "ComfyColab-3.0.1a-macOS.dmg",
+              "size": 4362076,
+              "browser_download_url": "https://github.com/nguyenducvuongg/ComfyUIonColab/releases/download/v3.0.1a/ComfyColab-3.0.1a-macOS.dmg"
+            }
+          ]
+        }
+        """#.utf8)
+        let parsedPatchLetter = try AppUpdateService.parseLatestRelease(from: patchLetterJSON)
+        XCTAssertEqual(parsedPatchLetter.tagName, "v3.0.1a")
+        XCTAssertEqual(parsedPatchLetter.version, SemanticVersion(major: 3, minor: 0, patch: 1, patchLetter: "a"))
+        XCTAssertEqual(parsedPatchLetter.dmgAssetName, "ComfyColab-3.0.1a-macOS.dmg")
 
         let draftJSON = Data(#"{"tag_name":"v2.4.0","html_url":"https://github.com/a/b","draft":true,"prerelease":false,"assets":[{"name":"ComfyColab.dmg","size":1,"browser_download_url":"https://github.com/a/b.dmg"}]}"#.utf8)
         XCTAssertThrowsError(try AppUpdateService.parseLatestRelease(from: draftJSON)) { error in
