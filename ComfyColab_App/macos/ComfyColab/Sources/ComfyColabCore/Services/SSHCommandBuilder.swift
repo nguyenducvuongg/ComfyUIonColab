@@ -286,8 +286,15 @@ public enum SSHCommandBuilder {
         case .loraTraining(let trainingConfig):
             flags.append(contentsOf: [
                 "--training-engine", shellSingleQuote(trainingConfig.engine.rawValue),
+                "--training-model-family", shellSingleQuote(trainingConfig.modelFamily.pythonKey),
+                "--training-objective", shellSingleQuote(trainingConfig.objective.rawValue),
+                "--training-dataset", shellSingleQuote(trainingConfig.datasetRelativePath),
                 "--persist-hf-cache", trainingConfig.persistHuggingFaceCache ? "1" : "0"
             ])
+            let trimmedTrigger = trainingConfig.triggerWord.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedTrigger.isEmpty {
+                flags.append(contentsOf: ["--training-trigger", shellSingleQuote(trimmedTrigger)])
+            }
         case .comfyUI:
             let useSageAttention = settings.enableSageAttention && gpuType.supportsSageAttention
             flags.append(contentsOf: [

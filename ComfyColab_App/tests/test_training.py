@@ -262,6 +262,10 @@ class TestLoRATraining(unittest.TestCase):
             rc = cli.main([
                 "serve-training",
                 "--engine", "kohya_ss",
+                "--model-family", "sdxl",
+                "--objective", "realistic_skin_detail",
+                "--dataset-rel-path", "training/datasets/skin_raw",
+                "--trigger-word", "real_skin_v1",
                 "--drive-path", self.drive_dir,
                 "--port", "8188",
                 "--telemetry-port", "8199",
@@ -270,6 +274,10 @@ class TestLoRATraining(unittest.TestCase):
             ])
         self.assertEqual(rc, 0)
         self.assertEqual(mock_launch.call_args.kwargs["engine"], "kohya_ss")
+        self.assertEqual(mock_launch.call_args.kwargs["model_family"], "sdxl")
+        self.assertEqual(mock_launch.call_args.kwargs["objective"], "realistic_skin_detail")
+        self.assertEqual(mock_launch.call_args.kwargs["dataset_rel_path"], "training/datasets/skin_raw")
+        self.assertEqual(mock_launch.call_args.kwargs["trigger_word"], "real_skin_v1")
         self.assertFalse(mock_launch.call_args.kwargs["persist_hf_cache"])
         self.assertTrue(mock_launch.call_args.kwargs["detach"])
 
@@ -281,7 +289,70 @@ class TestLoRATraining(unittest.TestCase):
             with open(bootstrap, "r", encoding="utf-8") as f:
                 text = f.read()
             self.assertIn("serve-training", text)
+            self.assertIn("--training-model-family", text)
+            self.assertIn("--training-objective", text)
             self.assertIn("COMFYCOLAB_SESSION_META", text)
+
+    def test_generate_training_preset_models_and_objectives(self):
+        from comfycolab.training import generate_training_preset
+
+        krea_yaml = generate_training_preset(
+            drive_data_dir=self.drive_dir,
+            engine="ai_toolkit",
+            model_family="krea2",
+            objective="realistic_skin_detail",
+            dataset_rel_path="training/datasets/face_raw",
+            trigger_word="sks_skin",
+        )
+        self.assertTrue(os.path.isfile(krea_yaml))
+        with open(krea_yaml, "r", encoding="utf-8") as f:
+            krea_content = f.read()
+        self.assertIn("name_or_path: krea/Krea-2-Raw", krea_content)
+        self.assertIn("arch: krea2", krea_content)
+        self.assertIn("timestep_type: weighted", krea_content)
+        self.assertIn("lr: 5e-05", krea_content)
+        self.assertIn("resolution: [1024, 1280]", krea_content)
+        self.assertIn("sks_skin", krea_content)
+
+        h3_yaml = generate_training_preset(
+            drive_data_dir=self.drive_dir,
+            engine="ai_toolkit",
+            model_family="minimax_h3",
+            objective="video_motion",
+            dataset_rel_path="training/datasets/clips",
+        )
+        with open(h3_yaml, "r", encoding="utf-8") as f:
+            h3_content = f.read()
+        self.assertIn("name_or_path: MiniMaxAI/MiniMax-H3", h3_content)
+        self.assertIn("num_frames: 39", h3_content)
+        self.assertIn("fps: 24", h3_content)
+
+        music_yaml = generate_training_preset(
+            drive_data_dir=self.drive_dir,
+            engine="ai_toolkit",
+            model_family="ace_step_15",
+            objective="music_vocal_style",
+            dataset_rel_path="training/datasets/songs",
+            trigger_word="singer_v1",
+        )
+        with open(music_yaml, "r", encoding="utf-8") as f:
+            music_content = f.read()
+        self.assertIn("name_or_path: ACE-Step/Ace-Step1.5", music_content)
+        self.assertIn("modality: audio_music", music_content)
+        self.assertIn("sample_rate: 48000", music_content)
+
+        sdxl_json = generate_training_preset(
+            drive_data_dir=self.drive_dir,
+            engine="kohya_ss",
+            model_family="sdxl",
+            objective="body_anatomy",
+            dataset_rel_path="training/datasets/poses",
+        )
+        with open(sdxl_json, "r", encoding="utf-8") as f:
+            sdxl_cfg = json.load(f)
+        self.assertEqual(sdxl_cfg["network_dim"], 24)
+        self.assertFalse(sdxl_cfg["flip_aug"])
+        self.assertTrue(sdxl_cfg["enable_bucket"])
 
 
 if __name__ == "__main__":

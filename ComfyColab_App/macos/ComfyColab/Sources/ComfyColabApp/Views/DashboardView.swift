@@ -16,6 +16,7 @@ struct DashboardView: View {
     @State private var isConfirmingStopAll: Bool = false
     @State private var cleanupPreviewResult: StorageCleanupResult?
     @State private var isConfirmingCleanup: Bool = false
+    @State private var isWorkspaceDriveDrawerOpen: Bool = false
     @AppStorage("com.comfycolab.workspaceToolbarCollapsed") private var isWorkspaceToolbarCollapsed: Bool = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
@@ -145,8 +146,11 @@ struct DashboardView: View {
         }
         .onChange(of: orchestrator.state) { _, newState in
             syncAuthPrompt(for: newState)
-            if case .ready = newState, orchestrator.settings.openMode == .embeddedWebView {
-                controller.selectedSection = .workspace
+            if case .ready = newState {
+                isWorkspaceDriveDrawerOpen = orchestrator.activeSessionMode.isTraining
+                if orchestrator.settings.openMode == .embeddedWebView {
+                    controller.selectedSection = .workspace
+                }
             }
         }
     }
@@ -690,7 +694,14 @@ struct DashboardView: View {
                         onSelectAsTrainingDataset: { relPath in
                             orchestrator.updateTrainingDatasetPath(relPath)
                             controller.selectedSection = .overview
-                        }
+                        },
+                        initialFocusPath: orchestrator.activeSessionMode.isTraining
+                            ? (orchestrator.activeSessionMode.trainingConfig?.datasetRelativePath ?? "training/datasets")
+                            : nil,
+                        defaultTriggerWord: orchestrator.selectedSessionMode.trainingConfig?.triggerWord
+                            ?? orchestrator.activeSessionMode.trainingConfig?.triggerWord
+                            ?? "",
+                        isTrainingMode: orchestrator.activeSessionMode.isTraining || orchestrator.selectedSessionMode.isTraining
                     )
                 case .account:
                     AccountSetupView(controller: controller, orchestrator: orchestrator)
@@ -707,30 +718,58 @@ struct DashboardView: View {
             }
 
             if let localURL = orchestrator.activeLocalURL {
-                ComfyWebView(
-                    url: localURL,
-                    language: language,
-                    accentColor: orchestrator.state.accentColor,
-                    isWorkspaceActive: controller.selectedSection == .workspace,
-                    isComfyReelEnabled: orchestrator.settings.installComfyReel,
-                    sessionMode: orchestrator.activeSessionMode,
-                    tailscaleURL: orchestrator.tailscaleURL,
-                    preferTailscaleDirect: orchestrator.settings.preferTailscaleWorkspaceURL,
-                    reconnectAttempt: activeReconnectAttempt,
-                    isToolbarCollapsed: $isWorkspaceToolbarCollapsed,
-                    onOpenExternalBrowser: {
-                        orchestrator.openComfyUIInBrowser()
-                    },
-                    onPopOutComfyReel: {
-                        openWindow(id: "comfyreel")
-                    },
-                    onShowPhoneVCamQR: orchestrator.tailscaleURL == nil ? nil : {
-                        isShowingPhoneVCamQR = true
-                    },
-                    onOpenDriveExplorer: {
-                        controller.selectedSection = .drive
+                HStack(spacing: 0) {
+                    ComfyWebView(
+                        url: localURL,
+                        language: language,
+                        accentColor: orchestrator.state.accentColor,
+                        isWorkspaceActive: controller.selectedSection == .workspace,
+                        isComfyReelEnabled: orchestrator.settings.installComfyReel,
+                        sessionMode: orchestrator.activeSessionMode,
+                        tailscaleURL: orchestrator.tailscaleURL,
+                        preferTailscaleDirect: orchestrator.settings.preferTailscaleWorkspaceURL,
+                        reconnectAttempt: activeReconnectAttempt,
+                        isToolbarCollapsed: $isWorkspaceToolbarCollapsed,
+                        isDriveDrawerOpen: isWorkspaceDriveDrawerOpen,
+                        onOpenExternalBrowser: {
+                            orchestrator.openComfyUIInBrowser()
+                        },
+                        onPopOutComfyReel: {
+                            openWindow(id: "comfyreel")
+                        },
+                        onShowPhoneVCamQR: orchestrator.tailscaleURL == nil ? nil : {
+                            isShowingPhoneVCamQR = true
+                        },
+                        onOpenDriveExplorer: {
+                            controller.selectedSection = .drive
+                        },
+                        onToggleDriveDrawer: {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                isWorkspaceDriveDrawerOpen.toggle()
+                            }
+                        }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if isWorkspaceDriveDrawerOpen {
+                        DriveExplorerView(
+                            driveService: orchestrator.driveFileService,
+                            driveRootPath: orchestrator.settings.driveDataPath,
+                            language: language,
+                            onOpenOverview: { controller.selectedSection = .overview },
+                            onSelectAsTrainingDataset: { relPath in
+                                orchestrator.updateTrainingDatasetPath(relPath)
+                            },
+                            compactMode: true,
+                            initialFocusPath: orchestrator.activeSessionMode.trainingConfig?.datasetRelativePath
+                                ?? "training/datasets",
+                            defaultTriggerWord: orchestrator.activeSessionMode.trainingConfig?.triggerWord ?? "",
+                            isTrainingMode: orchestrator.activeSessionMode.isTraining
+                        )
+                        .frame(minWidth: 340, idealWidth: 400, maxWidth: 460)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
-                )
+                }
                 .opacity(controller.selectedSection == .workspace ? 1 : 0)
                 .allowsHitTesting(controller.selectedSection == .workspace)
                 .accessibilityHidden(controller.selectedSection != .workspace)

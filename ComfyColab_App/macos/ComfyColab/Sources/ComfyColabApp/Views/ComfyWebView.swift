@@ -14,10 +14,12 @@ struct ComfyWebView: View {
     let preferTailscaleDirect: Bool
     let reconnectAttempt: (attempt: Int, maxAttempts: Int)?
     @Binding var isToolbarCollapsed: Bool
+    let isDriveDrawerOpen: Bool
     let onOpenExternalBrowser: () -> Void
     let onPopOutComfyReel: () -> Void
     let onShowPhoneVCamQR: (() -> Void)?
     let onOpenDriveExplorer: (() -> Void)?
+    let onToggleDriveDrawer: (() -> Void)?
 
     @StateObject private var comfyViewModel = ComfyWebViewModel()
     @StateObject private var reelViewModel = ComfyWebViewModel()
@@ -38,10 +40,12 @@ struct ComfyWebView: View {
         preferTailscaleDirect: Bool = true,
         reconnectAttempt: (attempt: Int, maxAttempts: Int)? = nil,
         isToolbarCollapsed: Binding<Bool> = .constant(false),
+        isDriveDrawerOpen: Bool = false,
         onOpenExternalBrowser: @escaping () -> Void,
         onPopOutComfyReel: @escaping () -> Void = {},
         onShowPhoneVCamQR: (() -> Void)? = nil,
-        onOpenDriveExplorer: (() -> Void)? = nil
+        onOpenDriveExplorer: (() -> Void)? = nil,
+        onToggleDriveDrawer: (() -> Void)? = nil
     ) {
         self.url = url
         self.language = language
@@ -53,10 +57,12 @@ struct ComfyWebView: View {
         self.preferTailscaleDirect = preferTailscaleDirect
         self.reconnectAttempt = reconnectAttempt
         _isToolbarCollapsed = isToolbarCollapsed
+        self.isDriveDrawerOpen = isDriveDrawerOpen
         self.onOpenExternalBrowser = onOpenExternalBrowser
         self.onPopOutComfyReel = onPopOutComfyReel
         self.onShowPhoneVCamQR = onShowPhoneVCamQR
         self.onOpenDriveExplorer = onOpenDriveExplorer
+        self.onToggleDriveDrawer = onToggleDriveDrawer
         _useTailscaleRoute = State(initialValue: preferTailscaleDirect)
     }
 
@@ -173,7 +179,43 @@ struct ComfyWebView: View {
                     .fixedSize(horizontal: true, vertical: false)
 
                 if let onOpenDriveExplorer {
-                    if compactActions {
+                    if let onToggleDriveDrawer {
+                Button(action: onToggleDriveDrawer) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sidebar.right")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(isDriveDrawerOpen ? LiquidGlassPalette.cyanAccent : LiquidGlassPalette.textSecondary)
+                        if !compactActions {
+                            Text(AppStrings.text(.driveDrawerToggleButton, language: language))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(LiquidGlassPalette.textPrimary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(height: 24)
+                    .padding(.horizontal, compactActions ? 6 : 8)
+                    .background(
+                        isDriveDrawerOpen
+                            ? LiquidGlassPalette.cyanAccent.opacity(0.16)
+                            : Color.white.opacity(0.05),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(
+                                isDriveDrawerOpen
+                                    ? LiquidGlassPalette.cyanAccent.opacity(0.45)
+                                    : Color.white.opacity(0.08),
+                                lineWidth: 1
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .help(AppStrings.text(.navDrive, language: language))
+            }
+
+            if compactActions {
                         toolbarIconButton(
                             systemImage: "externaldrive.connected.to.line.below",
                             help: AppStrings.text(.navDrive, language: language),
@@ -260,6 +302,42 @@ struct ComfyWebView: View {
                     )
                     .fixedSize(horizontal: true, vertical: false)
                 }
+            }
+
+            if let onToggleDriveDrawer {
+                Button(action: onToggleDriveDrawer) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sidebar.right")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(isDriveDrawerOpen ? LiquidGlassPalette.cyanAccent : LiquidGlassPalette.textSecondary)
+                        if !compactActions {
+                            Text(AppStrings.text(.driveDrawerToggleButton, language: language))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(LiquidGlassPalette.textPrimary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(height: 24)
+                    .padding(.horizontal, compactActions ? 6 : 8)
+                    .background(
+                        isDriveDrawerOpen
+                            ? LiquidGlassPalette.cyanAccent.opacity(0.16)
+                            : Color.white.opacity(0.05),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(
+                                isDriveDrawerOpen
+                                    ? LiquidGlassPalette.cyanAccent.opacity(0.45)
+                                    : Color.white.opacity(0.08),
+                                lineWidth: 1
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .help(AppStrings.text(.navDrive, language: language))
             }
 
             if compactActions {

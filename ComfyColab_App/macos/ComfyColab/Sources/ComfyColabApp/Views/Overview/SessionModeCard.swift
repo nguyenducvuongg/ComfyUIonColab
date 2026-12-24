@@ -134,6 +134,13 @@ struct SessionModeCard: View {
 
     @ViewBuilder
     private func trainingConfigSection(_ config: LoRATrainingConfig) -> some View {
+        let compatibleObjectives = LoRATrainingObjective.compatibleObjectives(for: config.modelFamily.modality)
+        let presetSummary = config.objective.recommendedPreset(
+            for: config.modelFamily,
+            gpu: selectedGPU,
+            language: language
+        )
+
         VStack(alignment: .leading, spacing: 10) {
             Divider().overlay(LiquidGlassPalette.borderSubtle)
 
@@ -151,18 +158,64 @@ struct SessionModeCard: View {
                                 var updated = config
                                 updated.modelFamily = nextFamily
                                 updated.engine = nextFamily.recommendedEngine
+                                let allowed = LoRATrainingObjective.compatibleObjectives(for: nextFamily.modality)
+                                if !allowed.contains(updated.objective) {
+                                    updated.objective = LoRATrainingObjective.defaultObjective(for: nextFamily.modality)
+                                }
                                 cachedTrainingConfig = updated
                                 orchestrator.selectedSessionMode = .loraTraining(updated)
                             }
                         )
                     ) {
-                        ForEach(LoRAModelFamily.allCases) { family in
-                            Text(family.displayName(language: language)).tag(family)
+                        Section(LoRAModality.image.displayName(language: language)) {
+                            ForEach(LoRAModelFamily.models(for: .image)) { family in
+                                Text(family.displayName(language: language)).tag(family)
+                            }
+                        }
+                        Section(LoRAModality.video.displayName(language: language)) {
+                            ForEach(LoRAModelFamily.models(for: .video)) { family in
+                                Text(family.displayName(language: language)).tag(family)
+                            }
+                        }
+                        Section(LoRAModality.audioMusic.displayName(language: language)) {
+                            ForEach(LoRAModelFamily.models(for: .audioMusic)) { family in
+                                Text(family.displayName(language: language)).tag(family)
+                            }
                         }
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
-                    .frame(maxWidth: 280, alignment: .leading)
+                    .frame(maxWidth: 320, alignment: .leading)
+                }
+
+                GridRow {
+                    Text(AppStrings.text(.trainingObjectiveLabel, language: language))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(LiquidGlassPalette.textSecondary)
+
+                    Picker(
+                        AppStrings.text(.trainingObjectiveLabel, language: language),
+                        selection: Binding(
+                            get: {
+                                compatibleObjectives.contains(config.objective)
+                                    ? config.objective
+                                    : LoRATrainingObjective.defaultObjective(for: config.modelFamily.modality)
+                            },
+                            set: { nextObjective in
+                                var updated = config
+                                updated.objective = nextObjective
+                                cachedTrainingConfig = updated
+                                orchestrator.selectedSessionMode = .loraTraining(updated)
+                            }
+                        )
+                    ) {
+                        ForEach(compatibleObjectives) { objective in
+                            Text(objective.displayName(language: language)).tag(objective)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: 320, alignment: .leading)
                 }
 
                 GridRow {
@@ -194,7 +247,27 @@ struct SessionModeCard: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
-                    .frame(maxWidth: 280, alignment: .leading)
+                    .frame(maxWidth: 320, alignment: .leading)
+                }
+
+                GridRow {
+                    Text(AppStrings.text(.trainingTriggerWordLabel, language: language))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(LiquidGlassPalette.textSecondary)
+
+                    FLXTextField(
+                        AppStrings.text(.trainingTriggerWordPlaceholder, language: language),
+                        text: Binding(
+                            get: { config.triggerWord },
+                            set: { nextTrigger in
+                                var updated = config
+                                updated.triggerWord = nextTrigger
+                                cachedTrainingConfig = updated
+                                orchestrator.selectedSessionMode = .loraTraining(updated)
+                            }
+                        )
+                    )
+                    .frame(maxWidth: 320, alignment: .leading)
                 }
 
                 GridRow {
@@ -223,6 +296,37 @@ struct SessionModeCard: View {
                     }
                 }
             }
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(LiquidGlassPalette.cyanAccent)
+                    Text("\(AppStrings.text(.trainingPresetPreviewLabel, language: language)): \(config.modelFamily.defaultBaseRepo)")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(LiquidGlassPalette.textPrimary)
+                    Spacer()
+                    FLXBadge("Rank \(presetSummary.rank)/\(presetSummary.alpha)", variant: .secondary)
+                    FLXBadge("LR \(presetSummary.learningRate)", variant: .secondary)
+                    FLXBadge("\(presetSummary.steps) steps", variant: .secondary)
+                }
+
+                Text(config.objective.subtitle(language: language))
+                    .font(.system(size: 11))
+                    .foregroundStyle(LiquidGlassPalette.textSecondary)
+
+                Text("\(presetSummary.resolutionOrFrames) · \(presetSummary.tip)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(LiquidGlassPalette.cyanAccent)
+
+                Text(config.modelFamily.datasetFormatHint(language: language))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(LiquidGlassPalette.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             if let warning = config.modelFamily.vramWarningIfAny(for: selectedGPU, language: language) {
                 HStack(spacing: 8) {

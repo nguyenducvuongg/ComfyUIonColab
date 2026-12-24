@@ -412,6 +412,14 @@ public enum AppStringKey: CaseIterable, Sendable {
     case driveUseAsDatasetButton
     case driveEmptyFolderHint
     case driveNewFolderTitle
+    case driveNewFileButton
+    case driveNewFileTitle
+    case driveMoveButton
+    case driveMoveTitle
+    case driveCreateCaptionButton
+    case driveSelectModeButton
+    case driveBatchDeleteButton
+    case driveDrawerToggleButton
     case driveRenameTitle
     case driveDeleteConfirmTitle
 
@@ -423,6 +431,13 @@ public enum AppStringKey: CaseIterable, Sendable {
     case sessionModeTrainingSubtitle
     case startTrainingButton
     case trainingModelFamilyLabel
+    case trainingModalityImage
+    case trainingModalityVideo
+    case trainingModalityMusic
+    case trainingObjectiveLabel
+    case trainingTriggerWordLabel
+    case trainingTriggerWordPlaceholder
+    case trainingPresetPreviewLabel
     case trainingEngineLabel
     case trainingEngineRecommendedBadge
     case trainingDatasetPathLabel
@@ -840,6 +855,14 @@ public enum AppStrings {
         case .driveUseAsDatasetButton: return "Chọn làm Dataset LoRA"
         case .driveEmptyFolderHint: return "Thư mục trống. Kéo thả tệp hoặc thư mục dataset từ Finder vào đây để tải lên."
         case .driveNewFolderTitle: return "Tạo thư mục mới"
+        case .driveNewFileButton: return "Tệp mới"
+        case .driveNewFileTitle: return "Tạo tệp văn bản / caption / config mới"
+        case .driveMoveButton: return "Di chuyển"
+        case .driveMoveTitle: return "Di chuyển tới thư mục đích (tương đối)"
+        case .driveCreateCaptionButton: return "Caption .txt"
+        case .driveSelectModeButton: return "Chọn nhiều"
+        case .driveBatchDeleteButton: return "Xóa đã chọn"
+        case .driveDrawerToggleButton: return "Cây Drive"
         case .driveRenameTitle: return "Đổi tên mục đã chọn"
         case .driveDeleteConfirmTitle: return "Xóa mục này trên Google Drive?"
 
@@ -850,6 +873,13 @@ public enum AppStrings {
         case .sessionModeTrainingSubtitle: return "Dành 100% VRAM cho train LoRA (AI-Toolkit + Kohya_ss)"
         case .startTrainingButton: return "Khởi chạy GPU & Train LoRA"
         case .trainingModelFamilyLabel: return "Dòng model muốn train"
+        case .trainingModalityImage: return "Ảnh (Image Models)"
+        case .trainingModalityVideo: return "Video & Audio-Video"
+        case .trainingModalityMusic: return "Nhạc & Bài hát (Music / Song)"
+        case .trainingObjectiveLabel: return "Mục tiêu & Yêu cầu train"
+        case .trainingTriggerWordLabel: return "Từ khóa kích hoạt (Trigger)"
+        case .trainingTriggerWordPlaceholder: return "vd: sks_person, real_skin, my_voice..."
+        case .trainingPresetPreviewLabel: return "Preset tối ưu tự động"
         case .trainingEngineLabel: return "Engine Training"
         case .trainingEngineRecommendedBadge: return "Khuyên dùng"
         case .trainingDatasetPathLabel: return "Thư mục Dataset"
@@ -1257,6 +1287,14 @@ public enum AppStrings {
         case .driveUseAsDatasetButton: return "Use as LoRA Dataset"
         case .driveEmptyFolderHint: return "Folder is empty. Drag & drop files or dataset folders from Finder here to upload."
         case .driveNewFolderTitle: return "Create New Folder"
+        case .driveNewFileButton: return "New File"
+        case .driveNewFileTitle: return "Create New Text / Caption / Config File"
+        case .driveMoveButton: return "Move"
+        case .driveMoveTitle: return "Move to Relative Destination Folder"
+        case .driveCreateCaptionButton: return "Caption .txt"
+        case .driveSelectModeButton: return "Multi-Select"
+        case .driveBatchDeleteButton: return "Delete Selected"
+        case .driveDrawerToggleButton: return "Drive Tree"
         case .driveRenameTitle: return "Rename Selected Item"
         case .driveDeleteConfirmTitle: return "Delete this item from Google Drive?"
 
@@ -1267,6 +1305,13 @@ public enum AppStrings {
         case .sessionModeTrainingSubtitle: return "100% GPU VRAM for LoRA training (AI-Toolkit + Kohya_ss)"
         case .startTrainingButton: return "Start GPU & LoRA Training"
         case .trainingModelFamilyLabel: return "Target Model Family"
+        case .trainingModalityImage: return "Image Generation"
+        case .trainingModalityVideo: return "Video & Audio-Video"
+        case .trainingModalityMusic: return "Music & Song Generation"
+        case .trainingObjectiveLabel: return "Training Goal / Focus"
+        case .trainingTriggerWordLabel: return "Trigger Word"
+        case .trainingTriggerWordPlaceholder: return "e.g. sks_person, real_skin, my_voice..."
+        case .trainingPresetPreviewLabel: return "Auto-Generated Preset"
         case .trainingEngineLabel: return "Training Engine"
         case .trainingEngineRecommendedBadge: return "Recommended"
         case .trainingDatasetPathLabel: return "Dataset Folder"

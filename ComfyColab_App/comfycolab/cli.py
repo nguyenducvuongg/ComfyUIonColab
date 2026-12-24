@@ -77,6 +77,10 @@ def run_serve_training(parsed):
             tailscale_hostname=parsed.tailscale_hostname,
             persist_hf_cache=parsed.persist_hf_cache,
             detach=parsed.detach,
+            model_family=parsed.model_family,
+            objective=parsed.objective,
+            dataset_rel_path=parsed.dataset_rel_path,
+            trigger_word=parsed.trigger_word,
         )
     )
 
@@ -222,6 +226,10 @@ def main(argv=None):
 
     train_p = sub.add_parser("serve-training", help="Cài đặt và chạy LoRA Training Studio headless")
     train_p.add_argument("--engine", choices=["ai_toolkit", "kohya_ss"], default="ai_toolkit")
+    train_p.add_argument("--model-family", default="flux")
+    train_p.add_argument("--objective", default="character_consistency")
+    train_p.add_argument("--dataset-rel-path", default="training/datasets")
+    train_p.add_argument("--trigger-word", default="")
     train_p.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
     train_p.add_argument("--port", type=int, default=8188)
     train_p.add_argument("--telemetry-port", type=int, default=8199)

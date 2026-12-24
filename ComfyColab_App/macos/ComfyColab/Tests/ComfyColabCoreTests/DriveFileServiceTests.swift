@@ -117,9 +117,27 @@ final class DriveFileServiceTests: XCTestCase {
         XCTAssertEqual(preview.text, "hello lora")
 
         try await service.saveTextFile(relPath: "notes.txt", content: "updated caption")
+        let createdPath = try await service.createTextFile(
+            in: "training/datasets",
+            filename: "new_caption.txt",
+            content: "updated caption"
+        )
+        XCTAssertEqual(createdPath, "training/datasets/new_caption.txt")
+        do {
+            _ = try await service.createTextFile(in: "training/datasets", filename: "../bad.txt", content: "")
+            XCTFail("Expected invalidPath for filename with traversal")
+        } catch let err as DriveFileError {
+            XCTAssertEqual(err, .invalidPath("../bad.txt"))
+        }
+
         try await service.createFolder(parentRelPath: "", name: "custom_datasets")
         try await service.rename(relPath: "notes.txt", newName: "caption.txt")
         try await service.delete(relPath: "caption.txt", recursive: false)
+        let deletedCount = try await service.deleteMultiple([
+            (relPath: "training/datasets/new_caption.txt", isDir: false),
+            (relPath: "custom_datasets", isDir: true)
+        ])
+        XCTAssertEqual(deletedCount, 2)
 
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("drive-dl-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)

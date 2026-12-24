@@ -16,6 +16,10 @@ PORT="8188"
 TELEMETRY_PORT="8199"
 SESSION_MODE="comfyui"
 TRAINING_ENGINE="ai_toolkit"
+TRAINING_MODEL_FAMILY="flux"
+TRAINING_OBJECTIVE="character_consistency"
+TRAINING_DATASET="training/datasets"
+TRAINING_TRIGGER=""
 PERSIST_HF_CACHE="1"
 UPDATE_NODES="1"
 INSTALL_VIDEO_NODES="1"
@@ -41,6 +45,14 @@ while [ "$#" -gt 0 ]; do
     --session-mode=*) SESSION_MODE="${1#*=}"; shift ;;
     --training-engine) TRAINING_ENGINE="$2"; shift 2 ;;
     --training-engine=*) TRAINING_ENGINE="${1#*=}"; shift ;;
+    --training-model-family) TRAINING_MODEL_FAMILY="$2"; shift 2 ;;
+    --training-model-family=*) TRAINING_MODEL_FAMILY="${1#*=}"; shift ;;
+    --training-objective) TRAINING_OBJECTIVE="$2"; shift 2 ;;
+    --training-objective=*) TRAINING_OBJECTIVE="${1#*=}"; shift ;;
+    --training-dataset) TRAINING_DATASET="$2"; shift 2 ;;
+    --training-dataset=*) TRAINING_DATASET="${1#*=}"; shift ;;
+    --training-trigger) TRAINING_TRIGGER="$2"; shift 2 ;;
+    --training-trigger=*) TRAINING_TRIGGER="${1#*=}"; shift ;;
     --persist-hf-cache)
       if [ "$#" -ge 2 ] && [[ "$2" != --* ]]; then PERSIST_HF_CACHE="$2"; shift 2; else PERSIST_HF_CACHE="1"; shift; fi ;;
     --persist-hf-cache=*) PERSIST_HF_CACHE="${1#*=}"; shift ;;
@@ -218,6 +230,10 @@ fi
 if [ "${SESSION_MODE}" = "lora_training" ]; then
   PYTHONPATH="${ENGINE_DIR}" python3 -u -m comfycolab serve-training \
     --engine "${TRAINING_ENGINE}" \
+    --model-family "${TRAINING_MODEL_FAMILY}" \
+    --objective "${TRAINING_OBJECTIVE}" \
+    --dataset-rel-path "${TRAINING_DATASET}" \
+    --trigger-word "${TRAINING_TRIGGER}" \
     --drive-path "${DRIVE_PATH}" \
     --port "${PORT}" \
     --telemetry-port "${TELEMETRY_PORT}" \

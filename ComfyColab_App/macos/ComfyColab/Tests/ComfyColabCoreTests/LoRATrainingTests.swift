@@ -150,20 +150,87 @@ final class LoRATrainingTests: XCTestCase {
     }
 
     func testModelFamilyRecommendationsAndVRAMWarnings() {
+        XCTAssertEqual(LoRAModelFamily.krea2.recommendedEngine, .aiToolkit)
+        XCTAssertEqual(LoRAModelFamily.flux2.recommendedEngine, .aiToolkit)
         XCTAssertEqual(LoRAModelFamily.flux.recommendedEngine, .aiToolkit)
+        XCTAssertEqual(LoRAModelFamily.zImage.recommendedEngine, .aiToolkit)
+        XCTAssertEqual(LoRAModelFamily.minimaxH3.recommendedEngine, .aiToolkit)
+        XCTAssertEqual(LoRAModelFamily.ltx2.recommendedEngine, .aiToolkit)
         XCTAssertEqual(LoRAModelFamily.wanVideo.recommendedEngine, .aiToolkit)
         XCTAssertEqual(LoRAModelFamily.qwenImage.recommendedEngine, .aiToolkit)
         XCTAssertEqual(LoRAModelFamily.sd35AndLtx.recommendedEngine, .aiToolkit)
+        XCTAssertEqual(LoRAModelFamily.aceStep15.recommendedEngine, .aiToolkit)
+        XCTAssertEqual(LoRAModelFamily.aceStep15XL.recommendedEngine, .aiToolkit)
+        XCTAssertEqual(LoRAModelFamily.musicSongCustom.recommendedEngine, .aiToolkit)
 
         XCTAssertEqual(LoRAModelFamily.sdxl.recommendedEngine, .kohyaSS)
         XCTAssertEqual(LoRAModelFamily.ponyIllustrious.recommendedEngine, .kohyaSS)
         XCTAssertEqual(LoRAModelFamily.sd15.recommendedEngine, .kohyaSS)
 
+        XCTAssertEqual(LoRAModelFamily.krea2.modality, .image)
+        XCTAssertEqual(LoRAModelFamily.minimaxH3.modality, .video)
+        XCTAssertEqual(LoRAModelFamily.aceStep15.modality, .audioMusic)
+
         XCTAssertNotNil(LoRAModelFamily.flux.vramWarningIfAny(for: .t4, language: .en))
         XCTAssertNil(LoRAModelFamily.flux.vramWarningIfAny(for: .l4, language: .en))
+        XCTAssertNotNil(LoRAModelFamily.krea2.vramWarningIfAny(for: .t4, language: .vi))
+        XCTAssertNil(LoRAModelFamily.krea2.vramWarningIfAny(for: .l4, language: .vi))
+        XCTAssertNotNil(LoRAModelFamily.minimaxH3.vramWarningIfAny(for: .l4, language: .vi))
+        XCTAssertNil(LoRAModelFamily.minimaxH3.vramWarningIfAny(for: .a100, language: .vi))
         XCTAssertNotNil(LoRAModelFamily.wanVideo.vramWarningIfAny(for: .l4, language: .vi))
         XCTAssertNil(LoRAModelFamily.wanVideo.vramWarningIfAny(for: .a100, language: .vi))
         XCTAssertNil(LoRAModelFamily.sdxl.vramWarningIfAny(for: .t4, language: .en))
+        XCTAssertNil(LoRAModelFamily.aceStep15.vramWarningIfAny(for: .t4, language: .vi))
+    }
+
+    func testTrainingObjectivesPresetsAndBackwardCompatibleDecoding() throws {
+        let imageObjectives = LoRATrainingObjective.compatibleObjectives(for: .image)
+        XCTAssertTrue(imageObjectives.contains(.facePortrait))
+        XCTAssertTrue(imageObjectives.contains(.characterConsistency))
+        XCTAssertTrue(imageObjectives.contains(.realisticSkinDetail))
+        XCTAssertTrue(imageObjectives.contains(.bodyAnatomy))
+        XCTAssertTrue(imageObjectives.contains(.artStyle))
+        XCTAssertFalse(imageObjectives.contains(.musicVocalStyle))
+
+        let musicObjectives = LoRATrainingObjective.compatibleObjectives(for: .audioMusic)
+        XCTAssertEqual(musicObjectives, [.musicVocalStyle, .musicGenreInstrument])
+
+        let skinPreset = LoRATrainingObjective.realisticSkinDetail.recommendedPreset(
+            for: .krea2,
+            gpu: .l4,
+            language: .vi
+        )
+        XCTAssertEqual(skinPreset.learningRate, "5e-5")
+        XCTAssertEqual(skinPreset.rank, 32)
+        XCTAssertEqual(skinPreset.alpha, 32)
+
+        let h3Preset = LoRATrainingObjective.videoMotion.recommendedPreset(
+            for: .minimaxH3,
+            gpu: .a100,
+            language: .en
+        )
+        XCTAssertTrue(h3Preset.resolutionOrFrames.contains("17n+5"))
+
+        // Verify legacy LoRATrainingConfig JSON without objective/triggerWord decodes cleanly
+        let legacyJSON = Data(#"""
+        {
+          "modelFamily": "sdxl",
+          "engine": "kohya_ss",
+          "datasetRelativePath": "training/datasets/old_run",
+          "autoStopOnComplete": false,
+          "postCompleteGraceMinutes": 10,
+          "persistHuggingFaceCache": true
+        }
+        """#.utf8)
+        let decoded = try JSONDecoder().decode(LoRATrainingConfig.self, from: legacyJSON)
+        XCTAssertEqual(decoded.modelFamily, .sdxl)
+        XCTAssertEqual(decoded.objective, .characterConsistency)
+        XCTAssertEqual(decoded.triggerWord, "")
+        XCTAssertEqual(decoded.datasetRelativePath, "training/datasets/old_run")
+
+        // Verify music model auto-normalizes incompatible image objective
+        let autoMusicConfig = LoRATrainingConfig(modelFamily: .aceStep15, objective: .facePortrait)
+        XCTAssertEqual(autoMusicConfig.objective, .musicVocalStyle)
     }
 
     func testSSHCommandBuilderDualForwardAndServeTrainingFlags() {
@@ -178,9 +245,12 @@ final class LoRATrainingTests: XCTestCase {
         XCTAssertTrue(tunnelArgs.contains("127.0.0.1:8199:127.0.0.1:8199"))
 
         let cfg = LoRATrainingConfig(
-            modelFamily: .sdxl,
-            engine: .kohyaSS,
-            persistHuggingFaceCache: false
+            modelFamily: .krea2,
+            engine: .aiToolkit,
+            datasetRelativePath: "training/datasets/portrait_hd",
+            persistHuggingFaceCache: false,
+            objective: .realisticSkinDetail,
+            triggerWord: "sks_skin"
         )
         let bootstrapCmd = SSHCommandBuilder.buildRemoteBootstrapShellCommand(
             settings: AppSettings(),
@@ -189,7 +259,11 @@ final class LoRATrainingTests: XCTestCase {
             telemetryRemotePort: 8199
         )
         XCTAssertTrue(bootstrapCmd.contains("--session-mode '\\''lora_training'\\''"))
-        XCTAssertTrue(bootstrapCmd.contains("--training-engine '\\''kohya_ss'\\''"))
+        XCTAssertTrue(bootstrapCmd.contains("--training-engine '\\''ai_toolkit'\\''"))
+        XCTAssertTrue(bootstrapCmd.contains("--training-model-family '\\''krea2'\\''"))
+        XCTAssertTrue(bootstrapCmd.contains("--training-objective '\\''realistic_skin_detail'\\''"))
+        XCTAssertTrue(bootstrapCmd.contains("--training-dataset '\\''training/datasets/portrait_hd'\\''"))
+        XCTAssertTrue(bootstrapCmd.contains("--training-trigger '\\''sks_skin'\\''"))
         XCTAssertTrue(bootstrapCmd.contains("--telemetry-port 8199"))
         XCTAssertTrue(bootstrapCmd.contains("--persist-hf-cache 0"))
     }

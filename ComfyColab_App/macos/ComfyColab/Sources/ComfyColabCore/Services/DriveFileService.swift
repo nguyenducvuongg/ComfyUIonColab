@@ -123,6 +123,61 @@ public final class DriveFileService: ObservableObject {
         _ = try await listDirectory(relPath: normalizedParent, forceRefresh: true)
     }
 
+    @discardableResult
+    public func createTextFile(
+        in parentRelPath: String,
+        filename: String,
+        content: String = ""
+    ) async throws -> String {
+        let trimmedName = filename.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty,
+              trimmedName != ".",
+              trimmedName != "..",
+              !trimmedName.contains("/"),
+              !trimmedName.contains("\\") else {
+            throw DriveFileError.invalidPath(filename)
+        }
+
+        let normalizedParent = try Self.normalizeRelPath(parentRelPath)
+        let targetRel = normalizedParent.isEmpty ? trimmedName : "\(normalizedParent)/\(trimmedName)"
+        try await saveTextFile(relPath: targetRel, content: content)
+        return targetRel
+    }
+
+    @discardableResult
+    public func deleteMultiple(_ items: [(relPath: String, isDir: Bool)]) async throws -> Int {
+        guard !items.isEmpty else { return 0 }
+        let activeControl = try requireControlPath()
+        var deletedCount = 0
+        var affectedParents: Set<String> = []
+
+        for item in items {
+            let normalized = try Self.normalizeRelPath(item.relPath)
+            guard !normalized.isEmpty else {
+                throw DriveFileError.protectedItem("/")
+            }
+            var args = ["--path", normalized]
+            if item.isDir {
+                args.append("--recursive")
+            }
+            let cmd = SSHCommandBuilder.buildDriveFSCommand(
+                driveDataPath: driveRootPath,
+                subcommand: "delete",
+                arguments: args
+            )
+            _ = try await runCommand(controlPath: activeControl, remoteCommand: cmd, timeout: 30.0)
+            deletedCount += 1
+            childrenByPath.removeValue(forKey: normalized)
+            let parent = normalized.split(separator: "/").dropLast().joined(separator: "/")
+            affectedParents.insert(parent)
+        }
+
+        for parent in affectedParents.sorted() {
+            _ = try? await listDirectory(relPath: parent, forceRefresh: true)
+        }
+        return deletedCount
+    }
+
     public func rename(relPath: String, newName: String) async throws {
         let normalized = try Self.normalizeRelPath(relPath)
         let trimmedName = newName.trimmingCharacters(in: .whitespacesAndNewlines)

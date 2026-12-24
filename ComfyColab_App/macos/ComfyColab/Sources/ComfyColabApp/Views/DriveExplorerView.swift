@@ -9,10 +9,16 @@ struct DriveExplorerView: View {
     let language: AppLanguage
     let onOpenOverview: () -> Void
     let onSelectAsTrainingDataset: ((String) -> Void)?
+    let compactMode: Bool
+    let initialFocusPath: String?
+    let defaultTriggerWord: String
+    let isTrainingMode: Bool
 
     @State private var currentFolderPath: String = ""
     @State private var expandedPaths: Set<String> = [""]
     @State private var selectedNode: DriveNode?
+    @State private var hoveredRelPath: String?
+    @State private var dropTargetPath: String?
     @State private var searchQuery: String = ""
     @State private var searchResults: [DriveNode]?
     @State private var previewPayload: DrivePreviewPayload?
@@ -23,10 +29,22 @@ struct DriveExplorerView: View {
     @State private var isDropTargeted: Bool = false
 
     @State private var isShowingNewFolderPrompt: Bool = false
+    @State private var newFolderParentPath: String?
     @State private var newFolderName: String = ""
+
+    @State private var isShowingNewFilePrompt: Bool = false
+    @State private var newFileParentPath: String?
+    @State private var newFileName: String = ""
+
     @State private var nodeToRename: DriveNode?
     @State private var renameDraft: String = ""
+    @State private var nodeToMove: DriveNode?
+    @State private var moveDestDraft: String = ""
     @State private var nodeToDelete: DriveNode?
+
+    @State private var isMultiSelectActive: Bool = false
+    @State private var selectedRelPaths: Set<String> = []
+    @State private var isConfirmingBatchDelete: Bool = false
     @State private var actionFeedback: String?
 
     init(
@@ -34,13 +52,21 @@ struct DriveExplorerView: View {
         driveRootPath: String,
         language: AppLanguage,
         onOpenOverview: @escaping () -> Void,
-        onSelectAsTrainingDataset: ((String) -> Void)? = nil
+        onSelectAsTrainingDataset: ((String) -> Void)? = nil,
+        compactMode: Bool = false,
+        initialFocusPath: String? = nil,
+        defaultTriggerWord: String = "",
+        isTrainingMode: Bool = false
     ) {
         self.driveService = driveService
         self.driveRootPath = driveRootPath
         self.language = language
         self.onOpenOverview = onOpenOverview
         self.onSelectAsTrainingDataset = onSelectAsTrainingDataset
+        self.compactMode = compactMode
+        self.initialFocusPath = initialFocusPath
+        self.defaultTriggerWord = defaultTriggerWord
+        self.isTrainingMode = isTrainingMode
     }
 
     var body: some View {
@@ -52,18 +78,34 @@ struct DriveExplorerView: View {
             }
         }
         .onAppear {
-            if driveService.isConnected && driveService.childrenByPath[""] == nil {
-                Task { _ = try? await driveService.listDirectory(relPath: "") }
+            if driveService.isConnected {
+                bootstrapInitialTreeIfNeeded()
             }
         }
         .onChange(of: driveService.isConnected) { _, connected in
             if connected {
-                Task { _ = try? await driveService.listDirectory(relPath: currentFolderPath) }
+                bootstrapInitialTreeIfNeeded()
             } else {
                 selectedNode = nil
                 previewPayload = nil
                 searchResults = nil
+                selectedRelPaths.removeAll()
+                isMultiSelectActive = false
             }
+        }
+        .onChange(of: initialFocusPath) { _, nextFocus in
+            if driveService.isConnected, let nextFocus, !nextFocus.isEmpty {
+                jumpToFolder(nextFocus)
+            }
+        }
+    }
+
+    private func bootstrapInitialTreeIfNeeded() {
+        let focus = initialFocusPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !focus.isEmpty {
+            jumpToFolder(focus)
+        } else if driveService.childrenByPath[""] == nil {
+            Task { _ = try? await driveService.listDirectory(relPath: "") }
         }
     }
 
@@ -88,36 +130,52 @@ struct DriveExplorerView: View {
         }
         .flxCardStyle(FLXComfyCardStyle(tint: LiquidGlassPalette.cyanAccent, padding: 24))
         .frame(maxWidth: 480)
-        .padding(32)
+        .padding(compactMode ? 12 : 32)
     }
 
     private var connectedExplorer: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: compactMode ? 8 : 12) {
             topToolbar
             quickJumpBar
 
-            HSplitView {
-                treePane
-                    .frame(minWidth: 320, idealWidth: 440, maxWidth: .infinity)
-                inspectorPane
-                    .frame(minWidth: 280, idealWidth: 340, maxWidth: .infinity)
+            if isMultiSelectActive && !selectedRelPaths.isEmpty {
+                batchSelectionBar
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if compactMode {
+                VSplitView {
+                    treePane
+                        .frame(minHeight: 190, maxHeight: .infinity)
+                    inspectorPane
+                        .frame(minHeight: 170, maxHeight: .infinity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                HSplitView {
+                    treePane
+                        .frame(minWidth: 320, idealWidth: 440, maxWidth: .infinity)
+                    inspectorPane
+                        .frame(minWidth: 280, idealWidth: 360, maxWidth: .infinity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
 
             if driveService.transferState != .idle || actionFeedback != nil || driveService.lastError != nil {
                 statusFooterBar
             }
         }
-        .padding(20)
+        .padding(compactMode ? 10 : 20)
         .alert(AppStrings.text(.driveNewFolderTitle, language: language), isPresented: $isShowingNewFolderPrompt) {
             TextField("dataset_v1", text: $newFolderName)
             Button(AppStrings.text(.cancelButton, language: language), role: .cancel) {
                 newFolderName = ""
+                newFolderParentPath = nil
             }
             Button(AppStrings.text(.webViewOK, language: language)) {
                 let targetName = newFolderName
+                let parent = newFolderParentPath ?? ((selectedNode?.isDir == true ? selectedNode?.relPath : nil) ?? currentFolderPath)
                 newFolderName = ""
-                let parent = (selectedNode?.isDir == true ? selectedNode?.relPath : nil) ?? currentFolderPath
+                newFolderParentPath = nil
                 Task {
                     do {
                         try await driveService.createFolder(parentRelPath: parent, name: targetName)
@@ -126,6 +184,20 @@ struct DriveExplorerView: View {
                         actionFeedback = error.localizedDescription
                     }
                 }
+            }
+        }
+        .alert(AppStrings.text(.driveNewFileTitle, language: language), isPresented: $isShowingNewFilePrompt) {
+            TextField("caption.txt / custom_preset.yaml", text: $newFileName)
+            Button(AppStrings.text(.cancelButton, language: language), role: .cancel) {
+                newFileName = ""
+                newFileParentPath = nil
+            }
+            Button(AppStrings.text(.webViewOK, language: language)) {
+                let fname = newFileName
+                let parent = newFileParentPath ?? ((selectedNode?.isDir == true ? selectedNode?.relPath : nil) ?? currentFolderPath)
+                newFileName = ""
+                newFileParentPath = nil
+                createAndOpenTextFile(in: parent, filename: fname, initialContent: "")
             }
         }
         .alert(
@@ -153,6 +225,34 @@ struct DriveExplorerView: View {
             }
         }
         .alert(
+            AppStrings.text(.driveMoveTitle, language: language),
+            isPresented: Binding(
+                get: { nodeToMove != nil },
+                set: { if !$0 { nodeToMove = nil } }
+            )
+        ) {
+            TextField("training/datasets", text: $moveDestDraft)
+            Button(AppStrings.text(.cancelButton, language: language), role: .cancel) {
+                nodeToMove = nil
+            }
+            Button(AppStrings.text(.webViewOK, language: language)) {
+                guard let target = nodeToMove else { return }
+                let dest = moveDestDraft
+                nodeToMove = nil
+                Task {
+                    do {
+                        try await driveService.move(relPath: target.relPath, destDirRelPath: dest)
+                        if selectedNode?.relPath == target.relPath {
+                            selectedNode = nil
+                            previewPayload = nil
+                        }
+                    } catch {
+                        actionFeedback = error.localizedDescription
+                    }
+                }
+            }
+        }
+        .alert(
             AppStrings.text(.driveDeleteConfirmTitle, language: language),
             isPresented: Binding(
                 get: { nodeToDelete != nil },
@@ -168,6 +268,7 @@ struct DriveExplorerView: View {
                 Task {
                     do {
                         try await driveService.delete(relPath: target.relPath, recursive: target.isDir)
+                        selectedRelPaths.remove(target.relPath)
                         if selectedNode?.relPath == target.relPath {
                             selectedNode = nil
                             previewPayload = nil
@@ -182,105 +283,237 @@ struct DriveExplorerView: View {
                 Text(nodeToDelete.relPath)
             }
         }
+        .alert(
+            AppStrings.text(.driveDeleteConfirmTitle, language: language),
+            isPresented: $isConfirmingBatchDelete
+        ) {
+            Button(AppStrings.text(.cancelButton, language: language), role: .cancel) {}
+            Button(AppStrings.text(.driveBatchDeleteButton, language: language), role: .destructive) {
+                performBatchDelete()
+            }
+        } message: {
+            Text("\(selectedRelPaths.count) items")
+        }
+    }
+
+    private var batchSelectionBar: some View {
+        HStack(spacing: 10) {
+            Text("\(selectedRelPaths.count) selected")
+                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                .foregroundStyle(LiquidGlassPalette.textPrimary)
+
+            Spacer()
+
+            FLXButton(
+                AppStrings.text(.driveBatchDeleteButton, language: language),
+                systemImage: "trash",
+                role: .destructive,
+                variant: .outline
+            ) {
+                isConfirmingBatchDelete = true
+            }
+            .controlSize(.small)
+
+            FLXButton(AppStrings.text(.cancelButton, language: language), variant: .outline) {
+                selectedRelPaths.removeAll()
+                isMultiSelectActive = false
+            }
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(LiquidGlassPalette.redAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private var topToolbar: some View {
         FLXCard {
-            HStack(spacing: 8) {
-                Image(systemName: "externaldrive.fill")
-                    .font(.system(size: 13))
-                    .foregroundStyle(LiquidGlassPalette.cyanAccent)
+            VStack(spacing: compactMode ? 6 : 0) {
+                if compactMode {
+                    HStack(spacing: 6) {
+                        Image(systemName: "externaldrive.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(LiquidGlassPalette.cyanAccent)
 
-                Text(currentFolderPath.isEmpty ? "MyDrive/ComfyUI_Data" : "MyDrive/ComfyUI_Data/\(currentFolderPath)")
-                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(LiquidGlassPalette.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                        Text(currentFolderPath.isEmpty ? "MyDrive/ComfyUI_Data" : "MyDrive/.../\(currentFolderPath)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(LiquidGlassPalette.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.head)
 
-                Spacer()
+                        Spacer()
 
-                FLXTextField(AppStrings.text(.driveSearchPlaceholder, language: language), text: $searchQuery)
-                    .frame(width: 170)
-                    .onSubmit {
-                        runSearch()
-                    }
-                    .onChange(of: searchQuery) { _, next in
-                        if next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            searchResults = nil
-                        }
+                        refreshButton
                     }
 
-                FLXButton(
-                    AppStrings.text(.driveUploadFilesButton, language: language),
-                    systemImage: "doc.badge.plus",
-                    variant: .secondary
-                ) {
-                    pickAndUpload(chooseDirectories: false)
-                }
-                .controlSize(.small)
+                    HStack(spacing: 6) {
+                        FLXTextField(AppStrings.text(.driveSearchPlaceholder, language: language), text: $searchQuery)
+                            .onSubmit { runSearch() }
+                            .onChange(of: searchQuery) { _, next in
+                                if next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    searchResults = nil
+                                }
+                            }
 
-                FLXButton(
-                    AppStrings.text(.driveUploadFolderButton, language: language),
-                    systemImage: "folder.badge.plus",
-                    variant: .secondary
-                ) {
-                    pickAndUpload(chooseDirectories: true)
-                }
-                .controlSize(.small)
-
-                FLXButton(
-                    AppStrings.text(.driveNewFolderButton, language: language),
-                    systemImage: "plus",
-                    variant: .outline
-                ) {
-                    newFolderName = ""
-                    isShowingNewFolderPrompt = true
-                }
-                .controlSize(.small)
-
-                FLXButton(variant: .outline) {
-                    Task {
-                        searchResults = nil
-                        _ = try? await driveService.listDirectory(relPath: currentFolderPath, forceRefresh: true)
+                        actionButtonGroup
                     }
-                } label: {
-                    if driveService.isLoadingDirectory {
-                        FLXProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: "arrow.clockwise")
+                } else {
+                    HStack(spacing: 8) {
+                        Image(systemName: "externaldrive.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(LiquidGlassPalette.cyanAccent)
+
+                        Text(currentFolderPath.isEmpty ? "MyDrive/ComfyUI_Data" : "MyDrive/ComfyUI_Data/\(currentFolderPath)")
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(LiquidGlassPalette.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+
+                        Spacer()
+
+                        FLXTextField(AppStrings.text(.driveSearchPlaceholder, language: language), text: $searchQuery)
+                            .frame(width: 160)
+                            .onSubmit { runSearch() }
+                            .onChange(of: searchQuery) { _, next in
+                                if next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    searchResults = nil
+                                }
+                            }
+
+                        actionButtonGroup
+                        refreshButton
                     }
                 }
-                .controlSize(.small)
-                .help(AppStrings.text(.driveRefreshButton, language: language))
             }
         }
-        .flxCardStyle(FLXComfyCardStyle(padding: 10))
+        .flxCardStyle(FLXComfyCardStyle(padding: compactMode ? 8 : 10))
+    }
+
+    @ViewBuilder
+    private func compactToolbarButton(
+        title: String,
+        systemImage: String,
+        variant: FLXButtonVariant,
+        action: @escaping () -> Void
+    ) -> some View {
+        if compactMode {
+            FLXButton(variant: variant, action: action) {
+                Image(systemName: systemImage)
+            }
+            .controlSize(.small)
+            .help(title)
+        } else {
+            FLXButton(title, systemImage: systemImage, variant: variant, action: action)
+                .controlSize(.small)
+                .help(title)
+        }
+    }
+
+    @ViewBuilder
+    private var actionButtonGroup: some View {
+        compactToolbarButton(
+            title: AppStrings.text(.driveUploadFilesButton, language: language),
+            systemImage: "doc.badge.plus",
+            variant: .secondary
+        ) {
+            pickAndUpload(chooseDirectories: false)
+        }
+
+        compactToolbarButton(
+            title: AppStrings.text(.driveUploadFolderButton, language: language),
+            systemImage: "folder.badge.plus",
+            variant: .secondary
+        ) {
+            pickAndUpload(chooseDirectories: true)
+        }
+
+        compactToolbarButton(
+            title: AppStrings.text(.driveNewFileButton, language: language),
+            systemImage: "doc.plaintext",
+            variant: .outline
+        ) {
+            openNewFilePrompt(in: activeTargetDirectory)
+        }
+
+        compactToolbarButton(
+            title: AppStrings.text(.driveNewFolderButton, language: language),
+            systemImage: "plus",
+            variant: .outline
+        ) {
+            newFolderParentPath = activeTargetDirectory
+            newFolderName = ""
+            isShowingNewFolderPrompt = true
+        }
+
+        compactToolbarButton(
+            title: AppStrings.text(.driveSelectModeButton, language: language),
+            systemImage: isMultiSelectActive ? "checklist.checked" : "checklist",
+            variant: isMultiSelectActive ? .primary : .outline
+        ) {
+            isMultiSelectActive.toggle()
+            if !isMultiSelectActive {
+                selectedRelPaths.removeAll()
+            }
+        }
+    }
+
+    private var refreshButton: some View {
+        FLXButton(variant: .outline) {
+            Task {
+                searchResults = nil
+                _ = try? await driveService.listDirectory(relPath: currentFolderPath, forceRefresh: true)
+            }
+        } label: {
+            if driveService.isLoadingDirectory {
+                FLXProgressView().controlSize(.mini)
+            } else {
+                Image(systemName: "arrow.clockwise")
+            }
+        }
+        .controlSize(.small)
+        .help(AppStrings.text(.driveRefreshButton, language: language))
+    }
+
+    private var activeTargetDirectory: String {
+        if let selectedNode {
+            return selectedNode.isDir ? selectedNode.relPath : selectedNode.parentRelPath
+        }
+        return currentFolderPath
     }
 
     private var quickJumpBar: some View {
-        let shortcuts: [(String, String)] = [
-            ("Root", ""),
-            ("models/loras", "models/loras"),
-            ("training/datasets", "training/datasets"),
-            ("output", "output"),
-            ("workflows", "user/default/workflows")
-        ]
+        let shortcuts: [(String, String)] = isTrainingMode
+            ? [
+                ("datasets", "training/datasets"),
+                ("configs", "training/configs"),
+                ("loras", "models/loras"),
+                ("runs", "training/runs"),
+                ("Root", "")
+            ]
+            : [
+                ("Root", ""),
+                ("models/loras", "models/loras"),
+                ("datasets", "training/datasets"),
+                ("configs", "training/configs"),
+                ("output", "output"),
+                ("workflows", "user/default/workflows")
+            ]
 
-        return HStack(spacing: 6) {
-            ForEach(shortcuts, id: \.1) { title, path in
-                let isActive = currentFolderPath == path
-                FLXButton(title, variant: isActive ? .primary : .secondary) {
-                    jumpToFolder(path)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(shortcuts, id: \.1) { title, path in
+                    let isActive = currentFolderPath == path
+                    FLXButton(title, variant: isActive ? .primary : .secondary) {
+                        jumpToFolder(path)
+                    }
+                    .controlSize(.small)
                 }
-                .controlSize(.small)
-            }
 
-            Spacer()
-
-            if let disk = driveService.diskStats {
-                Text("Drive free: \(LiquidGlassFormatters.formatGB(disk.driveFreeBytes)) · NVMe free: \(LiquidGlassFormatters.formatGB(disk.nvmeFreeBytes))")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(LiquidGlassPalette.textSecondary)
+                if !compactMode, let disk = driveService.diskStats {
+                    Spacer(minLength: 12)
+                    Text("Drive free: \(LiquidGlassFormatters.formatGB(disk.driveFreeBytes)) · NVMe free: \(LiquidGlassFormatters.formatGB(disk.nvmeFreeBytes))")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(LiquidGlassPalette.textSecondary)
+                }
             }
         }
     }
@@ -301,7 +534,7 @@ struct DriveExplorerView: View {
                         }
                     }
                 }
-                .padding(8)
+                .padding(6)
             }
         }
         .flxCardStyle(FLXComfyCardStyle(
@@ -316,11 +549,32 @@ struct DriveExplorerView: View {
     private func treeRow(node: DriveNode, depth: Int) -> AnyView {
         let isExpanded = expandedPaths.contains(node.relPath)
         let isSelected = selectedNode?.relPath == node.relPath
+        let isHoveredOrSelected = hoveredRelPath == node.relPath || isSelected
+        let isRowDropTargeted = dropTargetPath == node.relPath
         let childEntries = driveService.childrenByPath[node.relPath] ?? []
 
         return AnyView(
             VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
+                    if isMultiSelectActive {
+                        if !node.isProtected {
+                            Button {
+                                if selectedRelPaths.contains(node.relPath) {
+                                    selectedRelPaths.remove(node.relPath)
+                                } else {
+                                    selectedRelPaths.insert(node.relPath)
+                                }
+                            } label: {
+                                Image(systemName: selectedRelPaths.contains(node.relPath) ? "checkmark.square.fill" : "square")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(selectedRelPaths.contains(node.relPath) ? LiquidGlassPalette.cyanAccent : LiquidGlassPalette.textSecondary)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Spacer().frame(width: 14)
+                        }
+                    }
+
                     if node.isDir {
                         Button {
                             toggleExpand(node)
@@ -336,39 +590,69 @@ struct DriveExplorerView: View {
                     }
 
                     Image(systemName: node.kind.systemImage)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 12))
                         .foregroundStyle(node.isDir ? LiquidGlassPalette.cyanAccent : LiquidGlassPalette.textSecondary)
 
                     Text(node.name)
-                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                         .foregroundStyle(LiquidGlassPalette.textPrimary)
                         .lineLimit(1)
                         .truncationMode(.middle)
 
                     Spacer(minLength: 4)
 
-                    if node.isProtected {
-                        FLXBadge(AppStrings.text(.driveProtectedBadge, language: language), variant: .secondary)
-                    }
-
-                    if !node.isDir {
-                        Text(formatByteCount(node.sizeBytes))
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(LiquidGlassPalette.textTertiary)
+                    if isHoveredOrSelected && !isMultiSelectActive {
+                        inlineRowQuickActions(for: node)
+                    } else {
+                        if node.isProtected && !compactMode {
+                            FLXBadge(AppStrings.text(.driveProtectedBadge, language: language), variant: .secondary)
+                        }
+                        if !node.isDir {
+                            Text(formatByteCount(node.sizeBytes))
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(LiquidGlassPalette.textTertiary)
+                        }
                     }
                 }
-                .padding(.leading, CGFloat(depth) * 16 + 6)
+                .padding(.leading, CGFloat(depth) * 14 + 6)
                 .padding(.trailing, 8)
                 .padding(.vertical, 5)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isSelected ? LiquidGlassPalette.cyanAccent.opacity(0.14) : Color.clear)
+                        .fill(
+                            isRowDropTargeted
+                                ? LiquidGlassPalette.emeraldAccent.opacity(0.22)
+                                : (isSelected ? LiquidGlassPalette.cyanAccent.opacity(0.14) : Color.clear)
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(isRowDropTargeted ? LiquidGlassPalette.emeraldAccent : Color.clear, lineWidth: 1)
                 )
                 .contentShape(Rectangle())
+                .onHover { hovering in
+                    if hovering {
+                        hoveredRelPath = node.relPath
+                    } else if hoveredRelPath == node.relPath {
+                        hoveredRelPath = nil
+                    }
+                }
                 .onTapGesture {
                     selectNode(node)
                 }
-                .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                .onDrop(
+                    of: [.fileURL],
+                    isTargeted: Binding(
+                        get: { dropTargetPath == node.relPath },
+                        set: { targeted in
+                            if targeted {
+                                dropTargetPath = node.relPath
+                            } else if dropTargetPath == node.relPath {
+                                dropTargetPath = nil
+                            }
+                        }
+                    )
+                ) { providers in
                     let targetDir = node.isDir ? node.relPath : node.parentRelPath
                     return handleDrop(providers: providers, destRelDir: targetDir)
                 }
@@ -386,20 +670,89 @@ struct DriveExplorerView: View {
     }
 
     @ViewBuilder
+    private func inlineRowQuickActions(for node: DriveNode) -> some View {
+        HStack(spacing: 4) {
+            if node.isDir {
+                rowIconButton(systemImage: "doc.badge.plus", help: AppStrings.text(.driveUploadFilesButton, language: language)) {
+                    pickAndUpload(chooseDirectories: false, explicitDestination: node.relPath)
+                }
+                rowIconButton(systemImage: "doc.plaintext", help: AppStrings.text(.driveNewFileButton, language: language)) {
+                    openNewFilePrompt(in: node.relPath)
+                }
+                rowIconButton(systemImage: "folder.badge.plus", help: AppStrings.text(.driveNewFolderButton, language: language)) {
+                    newFolderParentPath = node.relPath
+                    newFolderName = ""
+                    isShowingNewFolderPrompt = true
+                }
+            } else if node.kind == .image || node.kind == .video || node.kind == .audio {
+                rowIconButton(systemImage: "text.bubble", help: AppStrings.text(.driveCreateCaptionButton, language: language)) {
+                    openOrCreateCompanionCaption(for: node)
+                }
+            }
+
+            if !node.isProtected {
+                rowIconButton(systemImage: "trash", tint: LiquidGlassPalette.redAccent, help: AppStrings.text(.driveDeleteButton, language: language)) {
+                    nodeToDelete = node
+                }
+            }
+        }
+    }
+
+    private func rowIconButton(
+        systemImage: String,
+        tint: Color = LiquidGlassPalette.textSecondary,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 20, height: 20)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    @ViewBuilder
     private func nodeContextMenu(for node: DriveNode) -> some View {
-        if !node.isDir {
+        if node.isDir {
+            Button(AppStrings.text(.driveUploadFilesButton, language: language)) {
+                pickAndUpload(chooseDirectories: false, explicitDestination: node.relPath)
+            }
+            Button(AppStrings.text(.driveNewFileButton, language: language)) {
+                openNewFilePrompt(in: node.relPath)
+            }
+            Button(AppStrings.text(.driveNewFolderButton, language: language)) {
+                newFolderParentPath = node.relPath
+                newFolderName = ""
+                isShowingNewFolderPrompt = true
+            }
+        } else {
+            if node.kind == .image || node.kind == .video || node.kind == .audio {
+                Button(AppStrings.text(.driveCreateCaptionButton, language: language)) {
+                    openOrCreateCompanionCaption(for: node)
+                }
+            }
             Button(AppStrings.text(.driveDownloadButton, language: language)) {
                 downloadNode(node)
             }
         }
+
         Button(AppStrings.text(.driveCopyPathButton, language: language)) {
             copyColabPath(for: node)
         }
+
         if !node.isProtected {
             Divider()
             Button(AppStrings.text(.driveRenameButton, language: language)) {
                 renameDraft = node.name
                 nodeToRename = node
+            }
+            Button(AppStrings.text(.driveMoveButton, language: language)) {
+                moveDestDraft = node.parentRelPath
+                nodeToMove = node
             }
             Button(AppStrings.text(.driveDeleteButton, language: language), role: .destructive) {
                 nodeToDelete = node
@@ -410,99 +763,127 @@ struct DriveExplorerView: View {
     private var inspectorPane: some View {
         FLXCard {
             if let node = selectedNode {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 8) {
-                        Image(systemName: node.kind.systemImage)
-                            .font(.system(size: 16))
-                            .foregroundStyle(LiquidGlassPalette.cyanAccent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(node.name)
-                                .flxFont(.headline, weight: .semibold)
-                                .foregroundStyle(LiquidGlassPalette.textPrimary)
-                                .lineLimit(2)
-                            Text("\(driveRootPath)/\(node.relPath)")
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(LiquidGlassPalette.textTertiary)
-                                .textSelection(.enabled)
-                                .lineLimit(2)
-                        }
-                        Spacer()
-                    }
-
-                    HStack(spacing: 6) {
-                        if !node.isDir {
-                            FLXButton(
-                                AppStrings.text(.driveDownloadButton, language: language),
-                                systemImage: "arrow.down.circle",
-                                variant: .secondary
-                            ) {
-                                downloadNode(node)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            Image(systemName: node.kind.systemImage)
+                                .font(.system(size: 15))
+                                .foregroundStyle(LiquidGlassPalette.cyanAccent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(node.name)
+                                    .flxFont(.headline, weight: .semibold)
+                                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+                                    .lineLimit(2)
+                                Text("\(driveRootPath)/\(node.relPath)")
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(LiquidGlassPalette.textTertiary)
+                                    .textSelection(.enabled)
+                                    .lineLimit(2)
                             }
-                            .controlSize(.small)
+                            Spacer()
                         }
 
-                        FLXButton(
-                            AppStrings.text(.driveCopyPathButton, language: language),
-                            systemImage: "doc.on.doc",
-                            variant: .outline
-                        ) {
-                            copyColabPath(for: node)
-                        }
-                        .controlSize(.small)
+                        FlowActionRow {
+                            if node.isDir {
+                                FLXButton(
+                                    AppStrings.text(.driveNewFileButton, language: language),
+                                    systemImage: "doc.plaintext",
+                                    variant: .secondary
+                                ) {
+                                    openNewFilePrompt(in: node.relPath)
+                                }
+                                .controlSize(.small)
+                            } else {
+                                if node.kind == .image || node.kind == .video || node.kind == .audio {
+                                    FLXButton(
+                                        AppStrings.text(.driveCreateCaptionButton, language: language),
+                                        systemImage: "text.bubble",
+                                        variant: .primary
+                                    ) {
+                                        openOrCreateCompanionCaption(for: node)
+                                    }
+                                    .controlSize(.small)
+                                }
+                                FLXButton(
+                                    AppStrings.text(.driveDownloadButton, language: language),
+                                    systemImage: "arrow.down.circle",
+                                    variant: .secondary
+                                ) {
+                                    downloadNode(node)
+                                }
+                                .controlSize(.small)
+                            }
 
-                        if !node.isProtected {
                             FLXButton(
-                                AppStrings.text(.driveRenameButton, language: language),
+                                AppStrings.text(.driveCopyPathButton, language: language),
+                                systemImage: "doc.on.doc",
                                 variant: .outline
                             ) {
-                                renameDraft = node.name
-                                nodeToRename = node
+                                copyColabPath(for: node)
                             }
                             .controlSize(.small)
 
+                            if !node.isProtected {
+                                FLXButton(
+                                    AppStrings.text(.driveRenameButton, language: language),
+                                    variant: .outline
+                                ) {
+                                    renameDraft = node.name
+                                    nodeToRename = node
+                                }
+                                .controlSize(.small)
+
+                                FLXButton(
+                                    AppStrings.text(.driveMoveButton, language: language),
+                                    variant: .outline
+                                ) {
+                                    moveDestDraft = node.parentRelPath
+                                    nodeToMove = node
+                                }
+                                .controlSize(.small)
+
+                                FLXButton(
+                                    AppStrings.text(.driveDeleteButton, language: language),
+                                    role: .destructive,
+                                    variant: .outline
+                                ) {
+                                    nodeToDelete = node
+                                }
+                                .controlSize(.small)
+                            }
+                        }
+
+                        if node.isDir,
+                           let onSelectAsTrainingDataset,
+                           node.relPath.hasPrefix("training/datasets") {
                             FLXButton(
-                                AppStrings.text(.driveDeleteButton, language: language),
-                                role: .destructive,
-                                variant: .outline
+                                AppStrings.text(.driveUseAsDatasetButton, language: language),
+                                systemImage: "sparkles",
+                                variant: .primary
                             ) {
-                                nodeToDelete = node
+                                onSelectAsTrainingDataset(node.relPath)
                             }
                             .controlSize(.small)
                         }
+
+                        Divider().overlay(LiquidGlassPalette.borderSubtle)
+
+                        previewBody(for: node)
                     }
-
-                    if node.isDir,
-                       let onSelectAsTrainingDataset,
-                       node.relPath.hasPrefix("training/datasets") {
-                        FLXButton(
-                            AppStrings.text(.driveUseAsDatasetButton, language: language),
-                            systemImage: "sparkles",
-                            variant: .primary
-                        ) {
-                            onSelectAsTrainingDataset(node.relPath)
-                        }
-                        .controlSize(.small)
-                    }
-
-                    Divider().overlay(LiquidGlassPalette.borderSubtle)
-
-                    previewBody(for: node)
-
-                    Spacer(minLength: 0)
+                    .padding(10)
                 }
-                .padding(12)
             } else {
                 VStack(spacing: 8) {
                     Image(systemName: "sidebar.right")
-                        .font(.system(size: 24))
+                        .font(.system(size: 22))
                         .foregroundStyle(LiquidGlassPalette.textTertiary)
                     Text(AppStrings.text(.driveEmptyFolderHint, language: language))
-                        .font(.system(size: 12))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(LiquidGlassPalette.textSecondary)
                         .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(20)
+                .padding(16)
             }
         }
         .flxCardStyle(FLXComfyCardStyle(padding: 4))
@@ -529,7 +910,7 @@ struct DriveExplorerView: View {
                     Image(nsImage: nsImage)
                         .resizable()
                         .scaledToFit()
-                        .frame(maxHeight: 320)
+                        .frame(maxHeight: compactMode ? 200 : 320)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             case .text:
@@ -539,7 +920,7 @@ struct DriveExplorerView: View {
                         .scrollContentBackground(.hidden)
                         .padding(8)
                         .background(LiquidGlassPalette.consoleBackground, in: RoundedRectangle(cornerRadius: 8))
-                        .frame(minHeight: 200, maxHeight: 340)
+                        .frame(minHeight: compactMode ? 120 : 200, maxHeight: compactMode ? 220 : 340)
 
                     HStack {
                         Text(formatByteCount(preview.sizeBytes))
@@ -557,6 +938,7 @@ struct DriveExplorerView: View {
                                 do {
                                     try await driveService.saveTextFile(relPath: node.relPath, content: editableText)
                                     originalText = editableText
+                                    actionFeedback = "Saved \(node.name)"
                                 } catch {
                                     actionFeedback = error.localizedDescription
                                 }
@@ -581,7 +963,7 @@ struct DriveExplorerView: View {
                 case .uploading(let name, let bytes):
                     FLXProgressView().controlSize(.small)
                     Text("Uploading \(name) (\(formatByteCount(bytes)))...")
-                        .font(.system(size: 12))
+                        .font(.system(size: 11.5))
                     Spacer()
                     FLXButton(AppStrings.text(.cancelButton, language: language), variant: .outline) {
                         driveService.cancelActiveTransfer()
@@ -590,7 +972,7 @@ struct DriveExplorerView: View {
                 case .downloading(let name, let bytes):
                     FLXProgressView().controlSize(.small)
                     Text("Downloading \(name) (\(formatByteCount(bytes)))...")
-                        .font(.system(size: 12))
+                        .font(.system(size: 11.5))
                     Spacer()
                     FLXButton(AppStrings.text(.cancelButton, language: language), variant: .outline) {
                         driveService.cancelActiveTransfer()
@@ -600,26 +982,96 @@ struct DriveExplorerView: View {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(LiquidGlassPalette.emeraldAccent)
                     Text(msg)
-                        .font(.system(size: 12))
+                        .font(.system(size: 11.5))
                     Spacer()
                 case .failed(let msg):
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(LiquidGlassPalette.redAccent)
                     Text(msg)
-                        .font(.system(size: 12))
+                        .font(.system(size: 11.5))
                     Spacer()
                 case .idle:
                     if let msg = actionFeedback ?? driveService.lastError {
                         Image(systemName: "info.circle")
                             .foregroundStyle(LiquidGlassPalette.amberAccent)
                         Text(msg)
-                            .font(.system(size: 12))
+                            .font(.system(size: 11.5))
                         Spacer()
                     }
                 }
             }
         }
-        .flxCardStyle(FLXComfyCardStyle(padding: 10))
+        .flxCardStyle(FLXComfyCardStyle(padding: 8))
+    }
+
+    private func openNewFilePrompt(in parentDir: String) {
+        newFileParentPath = parentDir
+        newFileName = isTrainingMode ? "caption.txt" : "notes.txt"
+        isShowingNewFilePrompt = true
+    }
+
+    private func createAndOpenTextFile(in parentDir: String, filename: String, initialContent: String) {
+        Task {
+            do {
+                let rel = try await driveService.createTextFile(
+                    in: parentDir,
+                    filename: filename,
+                    content: initialContent
+                )
+                expandedPaths.insert(parentDir)
+                if let entries = driveService.childrenByPath[parentDir],
+                   let created = entries.first(where: { $0.relPath == rel }) {
+                    selectNode(created)
+                }
+            } catch {
+                actionFeedback = error.localizedDescription
+            }
+        }
+    }
+
+    private func openOrCreateCompanionCaption(for node: DriveNode) {
+        let stem = (node.name as NSString).deletingPathExtension
+        let captionFilename = "\(stem).txt"
+        let parentDir = node.parentRelPath
+        let captionRelPath = parentDir.isEmpty ? captionFilename : "\(parentDir)/\(captionFilename)"
+
+        if let entries = driveService.childrenByPath[parentDir],
+           let existing = entries.first(where: { $0.relPath == captionRelPath }) {
+            selectNode(existing)
+            return
+        }
+
+        let seed = defaultTriggerWord.trimmingCharacters(in: .whitespacesAndNewlines)
+        createAndOpenTextFile(in: parentDir, filename: captionFilename, initialContent: seed)
+    }
+
+    private func performBatchDelete() {
+        let rels = Array(selectedRelPaths)
+        var items: [(relPath: String, isDir: Bool)] = []
+        let allCachedNodes = driveService.childrenByPath.values.flatMap { $0 }
+        for rel in rels {
+            if let found = allCachedNodes.first(where: { $0.relPath == rel }) {
+                if !found.isProtected {
+                    items.append((relPath: found.relPath, isDir: found.isDir))
+                }
+            }
+        }
+        guard !items.isEmpty else { return }
+
+        Task {
+            do {
+                let removed = try await driveService.deleteMultiple(items)
+                selectedRelPaths.removeAll()
+                isMultiSelectActive = false
+                if let sel = selectedNode, items.contains(where: { $0.relPath == sel.relPath }) {
+                    selectedNode = nil
+                    previewPayload = nil
+                }
+                actionFeedback = "Deleted \(removed) item(s)"
+            } catch {
+                actionFeedback = error.localizedDescription
+            }
+        }
     }
 
     private func selectNode(_ node: DriveNode) {
@@ -661,15 +1113,20 @@ struct DriveExplorerView: View {
     private func jumpToFolder(_ path: String) {
         searchResults = nil
         currentFolderPath = path
+        expandedPaths.insert("")
+        var ancestors: [String] = [""]
         if !path.isEmpty {
             var accum = ""
             for part in path.split(separator: "/") {
                 accum = accum.isEmpty ? String(part) : "\(accum)/\(part)"
                 expandedPaths.insert(accum)
+                ancestors.append(accum)
             }
         }
         Task {
-            _ = try? await driveService.listDirectory(relPath: path, forceRefresh: true)
+            for folder in ancestors {
+                _ = try? await driveService.listDirectory(relPath: folder, forceRefresh: true)
+            }
         }
     }
 
@@ -686,7 +1143,7 @@ struct DriveExplorerView: View {
         }
     }
 
-    private func pickAndUpload(chooseDirectories: Bool) {
+    private func pickAndUpload(chooseDirectories: Bool, explicitDestination: String? = nil) {
         let panel = NSOpenPanel()
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.canChooseFiles = !chooseDirectories
@@ -695,7 +1152,7 @@ struct DriveExplorerView: View {
         panel.begin { response in
             guard response == .OK, !panel.urls.isEmpty else { return }
             let urls = panel.urls
-            let target = (selectedNode?.isDir == true ? selectedNode?.relPath : nil) ?? currentFolderPath
+            let target = explicitDestination ?? activeTargetDirectory
             Task {
                 _ = try? await driveService.uploadLocalURLs(urls, to: target)
             }
@@ -755,5 +1212,17 @@ struct DriveExplorerView: View {
 
     private func formatByteCount(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+}
+
+private struct FlowActionRow<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                content()
+            }
+        }
     }
 }

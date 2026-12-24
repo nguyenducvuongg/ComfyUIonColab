@@ -113,6 +113,360 @@ def update_training_status(
     return payload
 
 
+MODEL_PRESET_REGISTRY = {
+    "krea2": {
+        "repo": "krea/Krea-2-Raw",
+        "arch": "krea2",
+        "modality": "image",
+        "resolutions": [512, 768, 1024],
+    },
+    "flux2": {
+        "repo": "black-forest-labs/FLUX.2-dev",
+        "arch": "flux2",
+        "modality": "image",
+        "resolutions": [512, 768, 1024],
+    },
+    "flux": {
+        "repo": "black-forest-labs/FLUX.1-dev",
+        "arch": "flux",
+        "modality": "image",
+        "resolutions": [512, 768, 1024],
+    },
+    "zimage": {
+        "repo": "Tongyi-MAI/Z-Image",
+        "arch": "zimage",
+        "modality": "image",
+        "resolutions": [512, 768, 1024],
+    },
+    "qwen_image": {
+        "repo": "Qwen/Qwen-Image",
+        "arch": "qwen_image",
+        "modality": "image",
+        "resolutions": [512, 768, 1024],
+    },
+    "sdxl": {
+        "repo": "stabilityai/stable-diffusion-xl-base-1.0",
+        "arch": "sdxl",
+        "modality": "image",
+        "resolutions": [768, 1024],
+    },
+    "pony_illustrious": {
+        "repo": "AstraliteHeart/pony-diffusion-v6-xl",
+        "arch": "sdxl",
+        "modality": "image",
+        "resolutions": [768, 1024],
+    },
+    "sd15": {
+        "repo": "runwayml/stable-diffusion-v1-5",
+        "arch": "sd15",
+        "modality": "image",
+        "resolutions": [512, 640],
+    },
+    "minimax_h3": {
+        "repo": "MiniMaxAI/MiniMax-H3",
+        "arch": "minimax_h3",
+        "modality": "video",
+        "resolutions": [512, 768],
+        "num_frames": 39,
+        "fps": 24,
+    },
+    "ltx2": {
+        "repo": "Lightricks/LTX-2",
+        "arch": "ltx2",
+        "modality": "video",
+        "resolutions": [512, 768],
+        "num_frames": 49,
+        "fps": 24,
+    },
+    "wan_video": {
+        "repo": "Wan-AI/Wan2.1-T2V-14B-Diffusers",
+        "arch": "wan21",
+        "modality": "video",
+        "resolutions": [512, 768],
+        "num_frames": 49,
+        "fps": 24,
+    },
+    "sd35_ltx": {
+        "repo": "stabilityai/stable-diffusion-3.5-large",
+        "arch": "sd35",
+        "modality": "video",
+        "resolutions": [512, 768, 1024],
+        "num_frames": 25,
+        "fps": 24,
+    },
+    "ace_step_15": {
+        "repo": "ACE-Step/Ace-Step1.5",
+        "arch": "acestep15",
+        "modality": "audio_music",
+        "sample_rate": 48000,
+    },
+    "ace_step_15_xl": {
+        "repo": "ACE-Step/acestep-v15-xl-base",
+        "arch": "acestep15_xl",
+        "modality": "audio_music",
+        "sample_rate": 48000,
+    },
+    "music_song_custom": {
+        "repo": "ACE-Step/Ace-Step1.5",
+        "arch": "acestep15",
+        "modality": "audio_music",
+        "sample_rate": 48000,
+    },
+}
+
+OBJECTIVE_PRESET_TUNING = {
+    "face_portrait": {
+        "rank": 16,
+        "alpha": 16,
+        "lr": 1e-4,
+        "steps": 1000,
+        "caption_dropout": 0.0,
+        "flip_aug": False,
+        "noise_offset": 0.0,
+        "min_snr_gamma": 5.0,
+        "debiased_loss": False,
+        "keep_tokens": 1,
+        "timestep_type": "sigmoid",
+        "resolution_override": [768, 1024],
+    },
+    "character_consistency": {
+        "rank": 16,
+        "alpha": 16,
+        "lr": 1e-4,
+        "steps": 1400,
+        "caption_dropout": 0.03,
+        "flip_aug": False,
+        "noise_offset": 0.0,
+        "min_snr_gamma": 5.0,
+        "debiased_loss": False,
+        "keep_tokens": 1,
+        "timestep_type": "sigmoid",
+    },
+    "art_style": {
+        "rank": 32,
+        "alpha": 16,
+        "lr": 8e-5,
+        "steps": 1800,
+        "caption_dropout": 0.05,
+        "flip_aug": True,
+        "noise_offset": 0.02,
+        "min_snr_gamma": 5.0,
+        "debiased_loss": False,
+        "keep_tokens": 1,
+        "timestep_type": "sigmoid",
+        "resolution_override": [1024],
+    },
+    "body_anatomy": {
+        "rank": 24,
+        "alpha": 16,
+        "lr": 8e-5,
+        "steps": 1600,
+        "caption_dropout": 0.03,
+        "flip_aug": False,
+        "noise_offset": 0.02,
+        "min_snr_gamma": 5.0,
+        "debiased_loss": False,
+        "keep_tokens": 1,
+        "timestep_type": "sigmoid",
+        "resolution_override": [768, 1024],
+    },
+    "realistic_skin_detail": {
+        "rank": 32,
+        "alpha": 32,
+        "lr": 5e-5,
+        "steps": 1800,
+        "caption_dropout": 0.0,
+        "flip_aug": False,
+        "noise_offset": 0.03,
+        "min_snr_gamma": 5.0,
+        "debiased_loss": True,
+        "keep_tokens": 1,
+        "timestep_type": "weighted",
+        "resolution_override": [1024, 1280],
+    },
+    "product_object": {
+        "rank": 16,
+        "alpha": 16,
+        "lr": 1e-4,
+        "steps": 1200,
+        "caption_dropout": 0.0,
+        "flip_aug": False,
+        "noise_offset": 0.0,
+        "min_snr_gamma": 5.0,
+        "debiased_loss": False,
+        "keep_tokens": 1,
+        "timestep_type": "sigmoid",
+    },
+    "video_motion": {
+        "rank": 16,
+        "alpha": 16,
+        "lr": 1e-4,
+        "steps": 1200,
+        "caption_dropout": 0.02,
+        "flip_aug": False,
+        "noise_offset": 0.0,
+        "min_snr_gamma": 5.0,
+        "debiased_loss": False,
+        "keep_tokens": 1,
+        "timestep_type": "shift",
+    },
+    "music_vocal_style": {
+        "rank": 16,
+        "alpha": 16,
+        "lr": 1e-4,
+        "steps": 1200,
+        "caption_dropout": 0.0,
+        "flip_aug": False,
+        "noise_offset": 0.0,
+        "min_snr_gamma": 5.0,
+        "debiased_loss": False,
+        "keep_tokens": 1,
+        "timestep_type": "sigmoid",
+    },
+    "music_genre_instrument": {
+        "rank": 32,
+        "alpha": 16,
+        "lr": 8e-5,
+        "steps": 1500,
+        "caption_dropout": 0.05,
+        "flip_aug": False,
+        "noise_offset": 0.0,
+        "min_snr_gamma": 5.0,
+        "debiased_loss": False,
+        "keep_tokens": 1,
+        "timestep_type": "sigmoid",
+    },
+}
+
+
+def generate_training_preset(
+    drive_data_dir=DEFAULT_DRIVE_DATA_DIR,
+    engine="ai_toolkit",
+    model_family="flux",
+    objective="character_consistency",
+    dataset_rel_path="training/datasets",
+    trigger_word="",
+):
+    """Tạo tệp preset cấu hình theo dòng model & mục tiêu train thực tế (krea2, minimax_h3, ace_step_15...)."""
+    m_key = str(model_family or "flux").strip().lower()
+    if m_key not in MODEL_PRESET_REGISTRY:
+        m_key = "flux"
+    o_key = str(objective or "character_consistency").strip().lower()
+    if o_key not in OBJECTIVE_PRESET_TUNING:
+        o_key = "character_consistency"
+    norm_engine = str(engine or "ai_toolkit").strip().lower()
+
+    model_spec = MODEL_PRESET_REGISTRY[m_key]
+    tuning = OBJECTIVE_PRESET_TUNING[o_key]
+
+    rel_ds = str(dataset_rel_path or "training/datasets").replace("\\", "/").strip().strip("/") or "training/datasets"
+    dataset_abs = os.path.join(drive_data_dir, *rel_ds.split("/"))
+    os.makedirs(dataset_abs, exist_ok=True)
+    trig = str(trigger_word or "").strip()
+
+    if norm_engine == "kohya_ss":
+        cfg_dir = os.path.join(drive_data_dir, "training", "configs", "kohya_ss")
+        os.makedirs(cfg_dir, exist_ok=True)
+        out_path = os.path.join(cfg_dir, f"active_preset_{m_key}_{o_key}.json")
+        res_list = tuning.get("resolution_override") or model_spec.get("resolutions") or [768, 1024]
+        max_res = max(res_list)
+        payload = {
+            "pretrained_model_name_or_path": model_spec["repo"],
+            "model_family": m_key,
+            "objective": o_key,
+            "trigger_word": trig,
+            "train_data_dir": dataset_abs,
+            "output_dir": f"{DEFAULT_TRAINING_LOCAL_OUTPUT}/kohya_ss",
+            "output_name": f"{m_key}_{o_key}_lora",
+            "network_module": "networks.lora",
+            "network_dim": int(tuning["rank"]),
+            "network_alpha": int(tuning["alpha"]),
+            "learning_rate": float(tuning["lr"]),
+            "mixed_precision": "bf16",
+            "save_precision": "fp16",
+            "max_train_steps": int(tuning["steps"]),
+            "resolution": f"{max_res},{max_res}",
+            "enable_bucket": True,
+            "flip_aug": bool(tuning["flip_aug"]),
+            "caption_dropout_rate": float(tuning["caption_dropout"]),
+            "keep_tokens": int(tuning["keep_tokens"]),
+            "noise_offset": float(tuning["noise_offset"]),
+            "min_snr_gamma": float(tuning["min_snr_gamma"]),
+            "debiased_estimation_loss": bool(tuning["debiased_loss"]),
+            "sdpa": True,
+        }
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+        return out_path
+
+    cfg_dir = os.path.join(drive_data_dir, "training", "configs", "ai_toolkit")
+    os.makedirs(cfg_dir, exist_ok=True)
+    out_path = os.path.join(cfg_dir, f"active_preset_{m_key}_{o_key}.yaml")
+    run_name = f"{m_key}_{o_key}_lora"
+
+    lines = [
+        "job: extension",
+        "config:",
+        f"  name: {run_name}",
+        "  process:",
+        "    - type: sd_trainer",
+        f"      training_folder: {DEFAULT_TRAINING_LOCAL_OUTPUT}/ai_toolkit",
+        "      network:",
+        "        type: lora",
+        f"        linear: {int(tuning['rank'])}",
+        f"        linear_alpha: {int(tuning['alpha'])}",
+        "      save:",
+        "        dtype: float16",
+        "        save_every: 250",
+        "      datasets:",
+        f"        - folder_path: {dataset_abs}",
+        "          caption_ext: txt",
+        f"          caption_dropout_rate: {tuning['caption_dropout']}",
+    ]
+
+    if trig:
+        lines.append(f"          default_caption: {json.dumps(trig, ensure_ascii=False)}")
+
+    if model_spec["modality"] == "audio_music":
+        lines.extend([
+            "          modality: audio_music",
+            f"          sample_rate: {int(model_spec.get('sample_rate', 48000))}",
+            "          lyrics_exts: ['.txt', '.lrc']",
+        ])
+    elif model_spec["modality"] == "video":
+        res_list = model_spec.get("resolutions") or [512, 768]
+        lines.extend([
+            f"          resolution: {res_list}",
+            f"          num_frames: {int(model_spec.get('num_frames', 39))}",
+            f"          fps: {int(model_spec.get('fps', 24))}",
+        ])
+    else:
+        res_list = tuning.get("resolution_override") or model_spec.get("resolutions") or [512, 768, 1024]
+        lines.append(f"          resolution: {res_list}")
+        if not tuning["flip_aug"]:
+            lines.append("          flip_x: false")
+
+    lines.extend([
+        "      train:",
+        "        batch_size: 1",
+        f"        steps: {int(tuning['steps'])}",
+        f"        lr: {tuning['lr']}",
+        "        dtype: bf16",
+        f"        timestep_type: {tuning['timestep_type']}",
+        f"        noise_offset: {tuning['noise_offset']}",
+        "      model:",
+        f"        name_or_path: {model_spec['repo']}",
+        f"        arch: {model_spec['arch']}",
+        "        quantize: true",
+    ])
+    if model_spec["arch"] == "flux":
+        lines.append("        is_flux: true")
+
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    return out_path
+
+
 def prepare_training_directories(drive_data_dir=DEFAULT_DRIVE_DATA_DIR):
     """Tạo cấu trúc thư mục training hợp nhất trên `MyDrive/ComfyUI_Data/` và sinh preset mẫu."""
     subdirs = [
@@ -170,6 +524,69 @@ def prepare_training_directories(drive_data_dir=DEFAULT_DRIVE_DATA_DIR):
             "      model:\n"
             "        name_or_path: Wan-AI/Wan2.1-T2V-14B-Diffusers\n"
             "        arch: wan21\n"
+            "        quantize: true\n"
+        ),
+        os.path.join(ai_cfg_dir, "krea2_lora_starter.yaml"): (
+            "job: extension\n"
+            "config:\n"
+            "  name: my_krea2_lora_v1\n"
+            "  process:\n"
+            "    - type: sd_trainer\n"
+            f"      training_folder: {DEFAULT_TRAINING_LOCAL_OUTPUT}/ai_toolkit\n"
+            "      datasets:\n"
+            f"        - folder_path: {datasets_path}\n"
+            "          caption_ext: txt\n"
+            "          resolution: [768, 1024]\n"
+            "      train:\n"
+            "        steps: 1000\n"
+            "        lr: 1e-4\n"
+            "        dtype: bf16\n"
+            "      model:\n"
+            "        name_or_path: krea/Krea-2-Raw\n"
+            "        arch: krea2\n"
+            "        quantize: true\n"
+        ),
+        os.path.join(ai_cfg_dir, "minimax_h3_lora_starter.yaml"): (
+            "job: extension\n"
+            "config:\n"
+            "  name: my_minimax_h3_lora_v1\n"
+            "  process:\n"
+            "    - type: sd_trainer\n"
+            f"      training_folder: {DEFAULT_TRAINING_LOCAL_OUTPUT}/ai_toolkit\n"
+            "      datasets:\n"
+            f"        - folder_path: {datasets_path}\n"
+            "          caption_ext: txt\n"
+            "          resolution: [512, 768]\n"
+            "          num_frames: 39\n"
+            "          fps: 24\n"
+            "      train:\n"
+            "        steps: 1200\n"
+            "        lr: 1e-4\n"
+            "        dtype: bf16\n"
+            "      model:\n"
+            "        name_or_path: MiniMaxAI/MiniMax-H3\n"
+            "        arch: minimax_h3\n"
+            "        quantize: true\n"
+        ),
+        os.path.join(ai_cfg_dir, "acestep15_music_lora_starter.yaml"): (
+            "job: extension\n"
+            "config:\n"
+            "  name: my_acestep15_music_lora_v1\n"
+            "  process:\n"
+            "    - type: sd_trainer\n"
+            f"      training_folder: {DEFAULT_TRAINING_LOCAL_OUTPUT}/ai_toolkit\n"
+            "      datasets:\n"
+            f"        - folder_path: {datasets_path}\n"
+            "          caption_ext: txt\n"
+            "          modality: audio_music\n"
+            "          sample_rate: 48000\n"
+            "      train:\n"
+            "        steps: 1200\n"
+            "        lr: 1e-4\n"
+            "        dtype: bf16\n"
+            "      model:\n"
+            "        name_or_path: ACE-Step/Ace-Step1.5\n"
+            "        arch: acestep15\n"
             "        quantize: true\n"
         ),
         os.path.join(kohya_cfg_dir, "sdxl_lora_starter.json"): json.dumps(
@@ -572,6 +989,10 @@ def launch_training_headless(
     detach=True,
     pid_file=DEFAULT_SERVER_PID_FILE,
     log_file=DEFAULT_TRAINING_LOG_FILE,
+    model_family="flux",
+    objective="character_consistency",
+    dataset_rel_path="training/datasets",
+    trigger_word="",
 ):
     """Thiết lập và khởi chạy LoRA Training Studio headless qua SSH."""
     norm_engine = str(engine or "ai_toolkit").strip().lower()
@@ -584,6 +1005,14 @@ def launch_training_headless(
     print("[COMFYCOLAB_STAGE:TRAINING_ENV]", flush=True)
     install_system_dependencies()
     prepare_training_directories(active_dir)
+    generate_training_preset(
+        drive_data_dir=active_dir,
+        engine=norm_engine,
+        model_family=model_family,
+        objective=objective,
+        dataset_rel_path=dataset_rel_path,
+        trigger_word=trigger_word,
+    )
 
     local_out = os.path.join(DEFAULT_TRAINING_LOCAL_OUTPUT, norm_engine)
     os.makedirs(local_out, exist_ok=True)

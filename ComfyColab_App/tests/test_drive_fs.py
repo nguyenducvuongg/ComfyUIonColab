@@ -90,6 +90,15 @@ class TestDriveFS(unittest.TestCase):
         self.assertEqual(txt_prev["kind"], "text")
         self.assertEqual(txt_prev["text"], "ohwx woman portrait")
 
+        write_text_file(
+            self.drive_dir,
+            "training/datasets/char_v1/song01.lrc",
+            b"[00:01.00] Hello music lora\n",
+        )
+        lrc_prev = preview_file(self.drive_dir, "training/datasets/char_v1/song01.lrc")
+        self.assertEqual(lrc_prev["kind"], "text")
+        self.assertIn("Hello music lora", lrc_prev["text"])
+
         img_prev = preview_file(self.drive_dir, "training/datasets/char_v1/img01.png")
         self.assertEqual(img_prev["kind"], "image")
         self.assertTrue(len(img_prev["base64"]) > 10)

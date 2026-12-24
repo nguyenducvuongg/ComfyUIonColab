@@ -42,7 +42,7 @@ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tiff"}
 VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".avi", ".webm"}
 AUDIO_EXTS = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac"}
 TEXT_EXTS = {
-    ".txt", ".json", ".yaml", ".yml", ".toml", ".md", ".log", ".cfg", ".ini", ".csv", ".py", ".sh"
+    ".txt", ".lrc", ".json", ".yaml", ".yml", ".toml", ".md", ".log", ".cfg", ".ini", ".csv", ".py", ".sh"
 }
 ARCHIVE_EXTS = {".zip", ".tar", ".gz", ".zst", ".7z", ".rar"}
 
