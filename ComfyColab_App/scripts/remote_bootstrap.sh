@@ -20,6 +20,8 @@ TRAINING_MODEL_FAMILY="flux"
 TRAINING_OBJECTIVE="character_consistency"
 TRAINING_DATASET="training/datasets"
 TRAINING_TRIGGER=""
+TRAINING_AUTOSTOP="1"
+TRAINING_GRACE="5"
 PERSIST_HF_CACHE="1"
 UPDATE_NODES="1"
 INSTALL_VIDEO_NODES="1"
@@ -53,6 +55,12 @@ while [ "$#" -gt 0 ]; do
     --training-dataset=*) TRAINING_DATASET="${1#*=}"; shift ;;
     --training-trigger) TRAINING_TRIGGER="$2"; shift 2 ;;
     --training-trigger=*) TRAINING_TRIGGER="${1#*=}"; shift ;;
+    --training-autostop)
+      if [ "$#" -ge 2 ] && [[ "$2" != --* ]]; then TRAINING_AUTOSTOP="$2"; shift 2; else TRAINING_AUTOSTOP="1"; shift; fi ;;
+    --training-autostop=*) TRAINING_AUTOSTOP="${1#*=}"; shift ;;
+    --no-training-autostop) TRAINING_AUTOSTOP="0"; shift ;;
+    --training-grace) TRAINING_GRACE="$2"; shift 2 ;;
+    --training-grace=*) TRAINING_GRACE="${1#*=}"; shift ;;
     --persist-hf-cache)
       if [ "$#" -ge 2 ] && [[ "$2" != --* ]]; then PERSIST_HF_CACHE="$2"; shift 2; else PERSIST_HF_CACHE="1"; shift; fi ;;
     --persist-hf-cache=*) PERSIST_HF_CACHE="${1#*=}"; shift ;;
@@ -131,6 +139,92 @@ PY
   fi
 }
 
+emit_training_session_meta_marker() {
+  local marker=""
+  if [ -f "${SESSION_META_FILE}" ]; then
+    marker="$(python3 - "${SESSION_META_FILE}" "${ACTIVE_ENGINE:-${TRAINING_ENGINE}}" "${TRAINING_MODEL_FAMILY}" "${TRAINING_OBJECTIVE}" "${TRAINING_DATASET}" "${TRAINING_TRIGGER}" "${TRAINING_AUTOSTOP}" "${TRAINING_GRACE}" "${PERSIST_HF_CACHE}" <<'PY' 2>/dev/null
+import json, sys
+from urllib.parse import quote
+
+meta_file, f_engine, f_family, f_obj, f_dataset, f_trigger, f_autostop, f_grace, f_persist = sys.argv[1:10]
+try:
+    with open(meta_file, "r", encoding="utf-8") as f:
+        data = json.load(f)
+except Exception:
+    data = {}
+
+mode = str(data.get("mode") or "lora_training")
+engine = str(data.get("engine") or f_engine or "ai_toolkit")
+tc = data.get("training_config") if isinstance(data.get("training_config"), dict) else {}
+
+def to_bool_str(value, default):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    return "1" if str(value).strip().lower() in ("1", "true", "yes", "on") else "0"
+
+parts = [f"mode={mode}", f"engine={engine}"]
+family = tc.get("model_family") or f_family
+objective = tc.get("objective") or f_obj
+dataset = tc.get("dataset_rel_path") if "dataset_rel_path" in tc else f_dataset
+trigger = tc.get("trigger_word") if "trigger_word" in tc else f_trigger
+if family:
+    parts.append(f"model_family={family}")
+if objective:
+    parts.append(f"objective={objective}")
+if dataset is not None:
+    parts.append("dataset=" + quote(str(dataset), safe=""))
+if trigger is not None:
+    parts.append("trigger=" + quote(str(trigger), safe=""))
+grace = tc.get("post_complete_grace_minutes")
+if grace is None or grace == "":
+    grace = f_grace or "5"
+parts.append("autostop=" + to_bool_str(tc.get("auto_stop_on_complete"), to_bool_str(f_autostop, "1")))
+parts.append(f"grace={grace}")
+parts.append("persist_hf=" + to_bool_str(tc.get("persist_hf_cache"), to_bool_str(f_persist, "1")))
+print("[COMFYCOLAB_SESSION_META:" + ";".join(parts) + "]")
+PY
+    )" || marker=""
+  fi
+  if [ -z "${marker}" ]; then
+    marker="[COMFYCOLAB_SESSION_META:mode=lora_training;engine=${ACTIVE_ENGINE:-${TRAINING_ENGINE}}]"
+  fi
+  printf '%s\n' "${marker}"
+}
+
+detect_session_meta_state() {
+  if [ -f "${SESSION_META_FILE}" ]; then
+    python3 - "${SESSION_META_FILE}" <<'PY' 2>/dev/null || printf ''
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    data = json.load(f)
+print(data.get("state") or "")
+PY
+  else
+    printf ''
+  fi
+}
+
+emit_training_prepared_marker() {
+  local marker=""
+  marker="$(PYTHONPATH="${ENGINE_DIR}" python3 -u -m comfycolab prepare-training \
+    --drive-path "${DRIVE_PATH}" \
+    --engine "${ACTIVE_ENGINE:-${TRAINING_ENGINE}}" \
+    --model-family "${TRAINING_MODEL_FAMILY}" \
+    --objective "${TRAINING_OBJECTIVE}" \
+    --dataset-rel-path "${TRAINING_DATASET}" \
+    --trigger-word "${TRAINING_TRIGGER}" \
+    --port "${PORT}" \
+    --telemetry-port "${TELEMETRY_PORT}" \
+    --print-marker 2>/dev/null | grep -o '\[COMFYCOLAB_TRAINING_PREPARED:[^]]*\]' | tail -n 1)" || marker=""
+  if [ -z "${marker}" ]; then
+    emit_training_session_meta_marker
+    return 0
+  fi
+  printf '%s\n' "${marker}"
+}
+
 server_healthy() {
   local active_mode="${1:-comfyui}"
   if command -v curl >/dev/null 2>&1; then
@@ -169,13 +263,27 @@ else
   exit 1
 fi
 
+SESSION_STATE="$(detect_session_meta_state)"
+ACTIVE_MODE="$(detect_active_session_mode)"
+ACTIVE_ENGINE="$(detect_active_session_engine)"
+REATTACH_OK=0
+SERVER_PID=""
 if [ -f "${PID_FILE}" ]; then
   SERVER_PID="$(tr -d '[:space:]' < "${PID_FILE}" || true)"
-  ACTIVE_MODE="$(detect_active_session_mode)"
-  ACTIVE_ENGINE="$(detect_active_session_engine)"
   if [ -n "${SERVER_PID}" ] && kill -0 "${SERVER_PID}" 2>/dev/null && server_healthy "${ACTIVE_MODE}"; then
+    REATTACH_OK=1
+  fi
+fi
+if [ "${SESSION_STATE}" = "prepared" ] && [ "${ACTIVE_MODE}" = "lora_training" ]; then
+  REATTACH_OK=1
+fi
+if [ "${REATTACH_OK}" = "1" ]; then
     if [ "${ACTIVE_MODE}" = "lora_training" ]; then
-      echo "[COMFYCOLAB_SESSION_META:mode=lora_training;engine=${ACTIVE_ENGINE:-${TRAINING_ENGINE}}]"
+      if [ "${SESSION_STATE}" = "prepared" ]; then
+        emit_training_prepared_marker
+      else
+        emit_training_session_meta_marker
+      fi
       PYTHONPATH="${ENGINE_DIR}" python3 -u - "${DRIVE_PATH}" "${PORT}" "${TELEMETRY_PORT}" "${ACTIVE_ENGINE:-${TRAINING_ENGINE}}" <<'PY' || true
 import sys
 from comfycolab.telemetry_agent import start_telemetry_agent_detached
@@ -224,7 +332,6 @@ PY
     echo "[COMFYCOLAB_STAGE:READY]"
     touch "${ACTIVE_LOG_FILE}"
     exec tail -n 100 -F "${ACTIVE_LOG_FILE}"
-  fi
 fi
 
 if [ "${SESSION_MODE}" = "lora_training" ]; then
@@ -240,6 +347,9 @@ if [ "${SESSION_MODE}" = "lora_training" ]; then
     "$(to_bool_flag "${PERSIST_HF_CACHE}" "--persist-hf-cache" "--no-persist-hf-cache")" \
     "$(to_bool_flag "${ENABLE_TAILSCALE}" "--enable-tailscale" "--no-enable-tailscale")" \
     --tailscale-hostname "${TAILSCALE_HOSTNAME}" \
+    "$(to_bool_flag "${TRAINING_AUTOSTOP}" "--auto-stop-on-complete" "--no-auto-stop-on-complete")" \
+    --post-complete-grace-minutes "${TRAINING_GRACE}" \
+    --prepare-only \
     --detach
   touch "${TRAINING_LOG_FILE}"
   exec tail -n 100 -F "${TRAINING_LOG_FILE}"

@@ -3,20 +3,26 @@ Quản lý môi trường, cài đặt cô lập và khởi chạy LoRA Training
 hỗ trợ 2 engine: Ostris AI-Toolkit và Kohya_ss GUI.
 """
 
+import base64
 import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from urllib.parse import quote
 
 from .config import (
     DEFAULT_DRIVE_DATA_DIR,
     DEFAULT_SERVER_PID_FILE,
     DEFAULT_TAILSCALE_HOSTNAME,
+    DEFAULT_TRAINING_LOG_FILE,
+    DEFAULT_TRAINING_PID_FILE,
+    DEFAULT_TRAINING_SYNC_PID_FILE,
 )
 from .environment import get_pytorch_cuda_index_url, install_system_dependencies, mount_google_drive
 from .storage import _ensure_symlink
@@ -31,13 +37,10 @@ DEFAULT_AI_TOOLKIT_DIR = "/content/ai-toolkit"
 DEFAULT_KOHYA_SS_DIR = "/content/kohya_ss"
 DEFAULT_TRAINING_LOCAL_OUTPUT = "/tmp/comfycolab_training/output"
 DEFAULT_SESSION_META_FILE = "/tmp/comfycolab_session.json"
-DEFAULT_TRAINING_LOG_FILE = "/tmp/comfycolab_training.log"
 
 AI_TOOLKIT_REPO_URL = "https://github.com/ostris/ai-toolkit.git"
 KOHYA_SS_REPO_URL = "https://github.com/bmaltais/kohya_ss.git"
 
-_SYNC_STOP_EVENT = None
-_SYNC_THREAD = None
 _TRAINING_SYNC_LOCK = threading.Lock()
 
 
@@ -48,6 +51,8 @@ def write_session_metadata(
     telemetry_port=DEFAULT_TELEMETRY_PORT,
     drive_path=DEFAULT_DRIVE_DATA_DIR,
     meta_file=DEFAULT_SESSION_META_FILE,
+    training_config=None,
+    state=None,
 ):
     """Lưu metadata phiên hiện tại vào `/tmp/comfycolab_session.json` phục vụ Re-attach."""
     payload = {
@@ -58,6 +63,10 @@ def write_session_metadata(
         "drive_path": drive_path,
         "updated_at": time.time(),
     }
+    if state:
+        payload["state"] = state
+    if training_config:
+        payload["training_config"] = dict(training_config)
     parent = os.path.dirname(os.path.abspath(meta_file))
     if parent:
         os.makedirs(parent, exist_ok=True)
@@ -74,6 +83,45 @@ def write_session_metadata(
                 pass
         raise
     return payload
+
+
+def read_session_metadata(meta_file=DEFAULT_SESSION_META_FILE):
+    """Đọc metadata phiên hiện tại (trả về `{}` nếu chưa có hoặc không hợp lệ)."""
+    if not meta_file or not os.path.isfile(meta_file):
+        return {}
+    try:
+        with open(meta_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def format_session_meta_marker(payload):
+    """Tạo marker `[COMFYCOLAB_SESSION_META:...]` mang cả cấu hình train để Re-attach khôi phục đầy đủ."""
+    if not isinstance(payload, dict):
+        payload = {}
+    parts = [f"mode={payload.get('mode') or 'comfyui'}"]
+    engine = payload.get("engine")
+    if engine:
+        parts.append(f"engine={engine}")
+    tc = payload.get("training_config")
+    if isinstance(tc, dict):
+        if tc.get("model_family"):
+            parts.append(f"model_family={tc['model_family']}")
+        if tc.get("objective"):
+            parts.append(f"objective={tc['objective']}")
+        if tc.get("dataset_rel_path"):
+            parts.append("dataset=" + quote(str(tc["dataset_rel_path"]), safe=""))
+        if "trigger_word" in tc:
+            parts.append("trigger=" + quote(str(tc.get("trigger_word") or ""), safe=""))
+        if "auto_stop_on_complete" in tc:
+            parts.append("autostop=" + ("1" if tc["auto_stop_on_complete"] else "0"))
+        if "post_complete_grace_minutes" in tc:
+            parts.append("grace=" + str(int(tc["post_complete_grace_minutes"])))
+        if "persist_hf_cache" in tc:
+            parts.append("persist_hf=" + ("1" if tc["persist_hf_cache"] else "0"))
+    return "[COMFYCOLAB_SESSION_META:" + ";".join(parts) + "]"
 
 
 def update_training_status(
@@ -339,6 +387,16 @@ OBJECTIVE_PRESET_TUNING = {
 }
 
 
+def normalize_model_family(model_family):
+    m_key = str(model_family or "flux").strip().lower()
+    return m_key if m_key in MODEL_PRESET_REGISTRY else "flux"
+
+
+def normalize_objective(objective):
+    o_key = str(objective or "character_consistency").strip().lower()
+    return o_key if o_key in OBJECTIVE_PRESET_TUNING else "character_consistency"
+
+
 def generate_training_preset(
     drive_data_dir=DEFAULT_DRIVE_DATA_DIR,
     engine="ai_toolkit",
@@ -348,12 +406,8 @@ def generate_training_preset(
     trigger_word="",
 ):
     """Tạo tệp preset cấu hình theo dòng model & mục tiêu train thực tế (krea2, minimax_h3, ace_step_15...)."""
-    m_key = str(model_family or "flux").strip().lower()
-    if m_key not in MODEL_PRESET_REGISTRY:
-        m_key = "flux"
-    o_key = str(objective or "character_consistency").strip().lower()
-    if o_key not in OBJECTIVE_PRESET_TUNING:
-        o_key = "character_consistency"
+    m_key = normalize_model_family(model_family)
+    o_key = normalize_objective(objective)
     norm_engine = str(engine or "ai_toolkit").strip().lower()
 
     model_spec = MODEL_PRESET_REGISTRY[m_key]
@@ -467,10 +521,37 @@ def generate_training_preset(
     return out_path
 
 
-def prepare_training_directories(drive_data_dir=DEFAULT_DRIVE_DATA_DIR):
+_IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
+
+
+def _count_dataset_files(dir_path):
+    """Đếm ảnh và caption (.txt cùng tên) trong một thư mục dataset."""
+    if not dir_path or not os.path.isdir(dir_path):
+        return {"image_count": 0, "caption_count": 0}
+    images = 0
+    captions = 0
+    for name in sorted(os.listdir(dir_path)):
+        stem, ext = os.path.splitext(name)
+        if ext.lower() not in _IMAGE_EXTENSIONS:
+            continue
+        images += 1
+        if os.path.isfile(os.path.join(dir_path, stem + ".txt")):
+            captions += 1
+    return {"image_count": images, "caption_count": captions}
+
+
+def _ensure_dir(path):
+    """Tạo thư mục nếu thiếu; trả về True khi vừa tạo thật sự."""
+    if os.path.isdir(path):
+        return False
+    os.makedirs(path, exist_ok=True)
+    return True
+
+
+def prepare_training_directories(drive_data_dir=DEFAULT_DRIVE_DATA_DIR, dataset_rel_path="training/datasets"):
     """Tạo cấu trúc thư mục training hợp nhất trên `MyDrive/ComfyUI_Data/` và sinh preset mẫu."""
     subdirs = [
-        "training/datasets",
+        dataset_rel_path,
         "training/configs/ai_toolkit",
         "training/configs/kohya_ss",
         "training/runs/ai_toolkit",
@@ -478,10 +559,11 @@ def prepare_training_directories(drive_data_dir=DEFAULT_DRIVE_DATA_DIR):
         "training/hf_cache",
         "models/loras",
     ]
+    dirs = []
     for sub in subdirs:
-        os.makedirs(os.path.join(drive_data_dir, sub), exist_ok=True)
+        dirs.append({"path": sub, "created": _ensure_dir(os.path.join(drive_data_dir, sub))})
 
-    datasets_path = os.path.join(drive_data_dir, "training", "datasets")
+    datasets_path = os.path.join(drive_data_dir, dataset_rel_path)
     ai_cfg_dir = os.path.join(drive_data_dir, "training", "configs", "ai_toolkit")
     kohya_cfg_dir = os.path.join(drive_data_dir, "training", "configs", "kohya_ss")
 
@@ -613,13 +695,189 @@ def prepare_training_directories(drive_data_dir=DEFAULT_DRIVE_DATA_DIR):
             with open(path, "w", encoding="utf-8") as f:
                 f.write(content)
 
+    dataset_sets = []
+    if os.path.isdir(datasets_path):
+        for name in sorted(os.listdir(datasets_path)):
+            child = os.path.join(datasets_path, name)
+            if not os.path.isdir(child):
+                continue
+            counts = _count_dataset_files(child)
+            dataset_sets.append({
+                "path": name,
+                "image_count": counts["image_count"],
+                "caption_count": counts["caption_count"],
+            })
+
     return {
         "datasets": datasets_path,
+        "dirs": dirs,
+        "dataset_sets": dataset_sets,
         "ai_toolkit_configs": ai_cfg_dir,
         "kohya_ss_configs": kohya_cfg_dir,
         "hf_cache": os.path.join(drive_data_dir, "training", "hf_cache"),
         "loras": os.path.join(drive_data_dir, "models", "loras"),
     }
+
+
+def format_training_prepared_marker(report):
+    """Tạo marker `[COMFYCOLAB_TRAINING_PREPARED:...]` (base64url) mô tả môi trường đã chuẩn bị."""
+    if not isinstance(report, dict):
+        report = {}
+    raw = json.dumps(report, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    return "[COMFYCOLAB_TRAINING_PREPARED:" + encoded + "]"
+
+
+def _training_templates_report(drive_data_dir, engine):
+    """Liệt kê preset mẫu hiện có của engine dưới `training/configs/<engine>/`."""
+    cfg_dir = os.path.join(drive_data_dir, "training", "configs", engine)
+    entries = []
+    if not os.path.isdir(cfg_dir):
+        return entries
+    for name in sorted(os.listdir(cfg_dir)):
+        stem, ext = os.path.splitext(name)
+        if ext.lower() not in (".yaml", ".json"):
+            continue
+        family = stem.split("_lora")[0]
+        if family in MODEL_PRESET_REGISTRY:
+            family = normalize_model_family(family)
+        entries.append({
+            "id": stem,
+            "path": "training/configs/" + engine + "/" + name,
+            "engine": engine,
+            "model_family": family,
+        })
+    return entries
+
+
+def prepare_training_environment(
+    engine="ai_toolkit",
+    drive_data_dir=DEFAULT_DRIVE_DATA_DIR,
+    model_family="flux",
+    objective="character_consistency",
+    dataset_rel_path="training/datasets",
+    trigger_word="",
+    persist_hf_cache=True,
+    auto_stop_on_complete=True,
+    post_complete_grace_minutes=5,
+    web_port=8188,
+    telemetry_port=DEFAULT_TELEMETRY_PORT,
+    meta_file=None,
+):
+    """Cấp phát Drive + thư mục + venv training **không** khởi chạy trainer; trả về báo cáo setup."""
+    norm_engine = str(engine or "ai_toolkit").strip().lower()
+    if norm_engine not in ("ai_toolkit", "kohya_ss"):
+        raise ValueError(f"Unsupported training engine: {engine}")
+    norm_model_family = normalize_model_family(model_family)
+    norm_objective = normalize_objective(objective)
+    norm_dataset = str(dataset_rel_path or "training/datasets").replace("\\", "/").strip().strip("/") or "training/datasets"
+    norm_trigger = str(trigger_word or "").strip()
+    meta_path = meta_file or DEFAULT_SESSION_META_FILE
+
+    print("[COMFYCOLAB_STAGE:DRIVE_CHECK]", flush=True)
+    active_dir = mount_google_drive(True, drive_data_dir)
+
+    print("[COMFYCOLAB_STAGE:TRAINING_ENV]", flush=True)
+    install_system_dependencies()
+    paths = prepare_training_directories(active_dir, dataset_rel_path=norm_dataset)
+    generate_training_preset(
+        drive_data_dir=active_dir,
+        engine=norm_engine,
+        model_family=norm_model_family,
+        objective=norm_objective,
+        dataset_rel_path=norm_dataset,
+        trigger_word=norm_trigger,
+    )
+
+    local_out = os.path.join(DEFAULT_TRAINING_LOCAL_OUTPUT, norm_engine)
+    os.makedirs(local_out, exist_ok=True)
+    if norm_engine == "ai_toolkit":
+        venv_python = setup_ai_toolkit(drive_data_dir=active_dir, local_output_dir=local_out)
+    else:
+        venv_python = setup_kohya_ss(drive_data_dir=active_dir, local_output_dir=local_out)
+
+    update_training_status(state="idle", engine=norm_engine)
+    write_session_metadata(
+        mode="lora_training",
+        engine=norm_engine,
+        web_port=web_port,
+        telemetry_port=telemetry_port,
+        drive_path=active_dir,
+        meta_file=meta_path,
+        state="prepared",
+        training_config={
+            "model_family": norm_model_family,
+            "objective": norm_objective,
+            "dataset_rel_path": norm_dataset,
+            "trigger_word": norm_trigger,
+            "auto_stop_on_complete": bool(auto_stop_on_complete),
+            "post_complete_grace_minutes": max(1, min(60, int(post_complete_grace_minutes))),
+            "persist_hf_cache": bool(persist_hf_cache),
+        },
+    )
+
+    return {
+        "drive_path": active_dir,
+        "engine": norm_engine,
+        "venv_python": venv_python,
+        "dirs": paths["dirs"],
+        "datasets": paths["dataset_sets"],
+        "templates": _training_templates_report(active_dir, norm_engine),
+        "web_port": int(web_port),
+        "telemetry_port": int(telemetry_port),
+    }
+
+
+def prepare_training_session(
+    engine="ai_toolkit",
+    drive_path=DEFAULT_DRIVE_DATA_DIR,
+    model_family="flux",
+    objective="character_consistency",
+    dataset_rel_path="training/datasets",
+    trigger_word="",
+    persist_hf_cache=True,
+    web_port=8188,
+    telemetry_port=DEFAULT_TELEMETRY_PORT,
+    auto_stop_on_complete=True,
+    post_complete_grace_minutes=5,
+    meta_file=None,
+):
+    """Chuẩn bị môi trường, khởi động telemetry + sync daemon, rồi in marker sẵn sàng."""
+    report = prepare_training_environment(
+        engine=engine,
+        drive_data_dir=drive_path,
+        model_family=model_family,
+        objective=objective,
+        dataset_rel_path=dataset_rel_path,
+        trigger_word=trigger_word,
+        persist_hf_cache=persist_hf_cache,
+        auto_stop_on_complete=auto_stop_on_complete,
+        post_complete_grace_minutes=post_complete_grace_minutes,
+        web_port=web_port,
+        telemetry_port=telemetry_port,
+        meta_file=meta_file,
+    )
+    norm_engine = report["engine"]
+    local_out = os.path.join(DEFAULT_TRAINING_LOCAL_OUTPUT, norm_engine)
+
+    print("[COMFYCOLAB_STAGE:TRAINING_SYNC]", flush=True)
+    start_telemetry_agent_detached(
+        port=telemetry_port,
+        mode="lora_training",
+        engine=norm_engine,
+        web_port=web_port,
+        data_dir=report["drive_path"],
+    )
+    start_training_sync_daemon_detached(
+        local_output_dir=local_out,
+        drive_runs_dir=os.path.join(report["drive_path"], "training", "runs", norm_engine),
+        drive_loras_dir=os.path.join(report["drive_path"], "models", "loras"),
+        engine=norm_engine,
+        pid_file=DEFAULT_SERVER_PID_FILE,
+    )
+
+    print(format_training_prepared_marker(report), flush=True)
+    return report
 
 
 def _venv_python_path(venv_dir):
@@ -635,11 +893,14 @@ def ensure_training_venv(
     """Tạo venv cô lập (`uv venv --system-site-packages`) và cài dependencies có SHA-256 stamp cache."""
     os.makedirs(os.path.dirname(os.path.abspath(venv_dir)), exist_ok=True)
     venv_python = _venv_python_path(venv_dir)
+    install_ok = True
     if not os.path.exists(venv_python):
-        subprocess.run(
+        res = subprocess.run(
             ["uv", "venv", "--system-site-packages", venv_dir],
             check=False,
         )
+        if res.returncode != 0:
+            install_ok = False
 
     cuda_url = cuda_index_url or get_pytorch_cuda_index_url()
     req_bytes = b""
@@ -650,7 +911,7 @@ def ensure_training_venv(
     stamp_src = f"{cuda_url}\n{','.join(extra_packages)}\n".encode("utf-8") + req_bytes
     stamp_hash = hashlib.sha256(stamp_src).hexdigest()
     stamp_file = os.path.join(venv_dir, ".comfycolab_venv_reqs.sha256")
-    if os.path.isfile(stamp_file):
+    if os.path.isfile(stamp_file) and os.path.isfile(venv_python):
         try:
             with open(stamp_file, "r", encoding="utf-8") as sf:
                 if sf.read().strip() == stamp_hash:
@@ -659,21 +920,26 @@ def ensure_training_venv(
             pass
 
     if requirements_file and os.path.isfile(requirements_file):
-        subprocess.run(
+        res = subprocess.run(
             ["uv", "pip", "install", "--python", venv_python, "--extra-index-url", cuda_url, "-r", requirements_file],
             check=False,
         )
+        if res.returncode != 0:
+            install_ok = False
     if extra_packages:
-        subprocess.run(
+        res = subprocess.run(
             ["uv", "pip", "install", "--python", venv_python, "--extra-index-url", cuda_url] + list(extra_packages),
             check=False,
         )
+        if res.returncode != 0:
+            install_ok = False
 
-    try:
-        with open(stamp_file, "w", encoding="utf-8") as sf:
-            sf.write(stamp_hash + "\n")
-    except OSError:
-        pass
+    if install_ok:
+        try:
+            with open(stamp_file, "w", encoding="utf-8") as sf:
+                sf.write(stamp_hash + "\n")
+        except OSError:
+            pass
     return venv_python
 
 
@@ -752,9 +1018,13 @@ def setup_ai_toolkit(
         elif lock_hash:
             needs_build = True
         if needs_build and shutil.which("npm"):
-            subprocess.run(["npm", "install", "--no-audit", "--no-fund"], cwd=ui_dir, check=False)
-            subprocess.run(["npm", "run", "build"], cwd=ui_dir, check=False)
-            if lock_hash:
+            install_res = subprocess.run(["npm", "install", "--no-audit", "--no-fund"], cwd=ui_dir, check=False)
+            build_res = (
+                subprocess.run(["npm", "run", "build"], cwd=ui_dir, check=False)
+                if install_res.returncode == 0
+                else None
+            )
+            if lock_hash and install_res.returncode == 0 and build_res is not None and build_res.returncode == 0:
                 with open(stamp_file, "w", encoding="utf-8") as f:
                     f.write(lock_hash + "\n")
     return venv_python
@@ -844,6 +1114,274 @@ def build_training_launch_command(
     raise ValueError(f"Unsupported training engine: {engine}")
 
 
+class TrainingJobError(Exception):
+    """Lỗi yêu cầu training có mã ổn định để app hiển thị thông báo rõ ràng."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _sanitize_run_name(value):
+    raw = str(value or "").strip()
+    cleaned = "".join(ch if (ch.isalnum() or ch in "._-") else "_" for ch in raw).strip("._-")
+    return cleaned
+
+
+def _dataset_abs_path(drive_data_dir, dataset_rel_path):
+    rel = str(dataset_rel_path or "").replace("\\", "/").strip().strip("/")
+    if not rel:
+        return "", ""
+    abs_path = os.path.join(drive_data_dir, *rel.split("/"))
+    return rel, abs_path
+
+
+def _parse_positive_job_numbers(params):
+    try:
+        steps = int(params.get("steps"))
+        rank = int(params.get("rank"))
+        alpha = int(params.get("alpha"))
+        lr_text = str(params.get("learning_rate") if params.get("learning_rate") is not None else "").strip()
+        lr_value = float(lr_text)
+    except (TypeError, ValueError):
+        raise TrainingJobError("invalid_config", "Thông số training không hợp lệ (steps/rank/alpha/learning rate).")
+    if steps <= 0 or steps > 200000:
+        raise TrainingJobError("invalid_config", "Steps phải nằm trong khoảng 1..200000.")
+    if rank <= 0 or rank > 512 or alpha <= 0 or alpha > 512:
+        raise TrainingJobError("invalid_config", "Rank/alpha phải nằm trong khoảng 1..512.")
+    if not (lr_value > 0):
+        raise TrainingJobError("invalid_config", "Learning rate phải lớn hơn 0.")
+    return steps, rank, alpha, lr_text, lr_value
+
+
+def render_training_job_config(engine, params, drive_data_dir, local_output_dir=None, config_path=None):
+    """Sinh file cấu hình run (YAML cho ai_toolkit, JSON cho kohya_ss) từ tham số người dùng chọn."""
+    norm_engine = str(engine or "ai_toolkit").strip().lower()
+    if norm_engine not in ("ai_toolkit", "kohya_ss"):
+        raise TrainingJobError("invalid_config", f"Engine training không hỗ trợ: {engine}")
+    params = dict(params or {})
+    run_name = _sanitize_run_name(params.get("run_name"))
+    if not run_name:
+        raise TrainingJobError("invalid_config", "Tên run không được để trống.")
+    steps, rank, alpha, lr_text, lr_value = _parse_positive_job_numbers(params)
+
+    rel_ds, dataset_abs = _dataset_abs_path(drive_data_dir, params.get("dataset_rel_path"))
+    folder_name = rel_ds.split("/")[-1] if rel_ds else ""
+    model_spec = MODEL_PRESET_REGISTRY[normalize_model_family(params.get("model_family"))]
+    out_dir = local_output_dir or os.path.join(DEFAULT_TRAINING_LOCAL_OUTPUT, norm_engine)
+    os.makedirs(out_dir, exist_ok=True)
+
+    res_numbers = []
+    for part in str(params.get("resolution_or_frames") or "").replace(" ", "").split(","):
+        if not part.strip():
+            continue
+        try:
+            res_numbers.append(int(part))
+        except ValueError:
+            raise TrainingJobError("invalid_config", "Độ phân giải/số frame không hợp lệ.")
+    defaults = model_spec.get("resolutions") or [512, 768]
+    width = res_numbers[0] if len(res_numbers) >= 1 and res_numbers[0] > 0 else defaults[0]
+    height = res_numbers[1] if len(res_numbers) >= 2 and res_numbers[1] > 0 else defaults[-1]
+    num_frames = res_numbers[2] if len(res_numbers) >= 3 and res_numbers[2] > 0 else model_spec.get("num_frames")
+
+    if config_path is None:
+        ext = ".yaml" if norm_engine == "ai_toolkit" else ".json"
+        runs_dir = os.path.join(drive_data_dir, "training", "configs", norm_engine, "runs")
+        os.makedirs(runs_dir, exist_ok=True)
+        config_path = os.path.join(runs_dir, run_name + ext)
+    parent = os.path.dirname(os.path.abspath(config_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+
+    if norm_engine == "ai_toolkit":
+        lines = [
+            "job: extension",
+            "config:",
+            f"  name: {run_name}",
+            "  process:",
+            "    - type: sd_trainer",
+            "      network:",
+            "        type: lora",
+            f"        rank: {rank}",
+            f"        alpha: {alpha}",
+            f"      training_folder: {out_dir}",
+            "      datasets:",
+            f"        - folder_path: {dataset_abs}",
+            "          caption_ext: txt",
+            f"          resolution: [{width}, {height}]",
+        ]
+        if model_spec.get("modality") == "video" and num_frames:
+            lines.append(f"          num_frames: {int(num_frames)}")
+            lines.append(f"          fps: {int(model_spec.get('fps') or 24)}")
+        if model_spec.get("modality") == "audio":
+            lines.append("          modality: audio_music")
+            lines.append("          sample_rate: 48000")
+        lines.extend([
+            "      train:",
+            f"        steps: {steps}",
+            f"        lr: {lr_text}",
+            "        dtype: bf16",
+            "      model:",
+            f"        name_or_path: {model_spec['repo']}",
+            f"        arch: {model_spec['arch']}",
+            "        quantize: true",
+        ])
+        if model_spec["arch"] == "flux":
+            lines.append("        is_flux: true")
+        content = "\n".join(lines) + "\n"
+    else:
+        payload = {
+            "pretrained_model_name_or_path": model_spec["repo"],
+            "train_data_dir": dataset_abs,
+            "output_dir": out_dir,
+            "output_name": run_name,
+            "network_module": "networks.lora",
+            "network_dim": rank,
+            "network_alpha": alpha,
+            "learning_rate": lr_value,
+            "max_train_steps": steps,
+            "resolution": f"{width},{height}",
+            "mixed_precision": "bf16",
+            "save_precision": "fp16",
+            "sdpa": True,
+        }
+        content = json.dumps(payload, indent=2, ensure_ascii=False)
+
+    with open(config_path, "w", encoding="utf-8") as f:
+        f.write(content)
+    return config_path
+
+
+def launch_training_job(
+    request,
+    drive_data_dir=DEFAULT_DRIVE_DATA_DIR,
+    engine="ai_toolkit",
+    venv_python=None,
+    port=8188,
+    pid_file=DEFAULT_TRAINING_PID_FILE,
+    log_file=DEFAULT_TRAINING_LOG_FILE,
+    status_file=DEFAULT_TRAINING_STATUS_FILE,
+    meta_file=None,
+    telemetry_port=DEFAULT_TELEMETRY_PORT,
+):
+    """Validate, sinh config run và khởi chạy trainer đã chọn (không mở thêm tunnel)."""
+    from .sync_daemon import _is_pid_alive, _read_pid_file
+
+    norm_engine = str(engine or "ai_toolkit").strip().lower()
+    if norm_engine not in ("ai_toolkit", "kohya_ss"):
+        raise TrainingJobError("invalid_config", f"Engine training không hỗ trợ: {engine}")
+    request = dict(request or {})
+    params = dict(request.get("params") or {})
+
+    rel_ds, dataset_abs = _dataset_abs_path(drive_data_dir, params.get("dataset_rel_path"))
+    folder_name = rel_ds.split("/")[-1] if rel_ds else "(trống)"
+    image_count = _count_dataset_files(dataset_abs)["image_count"] if dataset_abs else 0
+    if image_count <= 0:
+        raise TrainingJobError(
+            "dataset_empty",
+            f"Thư mục dataset '{folder_name}' chưa có ảnh nào — hãy tải ảnh lên Drive trước khi train.",
+        )
+
+    existing_pid = _read_pid_file(pid_file)
+    if existing_pid and _is_pid_alive(existing_pid):
+        raise TrainingJobError(
+            "trainer_already_running",
+            f"Trainer đang chạy sẵn (PID {existing_pid}); không khởi chạy thêm.",
+        )
+
+    run_name = _sanitize_run_name(params.get("run_name"))
+    local_out = os.path.join(DEFAULT_TRAINING_LOCAL_OUTPUT, norm_engine)
+    config_path = render_training_job_config(
+        norm_engine,
+        params,
+        drive_data_dir,
+        local_output_dir=local_out,
+    )
+    steps, _, _, _, _ = _parse_positive_job_numbers(params)
+
+    install_dir = DEFAULT_AI_TOOLKIT_DIR if norm_engine == "ai_toolkit" else DEFAULT_KOHYA_SS_DIR
+    cmd, cwd, extra_env = build_training_launch_command(
+        engine=norm_engine,
+        install_dir=install_dir,
+        venv_python=venv_python,
+        port=port,
+        drive_data_dir=drive_data_dir,
+        local_output_dir=local_out,
+        persist_hf_cache=bool(params.get("persist_hf_cache", True)),
+    )
+    merged_env = os.environ.copy()
+    merged_env.update(extra_env)
+
+    log_dir = os.path.dirname(os.path.abspath(log_file))
+    if log_dir:
+        os.makedirs(log_dir, exist_ok=True)
+    with open(log_file, "ab") as log_handle:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=merged_env,
+            stdin=subprocess.DEVNULL,
+            stdout=log_handle,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            close_fds=True,
+        )
+
+    pid_dir = os.path.dirname(os.path.abspath(pid_file))
+    if pid_dir:
+        os.makedirs(pid_dir, exist_ok=True)
+    with open(pid_file, "w", encoding="utf-8") as pf:
+        pf.write(f"{proc.pid}\n")
+
+    update_training_status(
+        state="training",
+        engine=norm_engine,
+        active_job=run_name,
+        total_steps=steps,
+        status_file=status_file,
+    )
+    write_session_metadata(
+        mode="lora_training",
+        engine=norm_engine,
+        web_port=port,
+        telemetry_port=telemetry_port,
+        drive_path=drive_data_dir,
+        meta_file=meta_file or DEFAULT_SESSION_META_FILE,
+        state="training",
+        training_config={
+            "model_family": normalize_model_family(params.get("model_family")),
+            "objective": normalize_objective(params.get("objective")),
+            "dataset_rel_path": rel_ds,
+            "trigger_word": str(params.get("trigger_word") or "").strip(),
+            "run_name": run_name,
+            "rank": int(params.get("rank") or 0),
+            "alpha": int(params.get("alpha") or 0),
+            "learning_rate": str(params.get("learning_rate") or ""),
+            "steps": steps,
+            "resolution_or_frames": str(params.get("resolution_or_frames") or ""),
+            "persist_hf_cache": bool(params.get("persist_hf_cache", True)),
+        },
+    )
+    start_training_sync_daemon_detached(
+        local_output_dir=local_out,
+        drive_runs_dir=os.path.join(drive_data_dir, "training", "runs", norm_engine),
+        drive_loras_dir=os.path.join(drive_data_dir, "models", "loras"),
+        status_file=status_file,
+        engine=norm_engine,
+        pid_file=pid_file,
+        log_file=log_file,
+    )
+
+    return {
+        "ok": True,
+        "run_name": run_name,
+        "config_path": config_path,
+        "pid": int(proc.pid),
+        "log_file": log_file,
+    }
+
+
 def _is_final_lora_artifact(filename):
     lower = filename.lower()
     if not lower.endswith(".safetensors"):
@@ -868,6 +1406,8 @@ def sync_training_outputs_once(
     status_file=None,
     state_cache=None,
     engine="ai_toolkit",
+    pending_cache=None,
+    require_stable_safetensors=False,
 ):
     """
     Đồng bộ nguyên tử checkpoint, ảnh mẫu từ NVMe sang `training/runs/`
@@ -877,6 +1417,7 @@ def sync_training_outputs_once(
         return {"synced_files": 0, "exported_loras": []}
 
     cache = state_cache if state_cache is not None else {}
+    pending = pending_cache if pending_cache is not None else {}
     synced_files = 0
     exported_loras = []
 
@@ -892,7 +1433,17 @@ def sync_training_outputs_once(
                     continue
                 sig = (st.st_mtime_ns, st.st_size)
                 if cache.get(src_fp) == sig or st.st_size <= 0:
+                    pending.pop(src_fp, None)
                     continue
+
+                is_lora = _is_final_lora_artifact(fname)
+                if require_stable_safetensors and is_lora:
+                    if pending.get(src_fp) != sig:
+                        pending[src_fp] = sig
+                        continue
+                    pending.pop(src_fp, None)
+                elif pending_cache is not None:
+                    pending.pop(src_fp, None)
 
                 rel = os.path.relpath(src_fp, local_output_dir)
                 run_dst = os.path.join(drive_runs_dir, rel)
@@ -903,7 +1454,7 @@ def sync_training_outputs_once(
                 except Exception:
                     continue
 
-                if _is_final_lora_artifact(fname) and drive_loras_dir:
+                if is_lora and drive_loras_dir:
                     lora_dst = os.path.join(drive_loras_dir, fname)
                     try:
                         _atomic_copy(src_fp, lora_dst)
@@ -932,24 +1483,48 @@ def sync_training_outputs_once(
     return {"synced_files": synced_files, "exported_loras": exported_loras}
 
 
-def start_training_sync_daemon(
+def run_training_sync_daemon(
     local_output_dir,
     drive_runs_dir,
     drive_loras_dir,
     status_file=DEFAULT_TRAINING_STATUS_FILE,
     engine="ai_toolkit",
-    interval=15.0,
+    pid_file=DEFAULT_SERVER_PID_FILE,
+    sync_pid_file=DEFAULT_TRAINING_SYNC_PID_FILE,
+    poll_interval=15.0,
 ):
-    """Luồng nền đồng bộ checkpoint và LoRA `.safetensors` lên Google Drive."""
-    global _SYNC_STOP_EVENT, _SYNC_THREAD
-    if _SYNC_STOP_EVENT is not None:
-        _SYNC_STOP_EVENT.set()
-    stop_event = threading.Event()
-    _SYNC_STOP_EVENT = stop_event
-    cache = {}
+    """Tiến trình nền độc lập đồng bộ checkpoint/LoRA khi trainer còn sống và chốt lần cuối khi trainer thoát."""
+    from .sync_daemon import _is_pid_alive, _read_pid_file
 
-    def _worker():
-        while not stop_event.is_set():
+    def _trainer_alive():
+        return _is_pid_alive(_read_pid_file(pid_file))
+
+    my_pid = os.getpid()
+    if sync_pid_file:
+        sync_parent = os.path.dirname(os.path.abspath(sync_pid_file))
+        if sync_parent:
+            os.makedirs(sync_parent, exist_ok=True)
+        with open(sync_pid_file, "w", encoding="utf-8") as f:
+            f.write(f"{my_pid}\n")
+
+    stop = threading.Event()
+    prev_handlers = {}
+    if threading.current_thread() is threading.main_thread():
+        def _handle_signal(_signum, _frame):
+            stop.set()
+
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                prev_handlers[sig] = signal.getsignal(sig)
+                signal.signal(sig, _handle_signal)
+            except (ValueError, OSError):
+                pass
+
+    cache = {}
+    pending = {}
+    wait_step = max(0.5, float(poll_interval))
+    try:
+        while not stop.is_set():
             try:
                 sync_training_outputs_once(
                     local_output_dir=local_output_dir,
@@ -957,25 +1532,125 @@ def start_training_sync_daemon(
                     drive_loras_dir=drive_loras_dir,
                     status_file=status_file,
                     state_cache=cache,
+                    pending_cache=pending,
+                    require_stable_safetensors=True,
                     engine=engine,
                 )
             except Exception:
                 pass
-            if stop_event.wait(max(0.5, float(interval))):
+            if not _trainer_alive():
                 break
-        sync_training_outputs_once(
-            local_output_dir=local_output_dir,
-            drive_runs_dir=drive_runs_dir,
-            drive_loras_dir=drive_loras_dir,
-            status_file=status_file,
-            state_cache=cache,
-            engine=engine,
-        )
+            stop.wait(wait_step)
+        if not stop.is_set():
+            sync_training_outputs_once(
+                local_output_dir=local_output_dir,
+                drive_runs_dir=drive_runs_dir,
+                drive_loras_dir=drive_loras_dir,
+                status_file=status_file,
+                state_cache=cache,
+                engine=engine,
+            )
+    finally:
+        if sync_pid_file and _read_pid_file(sync_pid_file) == my_pid:
+            try:
+                os.remove(sync_pid_file)
+            except OSError:
+                pass
+        for sig, handler in prev_handlers.items():
+            try:
+                signal.signal(sig, handler)
+            except (ValueError, OSError):
+                pass
+    return 0
 
-    t = threading.Thread(target=_worker, daemon=True, name="TrainingOutputSyncDaemon")
-    t.start()
-    _SYNC_THREAD = t
-    return t
+
+def start_training_sync_daemon_detached(
+    local_output_dir,
+    drive_runs_dir,
+    drive_loras_dir,
+    status_file=DEFAULT_TRAINING_STATUS_FILE,
+    engine="ai_toolkit",
+    pid_file=DEFAULT_SERVER_PID_FILE,
+    sync_pid_file=DEFAULT_TRAINING_SYNC_PID_FILE,
+    log_file=DEFAULT_TRAINING_LOG_FILE,
+    interval=15.0,
+):
+    """Khởi chạy tiến trình sync training tách rời (sống độc lập sau khi CLI serve-training thoát)."""
+    from .sync_daemon import _is_pid_alive, _read_pid_file
+
+    existing_pid = _read_pid_file(sync_pid_file)
+    if existing_pid and _is_pid_alive(existing_pid):
+        return existing_pid
+
+    engine_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = os.environ.copy()
+    existing_pp = env.get("PYTHONPATH", "")
+    if engine_dir not in existing_pp.split(os.pathsep):
+        env["PYTHONPATH"] = f"{engine_dir}{os.pathsep}{existing_pp}" if existing_pp else engine_dir
+    env["PYTHONUNBUFFERED"] = "1"
+
+    cmd = [
+        sys.executable,
+        "-u",
+        "-m",
+        "comfycolab",
+        "training-sync-daemon",
+        "--local-output",
+        str(local_output_dir),
+        "--runs-dir",
+        str(drive_runs_dir),
+        "--loras-dir",
+        str(drive_loras_dir),
+        "--status-file",
+        str(status_file),
+        "--engine",
+        str(engine),
+        "--pid-file",
+        str(pid_file),
+        "--sync-pid-file",
+        str(sync_pid_file),
+        "--interval",
+        str(float(interval)),
+    ]
+
+    log_parent = os.path.dirname(os.path.abspath(log_file)) if log_file else ""
+    if log_parent:
+        os.makedirs(log_parent, exist_ok=True)
+    try:
+        if log_file:
+            with open(log_file, "ab") as log_handle:
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=engine_dir,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_handle,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                    close_fds=True,
+                )
+        else:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=engine_dir,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+    except Exception as exc:
+        print(f"⚠️ Không thể khởi chạy training sync daemon nền: {exc}", file=sys.stderr, flush=True)
+        return None
+
+    if sync_pid_file:
+        sync_parent = os.path.dirname(os.path.abspath(sync_pid_file))
+        if sync_parent:
+            os.makedirs(sync_parent, exist_ok=True)
+        with open(sync_pid_file, "w", encoding="utf-8") as sf:
+            sf.write(f"{proc.pid}\n")
+    return proc.pid
 
 
 def launch_training_headless(
@@ -993,11 +1668,28 @@ def launch_training_headless(
     objective="character_consistency",
     dataset_rel_path="training/datasets",
     trigger_word="",
+    auto_stop_on_complete=True,
+    post_complete_grace_minutes=5,
 ):
     """Thiết lập và khởi chạy LoRA Training Studio headless qua SSH."""
     norm_engine = str(engine or "ai_toolkit").strip().lower()
     if norm_engine not in ("ai_toolkit", "kohya_ss"):
         raise ValueError(f"Unsupported training engine: {engine}")
+
+    norm_model_family = normalize_model_family(model_family)
+    norm_objective = normalize_objective(objective)
+    norm_dataset = str(dataset_rel_path or "training/datasets").replace("\\", "/").strip().strip("/") or "training/datasets"
+    norm_trigger = str(trigger_word or "").strip()
+    clamped_grace = max(1, min(60, int(post_complete_grace_minutes)))
+    training_config = {
+        "model_family": norm_model_family,
+        "objective": norm_objective,
+        "dataset_rel_path": norm_dataset,
+        "trigger_word": norm_trigger,
+        "auto_stop_on_complete": bool(auto_stop_on_complete),
+        "post_complete_grace_minutes": clamped_grace,
+        "persist_hf_cache": bool(persist_hf_cache),
+    }
 
     print("[COMFYCOLAB_STAGE:DRIVE_CHECK]", flush=True)
     active_dir = mount_google_drive(True, drive_path)
@@ -1008,10 +1700,10 @@ def launch_training_headless(
     generate_training_preset(
         drive_data_dir=active_dir,
         engine=norm_engine,
-        model_family=model_family,
-        objective=objective,
-        dataset_rel_path=dataset_rel_path,
-        trigger_word=trigger_word,
+        model_family=norm_model_family,
+        objective=norm_objective,
+        dataset_rel_path=norm_dataset,
+        trigger_word=norm_trigger,
     )
 
     local_out = os.path.join(DEFAULT_TRAINING_LOCAL_OUTPUT, norm_engine)
@@ -1025,14 +1717,15 @@ def launch_training_headless(
 
     print("[COMFYCOLAB_STAGE:TRAINING_SYNC]", flush=True)
     update_training_status(state="idle", engine=norm_engine)
-    write_session_metadata(
+    meta_payload = write_session_metadata(
         mode="lora_training",
         engine=norm_engine,
         web_port=port,
         telemetry_port=telemetry_port,
         drive_path=active_dir,
+        training_config=training_config,
     )
-    print(f"[COMFYCOLAB_SESSION_META:mode=lora_training;engine={norm_engine}]", flush=True)
+    print(format_session_meta_marker(meta_payload), flush=True)
 
     print("[COMFYCOLAB_STAGE:LAUNCHING]", flush=True)
     start_telemetry_agent_detached(
@@ -1041,12 +1734,6 @@ def launch_training_headless(
         engine=norm_engine,
         web_port=port,
         data_dir=active_dir,
-    )
-    start_training_sync_daemon(
-        local_output_dir=local_out,
-        drive_runs_dir=os.path.join(active_dir, "training", "runs", norm_engine),
-        drive_loras_dir=os.path.join(active_dir, "models", "loras"),
-        engine=norm_engine,
     )
 
     cmd, cwd, extra_env = build_training_launch_command(
@@ -1077,13 +1764,25 @@ def launch_training_headless(
                 start_new_session=True,
                 close_fds=True,
             )
-        pid_dir = os.path.dirname(os.path.abspath(pid_file))
-        if pid_dir:
-            os.makedirs(pid_dir, exist_ok=True)
-        with open(pid_file, "w", encoding="utf-8") as pf:
-            pf.write(f"{proc.pid}\n")
     else:
         proc = subprocess.Popen(cmd, cwd=cwd, env=merged_env)
+
+    pid_dir = os.path.dirname(os.path.abspath(pid_file))
+    if pid_dir:
+        os.makedirs(pid_dir, exist_ok=True)
+    with open(pid_file, "w", encoding="utf-8") as pf:
+        pf.write(f"{proc.pid}\n")
+
+    start_training_sync_daemon_detached(
+        local_output_dir=local_out,
+        drive_runs_dir=os.path.join(active_dir, "training", "runs", norm_engine),
+        drive_loras_dir=os.path.join(active_dir, "models", "loras"),
+        engine=norm_engine,
+        pid_file=pid_file,
+        log_file=log_file,
+    )
+
+    if not detach:
         return int(proc.wait())
 
     if enable_tailscale:

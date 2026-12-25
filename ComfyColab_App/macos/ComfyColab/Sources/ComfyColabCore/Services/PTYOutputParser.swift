@@ -7,13 +7,63 @@ public enum ParsePhase: Equatable, Hashable, Sendable {
     case bootstrapping
 }
 
+/// Parsed `[COMFYCOLAB_SESSION_META:...]` payload extending `mode`/`engine` with training config fields.
+public struct PTYSessionMetadata: Equatable, Hashable, Sendable {
+    public let mode: SessionKind
+    public let engine: LoRATrainingEngine?
+    public let modelFamily: LoRAModelFamily?
+    public let objective: LoRATrainingObjective?
+    public let datasetRelativePath: String?
+    public let triggerWord: String?
+    public let autoStopOnComplete: Bool?
+    public let postCompleteGraceMinutes: Int?
+    public let persistHuggingFaceCache: Bool?
+
+    public init(
+        mode: SessionKind,
+        engine: LoRATrainingEngine? = nil,
+        modelFamily: LoRAModelFamily? = nil,
+        objective: LoRATrainingObjective? = nil,
+        datasetRelativePath: String? = nil,
+        triggerWord: String? = nil,
+        autoStopOnComplete: Bool? = nil,
+        postCompleteGraceMinutes: Int? = nil,
+        persistHuggingFaceCache: Bool? = nil
+    ) {
+        self.mode = mode
+        self.engine = engine
+        self.modelFamily = modelFamily
+        self.objective = objective
+        self.datasetRelativePath = datasetRelativePath
+        self.triggerWord = triggerWord
+        self.autoStopOnComplete = autoStopOnComplete
+        self.postCompleteGraceMinutes = postCompleteGraceMinutes
+        self.persistHuggingFaceCache = persistHuggingFaceCache
+    }
+
+    /// Merges parsed fields over an existing config, preserving local selections when omitted.
+    public func merged(into base: LoRATrainingConfig) -> LoRATrainingConfig {
+        LoRATrainingConfig(
+            modelFamily: modelFamily ?? base.modelFamily,
+            engine: engine ?? base.engine,
+            datasetRelativePath: datasetRelativePath ?? base.datasetRelativePath,
+            autoStopOnComplete: autoStopOnComplete ?? base.autoStopOnComplete,
+            postCompleteGraceMinutes: postCompleteGraceMinutes ?? base.postCompleteGraceMinutes,
+            persistHuggingFaceCache: persistHuggingFaceCache ?? base.persistHuggingFaceCache,
+            objective: objective ?? base.objective,
+            triggerWord: triggerWord ?? base.triggerWord
+        )
+    }
+}
+
 /// Typed semantic events extracted from streaming PTY output.
 public enum PTYSignal: Equatable, Hashable, Sendable {
     case colabAuthRequired(URL)
     case driveAuthRequired(URL?, DrivePromptKind)
     case driveAuthPropagated
     case bootstrapStage(BootstrapStage)
-    case sessionMetadataDetected(mode: SessionKind, engine: LoRATrainingEngine?)
+    case sessionMetadataDetected(PTYSessionMetadata)
+    case trainingPrepared(TrainingSetupReport)
     case tailscaleURLDetected(URL)
     case errorDetected(AppError)
 }
@@ -23,6 +73,7 @@ public struct PTYOutputParser: Sendable {
     private static let oauthURLRegex = compileRegex(#"https://accounts\.google\.com/o/oauth2/[^\s\)\]>\"']+"#)
     private static let stageMarkerRegex = compileRegex(#"\[COMFYCOLAB_STAGE:([A-Z0-9_]+)\]"#)
     private static let sessionMetaRegex = compileRegex(#"\[COMFYCOLAB_SESSION_META:([^\]]+)\]"#)
+    private static let trainingPreparedRegex = compileRegex(#"\[COMFYCOLAB_TRAINING_PREPARED:([^\]]+)\]"#)
     private static let tailscaleURLRegex = compileRegex(#"\[COMFYCOLAB_TAILSCALE_URL:([^\]]+)\]"#)
     private static let sessionLineRegex = compileRegex(#"^\[([^\]]+)\]\s+([^|]+?)\s*\|\s*(.+)$"#)
     private static let httpStatusRegex = compileRegex(#"\bHTTP\s+(502|503|504)\b"#)
@@ -35,6 +86,7 @@ public struct PTYOutputParser: Sendable {
     private var currentLine = ""
     private var currentLineStageCursor = 0
     private var currentLineSessionMetaCursor = 0
+    private var currentLineTrainingPreparedCursor = 0
     private var currentLineTailscaleCursor = 0
     private var currentLineMatchedColabHeader = false
     private var currentLineMatchedDriveHeader = false
@@ -189,6 +241,7 @@ public struct PTYOutputParser: Sendable {
         currentLine = ""
         currentLineStageCursor = 0
         currentLineSessionMetaCursor = 0
+        currentLineTrainingPreparedCursor = 0
         currentLineTailscaleCursor = 0
         currentLineMatchedColabHeader = false
         currentLineMatchedDriveHeader = false
@@ -203,6 +256,7 @@ public struct PTYOutputParser: Sendable {
 
         signals.append(contentsOf: extractNewStageMarkers())
         signals.append(contentsOf: extractNewSessionMetadata())
+        signals.append(contentsOf: extractNewTrainingPrepared())
         signals.append(contentsOf: extractNewTailscaleURLs())
 
         if currentLine.contains("To authorize colab-cli"), !currentLineMatchedColabHeader {
@@ -327,21 +381,78 @@ public struct PTYOutputParser: Sendable {
             let rawBody = String(currentLine[bodyRange])
             var parsedMode: SessionKind?
             var parsedEngine: LoRATrainingEngine?
+            var parsedModelFamily: LoRAModelFamily?
+            var parsedObjective: LoRATrainingObjective?
+            var parsedDataset: String?
+            var parsedTrigger: String?
+            var parsedAutoStop: Bool?
+            var parsedGrace: Int?
+            var parsedPersistHF: Bool?
 
-            for pair in rawBody.split(separator: ";") {
-                let kv = pair.split(separator: "=", maxSplits: 1)
+            for pair in rawBody.split(separator: ";", omittingEmptySubsequences: false) {
+                let kv = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
                 guard kv.count == 2 else { continue }
                 let key = kv[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                let val = kv[1].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if key == "mode" {
+                let rawVal = kv[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                let val = rawVal.lowercased()
+                switch key {
+                case "mode":
                     parsedMode = SessionKind(rawValue: val)
-                } else if key == "engine" {
+                case "engine":
                     parsedEngine = LoRATrainingEngine(rawValue: val)
+                case "model_family":
+                    parsedModelFamily = LoRAModelFamily(rawValue: val)
+                case "objective":
+                    parsedObjective = LoRATrainingObjective(rawValue: val)
+                case "dataset":
+                    parsedDataset = rawVal.removingPercentEncoding ?? rawVal
+                case "trigger":
+                    parsedTrigger = rawVal.removingPercentEncoding ?? rawVal
+                case "autostop":
+                    parsedAutoStop = Self.parseBoolFlag(val)
+                case "grace":
+                    parsedGrace = Int(val)
+                case "persist_hf":
+                    parsedPersistHF = Self.parseBoolFlag(val)
+                default:
+                    break
                 }
             }
             if let parsedMode {
-                emitted.append(.sessionMetadataDetected(mode: parsedMode, engine: parsedEngine))
+                emitted.append(.sessionMetadataDetected(PTYSessionMetadata(
+                    mode: parsedMode,
+                    engine: parsedEngine,
+                    modelFamily: parsedModelFamily,
+                    objective: parsedObjective,
+                    datasetRelativePath: parsedDataset,
+                    triggerWord: parsedTrigger,
+                    autoStopOnComplete: parsedAutoStop,
+                    postCompleteGraceMinutes: parsedGrace,
+                    persistHuggingFaceCache: parsedPersistHF
+                )))
             }
+        }
+
+        return emitted
+    }
+
+    private mutating func extractNewTrainingPrepared() -> [PTYSignal] {
+        guard let regex = Self.trainingPreparedRegex else {
+            return []
+        }
+        let nsRange = NSRange(currentLine.startIndex..<currentLine.endIndex, in: currentLine)
+        let matches = regex.matches(in: currentLine, range: nsRange)
+        var emitted: [PTYSignal] = []
+
+        for match in matches {
+            let matchEnd = match.range.location + match.range.length
+            guard matchEnd > currentLineTrainingPreparedCursor else { continue }
+            currentLineTrainingPreparedCursor = matchEnd
+
+            guard let bodyRange = Range(match.range(at: 1), in: currentLine) else { continue }
+            let rawBody = String(currentLine[bodyRange])
+            guard let report = TrainingSetupReport.decodePreparedMarker(rawBody) else { continue }
+            emitted.append(.trainingPrepared(report))
         }
 
         return emitted
@@ -424,6 +535,17 @@ public struct PTYOutputParser: Sendable {
         line.contains("Enter the authorization code:") ||
             line.contains("Enter authorization code:") ||
             line.contains("Enter verification code:")
+    }
+
+    private static func parseBoolFlag(_ value: String) -> Bool? {
+        switch value {
+        case "1", "true", "yes", "on":
+            return true
+        case "0", "false", "no", "off":
+            return false
+        default:
+            return nil
+        }
     }
 
     private static func extractFirstOAuthURL(in text: String) -> URL? {

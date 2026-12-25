@@ -451,6 +451,44 @@ public enum AppStringKey: CaseIterable, Sendable {
     case trainingStatusSyncing
     case trainingStatusCompleted
     case trainingExportedLoraLabel
+
+    // LoRA Training Studio (allocate → prepare → confirm)
+    case trainingStudioTitle
+    case trainingStudioSetupGpu
+    case trainingStudioSetupDrive
+    case trainingStudioSetupFolders
+    case trainingStudioSetupEnv
+    case trainingStudioSetupDatasets
+    case trainingStudioModeAuto
+    case trainingStudioModeManual
+    case trainingStudioTrainWithTemplate
+    case trainingStudioConfirmAndTrain
+    case trainingStudioIdleTimer
+    case trainingStudioEmptyDataset
+    case trainingStudioRunNameLabel
+    case trainingStudioLaunching
+    case trainingStudioRunning
+    case trainingStudioPreparing
+    case trainingStudioRankLabel
+    case trainingStudioAlphaLabel
+    case trainingStudioLearningRateLabel
+    case trainingStudioStepsLabel
+    case trainingStudioResolutionLabel
+    case trainingStudioGraceLabel
+    case trainingStudioFreeGPUButton
+    case trainingStudioNewFolderButton
+    case trainingStudioImagesCaptions
+    case trainingStudioDatasetsFound
+    case trainingStudioDatasetLabel
+    case trainingStudioProgressTitle
+    case trainingStudioCompletedTitle
+    case trainingStudioFailedTitle
+    case trainingStudioRefreshButton
+    case trainingStudioInvalidForm
+    case trainingTemplateFluxTitle
+    case trainingTemplateFluxSubtitle
+    case trainingTemplateKreaTitle
+    case trainingTemplateKreaSubtitle
 }
 
 /// Provides Vietnamese (primary) and English (secondary) copy for every UI string.
@@ -893,6 +931,42 @@ public enum AppStrings {
         case .trainingStatusSyncing: return "Đang đồng bộ Drive"
         case .trainingStatusCompleted: return "Hoàn tất"
         case .trainingExportedLoraLabel: return "LoRA đã xuất"
+        case .trainingStudioTitle: return "LoRA Training Studio"
+        case .trainingStudioSetupGpu: return "GPU sẵn sàng"
+        case .trainingStudioSetupDrive: return "Drive đã kết nối"
+        case .trainingStudioSetupFolders: return "%d mới · %d đã có"
+        case .trainingStudioSetupEnv: return "Môi trường train"
+        case .trainingStudioSetupDatasets: return "Dataset"
+        case .trainingStudioModeAuto: return "Tự động"
+        case .trainingStudioModeManual: return "Thủ công"
+        case .trainingStudioTrainWithTemplate: return "Train theo template"
+        case .trainingStudioConfirmAndTrain: return "Xác nhận & Train"
+        case .trainingStudioIdleTimer: return "Chờ cấu hình"
+        case .trainingStudioEmptyDataset: return "Thư mục này chưa có ảnh — hãy tải ảnh (.png/.jpg/.webp) + caption .txt lên Drive trước."
+        case .trainingStudioRunNameLabel: return "Tên run (run_name)"
+        case .trainingStudioLaunching: return "Đang khởi chạy trainer..."
+        case .trainingStudioRunning: return "Trainer đang chạy"
+        case .trainingStudioPreparing: return "Đang cấp phát GPU, kết nối Drive và chuẩn bị thư mục train..."
+        case .trainingStudioRankLabel: return "Rank (dim)"
+        case .trainingStudioAlphaLabel: return "Alpha"
+        case .trainingStudioLearningRateLabel: return "Learning rate"
+        case .trainingStudioStepsLabel: return "Số steps"
+        case .trainingStudioResolutionLabel: return "Độ phân giải / Frames"
+        case .trainingStudioGraceLabel: return "Chờ sau khi xong (phút)"
+        case .trainingStudioFreeGPUButton: return "Free GPU"
+        case .trainingStudioNewFolderButton: return "Tạo thư mục"
+        case .trainingStudioImagesCaptions: return "%d ảnh · %d caption"
+        case .trainingStudioDatasetsFound: return "%d dataset"
+        case .trainingStudioDatasetLabel: return "Dataset"
+        case .trainingStudioProgressTitle: return "Tiến độ train"
+        case .trainingStudioCompletedTitle: return "Train xong — LoRA đã xuất"
+        case .trainingStudioFailedTitle: return "Train thất bại"
+        case .trainingStudioRefreshButton: return "Quét lại"
+        case .trainingStudioInvalidForm: return "Kiểm tra lại tên run, số steps và rank/alpha/LR trước khi train."
+        case .trainingTemplateFluxTitle: return "FLUX · Character"
+        case .trainingTemplateFluxSubtitle: return "Nhân vật/OC đồng nhất, ưu tiên khuôn mặt và trang phục."
+        case .trainingTemplateKreaTitle: return "Krea2 · Realistic Skin"
+        case .trainingTemplateKreaSubtitle: return "Da thật, micro-detail, LR thấp và timestep weighting."
         }
     }
 
@@ -1325,6 +1399,42 @@ public enum AppStrings {
         case .trainingStatusSyncing: return "Syncing Drive"
         case .trainingStatusCompleted: return "Completed"
         case .trainingExportedLoraLabel: return "Exported LoRA"
+        case .trainingStudioTitle: return "LoRA Training Studio"
+        case .trainingStudioSetupGpu: return "GPU ready"
+        case .trainingStudioSetupDrive: return "Drive mounted"
+        case .trainingStudioSetupFolders: return "%d new · %d kept"
+        case .trainingStudioSetupEnv: return "Training env"
+        case .trainingStudioSetupDatasets: return "Datasets"
+        case .trainingStudioModeAuto: return "Auto"
+        case .trainingStudioModeManual: return "Manual"
+        case .trainingStudioTrainWithTemplate: return "Train with template"
+        case .trainingStudioConfirmAndTrain: return "Confirm & Train"
+        case .trainingStudioIdleTimer: return "Idle"
+        case .trainingStudioEmptyDataset: return "This folder has no images yet — upload images (.png/.jpg/.webp) and .txt captions to Drive first."
+        case .trainingStudioRunNameLabel: return "Run name"
+        case .trainingStudioLaunching: return "Launching trainer..."
+        case .trainingStudioRunning: return "Trainer running"
+        case .trainingStudioPreparing: return "Allocating GPU, mounting Drive, and preparing training folders..."
+        case .trainingStudioRankLabel: return "Rank (dim)"
+        case .trainingStudioAlphaLabel: return "Alpha"
+        case .trainingStudioLearningRateLabel: return "Learning rate"
+        case .trainingStudioStepsLabel: return "Steps"
+        case .trainingStudioResolutionLabel: return "Resolution / Frames"
+        case .trainingStudioGraceLabel: return "Grace after finish (minutes)"
+        case .trainingStudioFreeGPUButton: return "Free GPU"
+        case .trainingStudioNewFolderButton: return "New folder"
+        case .trainingStudioImagesCaptions: return "%d images · %d captions"
+        case .trainingStudioDatasetsFound: return "%d dataset(s)"
+        case .trainingStudioDatasetLabel: return "Dataset"
+        case .trainingStudioProgressTitle: return "Training progress"
+        case .trainingStudioCompletedTitle: return "Training finished — LoRA exported"
+        case .trainingStudioFailedTitle: return "Training failed"
+        case .trainingStudioRefreshButton: return "Rescan"
+        case .trainingStudioInvalidForm: return "Check run name, steps, and rank/alpha/LR before training."
+        case .trainingTemplateFluxTitle: return "FLUX · Character"
+        case .trainingTemplateFluxSubtitle: return "Consistent character/OC, prioritising face and outfit."
+        case .trainingTemplateKreaTitle: return "Krea2 · Realistic Skin"
+        case .trainingTemplateKreaSubtitle: return "Real skin texture and micro-detail with low LR and weighted timesteps."
         }
     }
 }

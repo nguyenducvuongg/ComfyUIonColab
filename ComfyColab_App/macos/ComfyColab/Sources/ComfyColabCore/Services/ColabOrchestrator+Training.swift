@@ -26,6 +26,76 @@ extension ColabOrchestrator {
         trainingCompletionCountdownSeconds = nil
         lastCompletedTrainingLora = nil
         previousTrainingJobState = .idle
+        trainingStudioPhase = .inactive
+        trainingStudioEnteredAt = nil
+    }
+
+    /// Launches the trainer configured in the studio over the existing SSH `ControlMaster` socket.
+    public func startTrainingJob(_ request: TrainingJobRequest) async {
+        guard trainingStudioPhase.canCompose else {
+            appendLog("[TrainingStudio] Bỏ qua yêu cầu train vì studio chưa sẵn sàng.")
+            return
+        }
+
+        let controlPath = activeControlPath
+            ?? SSHCommandBuilder.defaultControlPath(sessionName: validatedSessionName())
+        let engine = activeSessionMode.trainingConfig?.engine ?? .aiToolkit
+        let launcher = ControlMasterTrainingLauncher(
+            executor: controlMasterExecutor,
+            driveDataPath: settings.driveDataPath
+        )
+
+        trainingStudioPhase = .launching
+        trainingStudioEnteredAt = nil
+        previousTrainingJobState = .idle
+        appendLog("[TrainingStudio] Khởi chạy training '\(request.params.runName)' qua ControlMaster...")
+
+        do {
+            let result = try await launcher.launch(request, engine: engine, controlPath: controlPath)
+            if result.ok {
+                trainingStudioPhase = .running
+                appendLog("[TrainingStudio] Trainer đang chạy (PID \(result.pid.map(String.init) ?? "?")).")
+            } else {
+                let message = result.error ?? "Không khởi chạy được trainer."
+                trainingStudioPhase = .failed(message)
+                appendLog("[TrainingStudio] start-training thất bại: \(message)")
+            }
+        } catch {
+            trainingStudioPhase = .failed(error.localizedDescription)
+            appendLog("[TrainingStudio] start-training lỗi: \(error.localizedDescription)")
+        }
+    }
+
+    /// Re-runs `prepare-training --print-marker` to refresh folders/datasets without restarting the runtime.
+    public func rescanTrainingSetup() async {
+        guard case .awaitingConfiguration = trainingStudioPhase,
+              let controlPath = activeControlPath else {
+            return
+        }
+
+        let engine = activeSessionMode.trainingConfig?.engine ?? .aiToolkit
+        let command = SSHCommandBuilder.buildPrepareTrainingPayload(
+            driveDataPath: settings.driveDataPath,
+            engine: engine
+        )
+        guard let result = try? await controlMasterExecutor.run(
+            controlPath: controlPath,
+            remoteCommand: command,
+            stdinData: nil,
+            timeoutSeconds: 180
+        ), let report = TrainingSetupReport.decodeLatestPreparedMarker(in: result.stdoutString) else {
+            appendLog("[TrainingStudio] Quét lại thư mục training không trả về marker hợp lệ.")
+            return
+        }
+
+        trainingStudioPhase = .awaitingConfiguration(report)
+        trainingStudioEnteredAt = Date()
+    }
+
+    /// Seeds the studio phase for tests that start from a prepared runtime without a live tunnel.
+    func setTrainingStudioPhaseForTesting(_ phase: TrainingStudioPhase) {
+        trainingStudioPhase = phase
+        trainingStudioEnteredAt = phase.canCompose ? Date() : nil
     }
 
     func processTrainingGuardTelemetry(_ snapshot: TelemetrySnapshot) {
@@ -39,6 +109,12 @@ extension ColabOrchestrator {
 
         let prev = previousTrainingJobState
         previousTrainingJobState = tStatus.state
+
+        if tStatus.state == .completed, trainingStudioPhase.isProgress {
+            trainingStudioPhase = .completed(tStatus.lastExportedLora)
+        } else if tStatus.state == .failed, trainingStudioPhase.isProgress {
+            trainingStudioPhase = .failed("Training thất bại — xem log phiên.")
+        }
 
         if tStatus.state.isActiveWork {
             if trainingCompletionCountdownSeconds != nil {

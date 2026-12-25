@@ -289,6 +289,8 @@ public enum SSHCommandBuilder {
                 "--training-model-family", shellSingleQuote(trainingConfig.modelFamily.pythonKey),
                 "--training-objective", shellSingleQuote(trainingConfig.objective.rawValue),
                 "--training-dataset", shellSingleQuote(trainingConfig.datasetRelativePath),
+                "--training-autostop", trainingConfig.autoStopOnComplete ? "1" : "0",
+                "--training-grace", "\(trainingConfig.postCompleteGraceMinutes)",
                 "--persist-hf-cache", trainingConfig.persistHuggingFaceCache ? "1" : "0"
             ])
             let trimmedTrigger = trainingConfig.triggerWord.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -352,6 +354,30 @@ public enum SSHCommandBuilder {
             "ENGINE_DIR='/content/ComfyUIonColab/ComfyColab_App'; [ -d \"$ENGINE_DIR/comfycolab\" ] || ENGINE_DIR='/content/ComfyUIonColab'"
         let dryFlag = dryRun ? " --dry-run" : ""
         let inner = "\(engineResolve); PYTHONPATH=\"$ENGINE_DIR\" python3 -u -m comfycolab cleanup --drive-path \(shellSingleQuote(driveDataPath))\(dryFlag)"
+        return "bash -lc \(shellSingleQuote(inner))"
+    }
+
+    /// Builds `comfycolab start-training --stdin-json` payload; the request JSON is piped over stdin.
+    public static func buildStartTrainingPayload(
+        driveDataPath: String = AppSettings.defaultDriveDataPath,
+        engine: LoRATrainingEngine = .aiToolkit
+    ) -> String {
+        let engineResolve =
+            "ENGINE_DIR='/content/ComfyUIonColab/ComfyColab_App'; [ -d \"$ENGINE_DIR/comfycolab\" ] || ENGINE_DIR='/content/ComfyUIonColab'"
+        let inner =
+            "\(engineResolve); PYTHONPATH=\"$ENGINE_DIR\" python3 -u -m comfycolab start-training --stdin-json --engine \(engine.rawValue) --drive-path \(shellSingleQuote(driveDataPath))"
+        return "bash -lc \(shellSingleQuote(inner))"
+    }
+
+    /// Builds `comfycolab prepare-training --print-marker` payload used to refresh the studio setup report.
+    public static func buildPrepareTrainingPayload(
+        driveDataPath: String = AppSettings.defaultDriveDataPath,
+        engine: LoRATrainingEngine = .aiToolkit
+    ) -> String {
+        let engineResolve =
+            "ENGINE_DIR='/content/ComfyUIonColab/ComfyColab_App'; [ -d \"$ENGINE_DIR/comfycolab\" ] || ENGINE_DIR='/content/ComfyUIonColab'"
+        let inner =
+            "\(engineResolve); PYTHONPATH=\"$ENGINE_DIR\" python3 -u -m comfycolab prepare-training --print-marker --engine \(engine.rawValue) --drive-path \(shellSingleQuote(driveDataPath))"
         return "bash -lc \(shellSingleQuote(inner))"
     }
 

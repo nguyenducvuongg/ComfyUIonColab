@@ -9,15 +9,18 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from .config import DEFAULT_DRIVE_DATA_DIR
+from .config import DEFAULT_DRIVE_DATA_DIR, DEFAULT_TRAINING_SYNC_PID_FILE
 
 DEFAULT_TELEMETRY_PORT = 8199
 DEFAULT_TRAINING_STATUS_FILE = "/tmp/comfycolab_training_status.json"
 DEFAULT_TELEMETRY_PID_FILE = "/tmp/comfycolab_telemetry.pid"
+VALID_TRAINING_STATES = ("idle", "training", "syncing", "completed", "failed")
+GPU_ACTIVE_THRESHOLD = 15.0
 
 TRAINER_CMDLINE_PATTERNS = (
     "run.py",
@@ -99,7 +102,7 @@ def detect_active_trainer_process(proc_root="/proc"):
             if not raw:
                 continue
             cmdline = raw.replace(b"\x00", b" ").decode("utf-8", errors="ignore")
-            if "telemetry_agent" in cmdline or "sync_daemon" in cmdline:
+            if "telemetry_agent" in cmdline or "sync_daemon" in cmdline or "training-sync-daemon" in cmdline:
                 continue
             lower = cmdline.lower()
             for pat in TRAINER_CMDLINE_PATTERNS:
@@ -143,11 +146,41 @@ def collect_system_stats(data_dir=DEFAULT_DRIVE_DATA_DIR, gpu_info_override=None
     }
 
 
+def _is_sync_daemon_alive(sync_pid_file):
+    if not sync_pid_file:
+        return False
+    from .sync_daemon import _is_pid_alive, _read_pid_file
+
+    return _is_pid_alive(_read_pid_file(sync_pid_file))
+
+
+def _write_training_status_file(status_file, payload):
+    if not status_file:
+        return
+    parent = os.path.dirname(os.path.abspath(status_file))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".train_status_", dir=parent or "/tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp_path, status_file)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
 def collect_queue_payload(
     status_file=DEFAULT_TRAINING_STATUS_FILE,
     engine="ai_toolkit",
     gpu_info_override=None,
     active_trainer_override=None,
+    sync_pid_file=None,
+    previous_active=False,
+    persist=False,
 ):
     """Tổng hợp JSON `/queue` tương thích `TelemetryService` kèm `training_status` chi tiết."""
     status_data = {}
@@ -168,18 +201,44 @@ def collect_queue_payload(
         else detect_active_trainer_process()
     )
 
-    state = str(status_data.get("state") or "idle").strip().lower()
-    if state not in ("idle", "training", "syncing", "completed", "failed"):
-        state = "idle"
+    stored_state = str(status_data.get("state") or "idle").strip().lower()
+    if stored_state not in VALID_TRAINING_STATES:
+        stored_state = "idle"
 
-    if (trainer_proc or gpu_util >= 15.0) and state in ("idle", "completed"):
+    active = bool(trainer_proc) or gpu_util >= GPU_ACTIVE_THRESHOLD
+    if active:
         state = "training"
+    elif stored_state == "failed":
+        state = "failed"
+    elif stored_state in ("training", "syncing") or previous_active:
+        state = "syncing" if _is_sync_daemon_alive(sync_pid_file) else "completed"
+    else:
+        state = stored_state
+
+    active_job = status_data.get("active_job") or trainer_proc
+    if persist and status_file and (
+        state != stored_state
+        or (active and trainer_proc and status_data.get("active_job") != trainer_proc)
+    ):
+        updated = dict(status_data)
+        updated.update(
+            {
+                "state": state,
+                "engine": updated.get("engine") or engine,
+                "active_job": active_job,
+                "step": int(updated.get("step") or 0),
+                "total_steps": int(updated.get("total_steps") or 0),
+                "last_exported_lora": updated.get("last_exported_lora"),
+                "updated_at": time.time(),
+            }
+        )
+        _write_training_status_file(status_file, updated)
 
     is_active_work = state in ("training", "syncing")
     training_status = {
         "state": state,
         "engine": status_data.get("engine") or engine,
-        "active_job": status_data.get("active_job") or trainer_proc,
+        "active_job": active_job,
         "step": int(status_data.get("step") or 0),
         "total_steps": int(status_data.get("total_steps") or 0),
         "last_exported_lora": status_data.get("last_exported_lora"),
@@ -200,6 +259,7 @@ def create_telemetry_server(
     web_port=8188,
     data_dir=DEFAULT_DRIVE_DATA_DIR,
     status_file=DEFAULT_TRAINING_STATUS_FILE,
+    sync_pid_file=DEFAULT_TRAINING_SYNC_PID_FILE,
 ):
     """Tạo instance `ThreadingHTTPServer` cho telemetry agent (dễ kiểm thử unit test)."""
     config = {
@@ -208,7 +268,9 @@ def create_telemetry_server(
         "web_port": int(web_port),
         "data_dir": data_dir,
         "status_file": status_file,
+        "sync_pid_file": sync_pid_file,
     }
+    state_tracker = {"active": False}
 
     class TelemetryHandler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -240,13 +302,15 @@ def create_telemetry_server(
             elif path == "/system_stats":
                 self._write_json(200, collect_system_stats(data_dir=config["data_dir"]))
             elif path == "/queue":
-                self._write_json(
-                    200,
-                    collect_queue_payload(
-                        status_file=config["status_file"],
-                        engine=config["engine"],
-                    ),
+                payload = collect_queue_payload(
+                    status_file=config["status_file"],
+                    engine=config["engine"],
+                    sync_pid_file=config["sync_pid_file"],
+                    previous_active=state_tracker["active"],
+                    persist=True,
                 )
+                state_tracker["active"] = payload["training_status"]["state"] in ("training", "syncing")
+                self._write_json(200, payload)
             else:
                 self._write_json(404, {"error": "not found"})
 
@@ -262,6 +326,7 @@ def start_telemetry_agent_detached(
     status_file=DEFAULT_TRAINING_STATUS_FILE,
     pid_file=DEFAULT_TELEMETRY_PID_FILE,
     log_file="/tmp/comfycolab_telemetry.log",
+    sync_pid_file=DEFAULT_TRAINING_SYNC_PID_FILE,
 ):
     """Khởi chạy telemetry agent trong tiến trình tách rời và lưu PID."""
     from .sync_daemon import _is_pid_alive, _read_pid_file
@@ -290,6 +355,8 @@ def start_telemetry_agent_detached(
         str(status_file),
         "--pid-file",
         str(pid_file),
+        "--sync-pid-file",
+        str(sync_pid_file),
     ]
     log_dir = os.path.dirname(os.path.abspath(log_file))
     if log_dir:
@@ -326,6 +393,7 @@ def main(argv=None):
     parser.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
     parser.add_argument("--status-file", default=DEFAULT_TRAINING_STATUS_FILE)
     parser.add_argument("--pid-file", default=DEFAULT_TELEMETRY_PID_FILE)
+    parser.add_argument("--sync-pid-file", default=DEFAULT_TRAINING_SYNC_PID_FILE)
     args = parser.parse_args(argv)
 
     pid_dir = os.path.dirname(os.path.abspath(args.pid_file))
@@ -341,6 +409,7 @@ def main(argv=None):
         web_port=args.web_port,
         data_dir=args.drive_path,
         status_file=args.status_file,
+        sync_pid_file=args.sync_pid_file,
     )
     try:
         server.serve_forever(poll_interval=0.5)

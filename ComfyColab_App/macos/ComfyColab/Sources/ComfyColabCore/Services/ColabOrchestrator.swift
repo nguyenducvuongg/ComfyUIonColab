@@ -288,6 +288,7 @@ private final class OnceContinuationGate<Value: Sendable>: @unchecked Sendable {
 private final class ReadinessModeBox: @unchecked Sendable {
     private let lock = NSLock()
     private var kind: SessionKind
+    private var isPrepared = false
 
     init(initialKind: SessionKind) {
         self.kind = initialKind
@@ -303,6 +304,18 @@ private final class ReadinessModeBox: @unchecked Sendable {
         lock.lock()
         kind = newKind
         lock.unlock()
+    }
+
+    func markPrepared() {
+        lock.lock()
+        isPrepared = true
+        lock.unlock()
+    }
+
+    func prepared() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isPrepared
     }
 }
 
@@ -525,6 +538,8 @@ public final class ColabOrchestrator: ObservableObject {
     @Published public internal(set) var activeTelemetryLocalPort: Int?
     @Published public internal(set) var trainingCompletionCountdownSeconds: Int?
     @Published public internal(set) var lastCompletedTrainingLora: String?
+    @Published public internal(set) var trainingStudioPhase: TrainingStudioPhase = .inactive
+    @Published public internal(set) var trainingStudioEnteredAt: Date?
     @Published public var settings: AppSettings
 
     /// True whenever a remote VM may still be running and incurring Compute Units, including mid-session errors.
@@ -753,6 +768,8 @@ public final class ColabOrchestrator: ObservableObject {
         activeSessionMode = resolvedMode
         activeTelemetryLocalPort = nil
         resetTrainingGuardState()
+        trainingStudioPhase = resolvedMode.isTraining ? .preparing : .inactive
+        trainingStudioEnteredAt = nil
 
         activeGPUConfig = config
         authReturnState = nil
@@ -872,6 +889,8 @@ public final class ColabOrchestrator: ObservableObject {
         activeSessionMode = .comfyUI
         activeTelemetryLocalPort = nil
         resetTrainingGuardState()
+        trainingStudioPhase = .inactive
+        trainingStudioEnteredAt = nil
         tailscaleURL = nil
         storageHealth = nil
         lastStorageCleanup = nil
@@ -1454,20 +1473,23 @@ public final class ColabOrchestrator: ObservableObject {
                                 tailscaleURL = detectedURL
                                 appendLog("[ColabOrchestrator] Tailscale Direct URL ready: \(detectedURL.absoluteString)")
                             }
-                        case .sessionMetadataDetected(let kind, let engine):
-                            readinessModeBox.set(kind)
-                            switch kind {
+                        case .sessionMetadataDetected(let meta):
+                            readinessModeBox.set(meta.mode)
+                            switch meta.mode {
                             case .comfyUI:
                                 activeSessionMode = .comfyUI
                             case .loraTraining:
-                                var config = activeSessionMode.trainingConfig
+                                let base = activeSessionMode.trainingConfig
                                     ?? selectedSessionMode.trainingConfig
                                     ?? LoRATrainingConfig()
-                                if let engine {
-                                    config.engine = engine
-                                }
-                                activeSessionMode = .loraTraining(config)
+                                activeSessionMode = .loraTraining(meta.merged(into: base))
                             }
+                        case .trainingPrepared(let report):
+                            readinessModeBox.set(.loraTraining)
+                            readinessModeBox.markPrepared()
+                            trainingStudioPhase = .awaitingConfiguration(report)
+                            trainingStudioEnteredAt = Date()
+                            probeGate.open()
                         default:
                             break
                         }
@@ -1508,6 +1530,11 @@ public final class ColabOrchestrator: ObservableObject {
                 activeLocalURL = localURL
                 driveFileService.bindConnection(controlPath: controlPath, driveRootPath: settings.driveDataPath)
                 state = .ready(localURL: localURL)
+                if activeSessionMode.isTraining,
+                   trainingStudioPhase == .inactive || trainingStudioPhase == .preparing {
+                    // Reattached to a run already training (the prepared marker is only printed before launch).
+                    trainingStudioPhase = .running
+                }
                 if autoOpenBrowserOnReady && settings.openMode == .externalBrowser {
                     _ = browserOpener.open(preferredWorkspaceURL ?? localURL)
                 }
@@ -1751,20 +1778,22 @@ public final class ColabOrchestrator: ObservableObject {
                                 tailscaleURL = detectedURL
                                 appendLog("[ColabOrchestrator] Tailscale Direct URL ready: \(detectedURL.absoluteString)")
                             }
-                        case .sessionMetadataDetected(let kind, let engine):
-                            readinessModeBox.set(kind)
-                            switch kind {
+                        case .sessionMetadataDetected(let meta):
+                            readinessModeBox.set(meta.mode)
+                            switch meta.mode {
                             case .comfyUI:
                                 activeSessionMode = .comfyUI
                             case .loraTraining:
-                                var config = activeSessionMode.trainingConfig
+                                let base = activeSessionMode.trainingConfig
                                     ?? selectedSessionMode.trainingConfig
                                     ?? LoRATrainingConfig()
-                                if let engine {
-                                    config.engine = engine
-                                }
-                                activeSessionMode = .loraTraining(config)
+                                activeSessionMode = .loraTraining(meta.merged(into: base))
                             }
+                        case .trainingPrepared(let report):
+                            readinessModeBox.set(.loraTraining)
+                            readinessModeBox.markPrepared()
+                            trainingStudioPhase = .awaitingConfiguration(report)
+                            trainingStudioEnteredAt = Date()
                         default:
                             break
                         }
@@ -1796,6 +1825,11 @@ public final class ColabOrchestrator: ObservableObject {
                 activeLocalURL = localURL
                 driveFileService.bindConnection(controlPath: controlPath, driveRootPath: settings.driveDataPath)
                 state = .ready(localURL: localURL)
+                if activeSessionMode.isTraining,
+                   trainingStudioPhase == .inactive || trainingStudioPhase == .preparing {
+                    // Reattached to a run already training (the prepared marker is only printed before launch).
+                    trainingStudioPhase = .running
+                }
                 appendLog("[ColabOrchestrator] Reconnected SSH tunnel cleanly on port \(localPort).")
                 let telemetryBaseURL: URL = {
                     guard activeSessionMode.isTraining else { return localURL }
@@ -1856,6 +1890,11 @@ public final class ColabOrchestrator: ObservableObject {
                     }
                     let deadline = attemptTimeout.map { Date().addingTimeInterval($0) }
                     while !Task.isCancelled {
+                        if readinessModeBox?.get() == .loraTraining, readinessModeBox?.prepared() == true {
+                            // `prepare-training` finished and printed the setup marker; nothing serves 8188 yet.
+                            coordinator.resumeOnce(with: .ready)
+                            return
+                        }
                         if let deadline, Date() >= deadline {
                             coordinator.resumeOnce(with: .exited(-1))
                             return

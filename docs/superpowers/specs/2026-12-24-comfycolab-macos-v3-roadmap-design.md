@@ -15,6 +15,7 @@ Evolve the `ComfyColab_App` v2.5.0 macOS desktop orchestrator into a maintainabl
    - `-L 127.0.0.1:<localTelemetryPort>:127.0.0.1:8199` (Universal Telemetry Agent in training mode)
    - OpenSSH `ControlMaster` socket using a dedicated non-PTY `Process` executor (`ControlMasterExecutor`) for binary-safe Drive file transfers, cleanup, and model downloads.
 3. **Pre-Connect 2-Option Mode Choice**: Before provisioning GPU, users choose either **ComfyUI Studio** or **LoRA Training Studio** (with model-family-aware recommendations between `Ostris AI-Toolkit` and `Kohya_ss`), giving training jobs 100% of GPU VRAM and fast boot without ComfyUI custom nodes.
+   - *Superseded (2026-12-25)* by `2026-12-25-training-studio-prepare-then-confirm-design.md`: the **mode** is still chosen pre-connect, but training **parameters and launch** now happen only after the runtime is prepared (GPU + Drive + folders + env → Auto/Manual → Confirm & Train).
 4. **Visible In-App Optimization**: Boot profiles, GPU-matched VRAM/precision presets, SageAttention control, per-stage boot timing profiler, Compute Units cost estimation, Optimization Advisor hints, and Drive/NVMe storage health + 1-click cleanup.
 5. **Interactive Drive Explorer**: Lazy-loaded hierarchical folder tree, Finder drag-and-drop dataset uploads, image thumbnails, live caption/config text editing, downloads to Mac, and safe protected-directory guards.
 

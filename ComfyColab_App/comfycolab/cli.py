@@ -17,9 +17,13 @@ from .config import (
     DEFAULT_DRIVE_DATA_DIR,
     DEFAULT_SERVER_PID_FILE,
     DEFAULT_SYNC_PID_FILE,
+    DEFAULT_TRAINING_LOG_FILE,
+    DEFAULT_TRAINING_PID_FILE,
+    DEFAULT_TRAINING_SYNC_PID_FILE,
     DEFAULT_TAILSCALE_HOSTNAME,
 )
 from .environment import find_tcmalloc_path, get_pytorch_cuda_index_url
+from .telemetry_agent import DEFAULT_TRAINING_STATUS_FILE
 
 
 def run_doctor(data_dir=DEFAULT_DRIVE_DATA_DIR, include_storage=False):
@@ -65,7 +69,23 @@ def run_drive_fs(parsed):
 
 def run_serve_training(parsed):
     """Cài đặt và khởi chạy LoRA Training Studio headless."""
-    from .training import launch_training_headless
+    from .training import launch_training_headless, prepare_training_session
+
+    if getattr(parsed, "prepare_only", False):
+        prepare_training_session(
+            engine=parsed.engine,
+            drive_path=parsed.drive_path,
+            model_family=parsed.model_family,
+            objective=parsed.objective,
+            dataset_rel_path=parsed.dataset_rel_path,
+            trigger_word=parsed.trigger_word,
+            persist_hf_cache=parsed.persist_hf_cache,
+            web_port=parsed.port,
+            telemetry_port=parsed.telemetry_port,
+            auto_stop_on_complete=parsed.auto_stop_on_complete,
+            post_complete_grace_minutes=parsed.post_complete_grace_minutes,
+        )
+        return 0
 
     return int(
         launch_training_headless(
@@ -81,6 +101,72 @@ def run_serve_training(parsed):
             objective=parsed.objective,
             dataset_rel_path=parsed.dataset_rel_path,
             trigger_word=parsed.trigger_word,
+            auto_stop_on_complete=parsed.auto_stop_on_complete,
+            post_complete_grace_minutes=parsed.post_complete_grace_minutes,
+        )
+    )
+
+
+def run_prepare_training_cmd(parsed):
+    """Quét lại Drive + môi trường training và in marker sẵn sàng (không khởi chạy trainer)."""
+    from .training import prepare_training_session
+
+    prepare_training_session(
+        engine=parsed.engine,
+        drive_path=parsed.drive_path,
+        model_family=parsed.model_family,
+        objective=parsed.objective,
+        dataset_rel_path=parsed.dataset_rel_path,
+        trigger_word=parsed.trigger_word,
+        persist_hf_cache=parsed.persist_hf_cache,
+        web_port=parsed.port,
+        telemetry_port=parsed.telemetry_port,
+    )
+    return 0
+
+
+def run_start_training_cmd(parsed):
+    """Đọc yêu cầu train (JSON qua stdin), sinh config run và khởi chạy trainer."""
+    from .training import TrainingJobError, launch_training_job
+
+    raw = sys.stdin.read() if parsed.stdin_json else ""
+    try:
+        request = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        print(json.dumps({"ok": False, "error": "JSON yêu cầu không hợp lệ.", "code": "invalid_config"}), flush=True)
+        return 2
+    try:
+        result = launch_training_job(
+            request,
+            drive_data_dir=parsed.drive_path,
+            engine=parsed.engine,
+            venv_python=parsed.venv_python or None,
+            port=parsed.port,
+            pid_file=parsed.pid_file,
+            log_file=parsed.log_file,
+            status_file=parsed.status_file,
+        )
+    except TrainingJobError as exc:
+        print(json.dumps({"ok": False, "error": exc.message, "code": exc.code}, ensure_ascii=False), flush=True)
+        return 2
+    print(json.dumps(result, ensure_ascii=False), flush=True)
+    return 0
+
+
+def run_training_sync_daemon_cmd(parsed):
+    """Chạy tiến trình nền đồng bộ checkpoint/LoRA training tách rời sang Drive."""
+    from .training import run_training_sync_daemon
+
+    return int(
+        run_training_sync_daemon(
+            local_output_dir=parsed.local_output,
+            drive_runs_dir=parsed.runs_dir,
+            drive_loras_dir=parsed.loras_dir,
+            status_file=parsed.status_file,
+            engine=parsed.engine,
+            pid_file=parsed.pid_file,
+            sync_pid_file=parsed.sync_pid_file,
+            poll_interval=parsed.interval,
         )
     )
 
@@ -238,8 +324,45 @@ def main(argv=None):
     train_p.add_argument("--enable-tailscale", action="store_true", dest="enable_tailscale", default=False)
     train_p.add_argument("--no-enable-tailscale", action="store_false", dest="enable_tailscale")
     train_p.add_argument("--tailscale-hostname", default=DEFAULT_TAILSCALE_HOSTNAME)
+    train_p.add_argument("--auto-stop-on-complete", action="store_true", dest="auto_stop_on_complete", default=True)
+    train_p.add_argument("--no-auto-stop-on-complete", action="store_false", dest="auto_stop_on_complete")
+    train_p.add_argument("--post-complete-grace-minutes", type=int, default=5)
     train_p.add_argument("--detach", action="store_true", dest="detach", default=False)
     train_p.add_argument("--no-detach", action="store_false", dest="detach")
+    train_p.add_argument("--prepare-only", action="store_true", dest="prepare_only", default=False)
+
+    prep_p = sub.add_parser("prepare-training", help="Chuẩn bị môi trường LoRA training (không khởi chạy trainer)")
+    prep_p.add_argument("--engine", choices=["ai_toolkit", "kohya_ss"], default="ai_toolkit")
+    prep_p.add_argument("--model-family", default="flux")
+    prep_p.add_argument("--objective", default="character_consistency")
+    prep_p.add_argument("--dataset-rel-path", default="training/datasets")
+    prep_p.add_argument("--trigger-word", default="")
+    prep_p.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    prep_p.add_argument("--port", type=int, default=8188)
+    prep_p.add_argument("--telemetry-port", type=int, default=8199)
+    prep_p.add_argument("--persist-hf-cache", action="store_true", dest="persist_hf_cache", default=True)
+    prep_p.add_argument("--no-persist-hf-cache", action="store_false", dest="persist_hf_cache")
+    prep_p.add_argument("--print-marker", action="store_true", dest="print_marker", default=False)
+
+    start_p = sub.add_parser("start-training", help="Sinh config run và khởi chạy trainer theo tham số người dùng chọn")
+    start_p.add_argument("--stdin-json", action="store_true", dest="stdin_json", default=False)
+    start_p.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    start_p.add_argument("--engine", choices=["ai_toolkit", "kohya_ss"], default="ai_toolkit")
+    start_p.add_argument("--port", type=int, default=8188)
+    start_p.add_argument("--venv-python", default="")
+    start_p.add_argument("--pid-file", default=DEFAULT_TRAINING_PID_FILE)
+    start_p.add_argument("--log-file", default=DEFAULT_TRAINING_LOG_FILE)
+    start_p.add_argument("--status-file", default=DEFAULT_TRAINING_STATUS_FILE)
+
+    tsync_p = sub.add_parser("training-sync-daemon", help="Chạy nền đồng bộ output LoRA training sang Drive")
+    tsync_p.add_argument("--local-output", required=True)
+    tsync_p.add_argument("--runs-dir", required=True)
+    tsync_p.add_argument("--loras-dir", required=True)
+    tsync_p.add_argument("--status-file", default=DEFAULT_TRAINING_STATUS_FILE)
+    tsync_p.add_argument("--engine", choices=["ai_toolkit", "kohya_ss"], default="ai_toolkit")
+    tsync_p.add_argument("--pid-file", default=DEFAULT_SERVER_PID_FILE)
+    tsync_p.add_argument("--sync-pid-file", default=DEFAULT_TRAINING_SYNC_PID_FILE)
+    tsync_p.add_argument("--interval", type=float, default=15.0)
 
     conn_p = sub.add_parser("connect", help="Kết nối từ máy cá nhân tới Colab qua SSH-Tailscale")
     conn_p.add_argument("args", nargs=argparse.REMAINDER)
@@ -310,6 +433,10 @@ def main(argv=None):
         return run_drive_fs(parsed)
     if parsed.command == "serve-training":
         return run_serve_training(parsed)
+    if parsed.command == "prepare-training":
+        return run_prepare_training_cmd(parsed)
+    if parsed.command == "start-training":
+        return run_start_training_cmd(parsed)
     if parsed.command == "connect":
         from scripts.local_connect import main as connect_main
         return connect_main(parsed.args)
@@ -319,4 +446,6 @@ def main(argv=None):
         return run_download(parsed)
     if parsed.command == "sync-daemons":
         return run_sync_daemons_cmd(parsed)
+    if parsed.command == "training-sync-daemon":
+        return run_training_sync_daemon_cmd(parsed)
     return 0

@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import os
@@ -5,6 +6,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import unittest
 from contextlib import closing, redirect_stdout
 from unittest.mock import patch
@@ -16,9 +18,13 @@ from comfycolab.telemetry_agent import (
     create_telemetry_server,
 )
 from comfycolab.training import (
+    TrainingJobError,
     build_training_launch_command,
     ensure_training_venv,
+    format_session_meta_marker,
+    launch_training_job,
     prepare_training_directories,
+    read_session_metadata,
     sync_training_outputs_once,
     update_training_status,
     write_session_metadata,
@@ -74,6 +80,139 @@ class TestLoRATraining(unittest.TestCase):
         self.assertIn("8188", cmd_kohya)
         self.assertEqual(cwd_kohya, "/content/kohya_ss")
         self.assertNotIn("HF_HOME", env_kohya)
+
+    def test_prepare_training_directories_reports_created_and_existing(self):
+        ds_root = os.path.join(self.drive_dir, "training", "datasets")
+        os.makedirs(os.path.join(ds_root, "portrait_hd"), exist_ok=True)
+        with open(os.path.join(ds_root, "portrait_hd", "a.png"), "wb") as f:
+            f.write(b"png")
+        with open(os.path.join(ds_root, "portrait_hd", "a.txt"), "w", encoding="utf-8") as f:
+            f.write("sks hero")
+        os.makedirs(os.path.join(ds_root, "empty_set"), exist_ok=True)
+
+        first = prepare_training_directories(self.drive_dir)
+        second = prepare_training_directories(self.drive_dir)
+
+        self.assertTrue(os.path.isdir(first["datasets"]))
+        created = {d["path"]: d["created"] for d in first["dirs"]}
+        self.assertTrue(created["training/configs/ai_toolkit"])
+        self.assertFalse(created["training/datasets"])  # already created by this test
+        self.assertEqual([d["path"] for d in second["dirs"] if d["created"]], [])
+        self.assertEqual(
+            {(d["path"], d["image_count"], d["caption_count"]) for d in first["dataset_sets"]},
+            {("portrait_hd", 1, 1), ("empty_set", 0, 0)},
+        )
+
+    def test_prepare_only_reports_and_does_not_launch_trainer(self):
+        meta_file = os.path.join(self.tmp_root, "session.json")
+        with patch("comfycolab.training.mount_google_drive", return_value=self.drive_dir), \
+             patch("comfycolab.training.install_system_dependencies"), \
+             patch("comfycolab.training.setup_ai_toolkit", return_value="/venv/ai-toolkit/bin/python"), \
+             patch("comfycolab.training.start_telemetry_agent_detached"), \
+             patch("comfycolab.training.start_training_sync_daemon_detached"), \
+             patch("comfycolab.training.subprocess.Popen") as popen, \
+             patch("comfycolab.training.DEFAULT_SESSION_META_FILE", meta_file), \
+             redirect_stdout(io.StringIO()) as out:
+            rc = cli.main([
+                "serve-training", "--prepare-only", "--engine", "ai_toolkit",
+                "--model-family", "flux", "--objective", "character_consistency",
+                "--dataset-rel-path", "training/datasets", "--drive-path", self.drive_dir,
+                "--detach",
+            ])
+        self.assertEqual(rc, 0)
+        popen.assert_not_called()
+        marker = [l for l in out.getvalue().splitlines() if l.startswith("[COMFYCOLAB_TRAINING_PREPARED:")][0]
+        payload = json.loads(base64.urlsafe_b64decode(marker.split(":", 1)[1].rstrip("]") + "=="))
+        self.assertEqual(payload["engine"], "ai_toolkit")
+        self.assertIn("dirs", payload)
+        self.assertEqual(read_session_metadata(meta_file)["state"], "prepared")
+
+    def test_start_training_renders_manual_overrides_and_blocks_second_run(self):
+        ds = os.path.join(self.drive_dir, "training", "datasets", "portrait_hd")
+        os.makedirs(ds, exist_ok=True)
+        for i in range(3):
+            with open(os.path.join(ds, f"{i}.png"), "wb") as f:
+                f.write(b"png")
+        trainer_cmd = [os.sys.executable, "-c", "import time; time.sleep(0.5)"]
+        trainer = subprocess.Popen(trainer_cmd)
+        pid_file = os.path.join(self.tmp_root, "trainer.pid")
+        with open(pid_file, "w", encoding="utf-8") as f:
+            f.write(f"{trainer.pid}\n")
+        try:
+            base = {"model_family": "flux", "objective": "character_consistency",
+                    "dataset_rel_path": "training/datasets/portrait_hd", "trigger_word": "sks hero",
+                    "run_name": "portrait_v1", "rank": 16, "alpha": 8, "learning_rate": "5e-5",
+                    "steps": 800, "resolution_or_frames": "768,1024", "persist_hf_cache": True}
+            with patch("comfycolab.training.subprocess.Popen") as popen, \
+                 patch("comfycolab.training.start_training_sync_daemon_detached"):
+                popen.return_value.pid = 4242
+                result = launch_training_job(
+                    {"mode": "manual", "template_id": None, "params": base},
+                    drive_data_dir=self.drive_dir, engine="ai_toolkit",
+                    venv_python="/venv/ai-toolkit/bin/python", port=8188,
+                    pid_file=os.path.join(self.tmp_root, "new.pid"),
+                    log_file=os.path.join(self.tmp_root, "train.log"),
+                    status_file=os.path.join(self.tmp_root, "status.json"),
+                )
+            with open(result["config_path"], encoding="utf-8") as cf:
+                config_text = cf.read()
+            self.assertIn("rank: 16", config_text)
+            self.assertIn("alpha: 8", config_text)
+            self.assertIn("lr: 5e-5", config_text)
+            self.assertIn("steps: 800", config_text)
+            self.assertIn("portrait_hd", config_text)
+            with self.assertRaises(TrainingJobError) as ctx:
+                launch_training_job(
+                    {"mode": "manual", "params": base}, drive_data_dir=self.drive_dir,
+                    engine="ai_toolkit", venv_python="/venv/ai-toolkit/bin/python", port=8188,
+                    pid_file=pid_file, log_file=os.path.join(self.tmp_root, "train.log"),
+                    status_file=os.path.join(self.tmp_root, "status.json"),
+                )
+            self.assertEqual(ctx.exception.code, "trainer_already_running")
+        finally:
+            trainer.kill()
+            trainer.wait(timeout=2)
+
+    def test_start_training_rejects_empty_dataset(self):
+        os.makedirs(os.path.join(self.drive_dir, "training", "datasets", "empty_set"), exist_ok=True)
+        params = {"model_family": "sdxl", "objective": "realistic_skin_detail",
+                  "dataset_rel_path": "training/datasets/empty_set", "run_name": "empty_run",
+                  "rank": 8, "alpha": 4, "learning_rate": "1e-4", "steps": 100,
+                  "resolution_or_frames": "1024,1024", "persist_hf_cache": False, "trigger_word": ""}
+        with self.assertRaises(TrainingJobError) as ctx:
+            launch_training_job({"mode": "manual", "params": params},
+                                drive_data_dir=self.drive_dir, engine="kohya_ss",
+                                venv_python="/venv/kohya/bin/python", port=8188,
+                                pid_file=os.path.join(self.tmp_root, "k.pid"),
+                                log_file=os.path.join(self.tmp_root, "k.log"),
+                                status_file=os.path.join(self.tmp_root, "k.json"))
+        self.assertEqual(ctx.exception.code, "dataset_empty")
+
+    def test_start_training_cli_returns_error_json_for_empty_dataset(self):
+        os.makedirs(os.path.join(self.drive_dir, "training", "datasets", "empty_set"), exist_ok=True)
+        request = {
+            "mode": "manual",
+            "template_id": None,
+            "params": {
+                "model_family": "sdxl", "objective": "realistic_skin_detail",
+                "dataset_rel_path": "training/datasets/empty_set", "run_name": "empty_run",
+                "rank": 8, "alpha": 4, "learning_rate": "1e-4", "steps": 100,
+                "resolution_or_frames": "1024,1024", "persist_hf_cache": False, "trigger_word": "",
+            },
+        }
+        with patch("sys.stdin", io.StringIO(json.dumps(request))), \
+             redirect_stdout(io.StringIO()) as out:
+            rc = cli.main([
+                "start-training", "--stdin-json", "--engine", "kohya_ss",
+                "--drive-path", self.drive_dir,
+                "--pid-file", os.path.join(self.tmp_root, "cli.pid"),
+                "--log-file", os.path.join(self.tmp_root, "cli.log"),
+                "--status-file", os.path.join(self.tmp_root, "cli.json"),
+            ])
+        self.assertEqual(rc, 2)
+        payload = json.loads(out.getvalue().strip().splitlines()[-1])
+        self.assertEqual(payload["code"], "dataset_empty")
+        self.assertFalse(payload["ok"])
 
     def test_ensure_training_venv_uses_system_site_packages_and_sha256_cache(self):
         venv_dir = os.path.join(self.tmp_root, "venvs", "ai-toolkit")
@@ -206,6 +345,59 @@ class TestLoRATraining(unittest.TestCase):
         self.assertEqual(q_done["training_status"]["state"], "completed")
         self.assertEqual(q_done["training_status"]["last_exported_lora"], "char_sdxl.safetensors")
 
+        # State machine: trainer died while sync daemon alive -> syncing, then -> completed after daemon exit
+        sync_pid_file = os.path.join(self.tmp_root, "training_sync.pid")
+        update_training_status(
+            state="training",
+            engine="kohya_ss",
+            active_job="char_sdxl",
+            step=1000,
+            total_steps=1000,
+            status_file=status_file,
+        )
+        with open(sync_pid_file, "w", encoding="utf-8") as f:
+            f.write(f"{os.getpid()}\n")
+        q_syncing = collect_queue_payload(
+            status_file=status_file,
+            engine="kohya_ss",
+            gpu_info_override={"gpu_util_percent": 1.0},
+            active_trainer_override="",
+            sync_pid_file=sync_pid_file,
+            previous_active=True,
+            persist=True,
+        )
+        self.assertEqual(q_syncing["training_status"]["state"], "syncing")
+        self.assertEqual(len(q_syncing["queue_running"]), 1)
+        with open(status_file, "r", encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["state"], "syncing")
+
+        dead_proc = subprocess.Popen([os.sys.executable, "-c", "pass"])
+        dead_proc.wait(timeout=5)
+        with open(sync_pid_file, "w", encoding="utf-8") as f:
+            f.write(f"{dead_proc.pid}\n")
+        q_completed = collect_queue_payload(
+            status_file=status_file,
+            engine="kohya_ss",
+            gpu_info_override={"gpu_util_percent": 1.0},
+            active_trainer_override="",
+            sync_pid_file=sync_pid_file,
+            previous_active=True,
+            persist=True,
+        )
+        self.assertEqual(q_completed["training_status"]["state"], "completed")
+        self.assertEqual(q_completed["queue_running"], [])
+        with open(status_file, "r", encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["state"], "completed")
+        update_training_status(
+            state="completed",
+            engine="kohya_ss",
+            active_job="char_sdxl",
+            step=1000,
+            total_steps=1000,
+            last_exported_lora="char_sdxl.safetensors",
+            status_file=status_file,
+        )
+
         server = create_telemetry_server(
             port=0,
             mode="lora_training",
@@ -257,6 +449,91 @@ class TestLoRATraining(unittest.TestCase):
         finally:
             server.server_close()
 
+    def test_session_metadata_persists_training_config_and_formats_marker(self):
+        meta_file = os.path.join(self.tmp_root, "session_meta.json")
+        payload = write_session_metadata(
+            mode="lora_training",
+            engine="ai_toolkit",
+            meta_file=meta_file,
+            training_config={
+                "model_family": "krea2",
+                "objective": "realistic_skin_detail",
+                "dataset_rel_path": "training/datasets/portrait hd",
+                "trigger_word": "sks hero;v1",
+                "auto_stop_on_complete": False,
+                "post_complete_grace_minutes": 12,
+                "persist_hf_cache": False,
+            },
+        )
+        loaded = read_session_metadata(meta_file)
+        self.assertEqual(loaded["mode"], "lora_training")
+        self.assertEqual(loaded["training_config"]["model_family"], "krea2")
+        self.assertEqual(loaded["training_config"]["trigger_word"], "sks hero;v1")
+
+        marker = format_session_meta_marker(payload)
+        self.assertTrue(marker.startswith("[COMFYCOLAB_SESSION_META:mode=lora_training;engine=ai_toolkit"))
+        self.assertIn("model_family=krea2", marker)
+        self.assertIn("objective=realistic_skin_detail", marker)
+        self.assertIn("dataset=training%2Fdatasets%2Fportrait%20hd", marker)
+        self.assertIn("trigger=sks%20hero%3Bv1", marker)
+        self.assertIn("autostop=0", marker)
+        self.assertIn("grace=12", marker)
+        self.assertIn("persist_hf=0", marker)
+
+        # Empty trigger word is still transmitted explicitly so re-attach clears stale local values
+        empty_marker = format_session_meta_marker(
+            write_session_metadata(
+                mode="lora_training",
+                engine="kohya_ss",
+                meta_file=meta_file,
+                training_config={"model_family": "sdxl", "trigger_word": "", "auto_stop_on_complete": True},
+            )
+        )
+        self.assertIn(";trigger=;autostop=1", empty_marker)
+
+    def test_training_sync_daemon_flushes_on_trainer_exit_and_cleans_pid(self):
+        local_out = os.path.join(self.tmp_root, "local_out")
+        run_dir = os.path.join(local_out, "my_lora")
+        drive_runs = os.path.join(self.drive_dir, "training", "runs", "ai_toolkit")
+        drive_loras = os.path.join(self.drive_dir, "models", "loras")
+        status_file = os.path.join(self.tmp_root, "status.json")
+        trainer_pid_file = os.path.join(self.tmp_root, "trainer.pid")
+        sync_pid_file = os.path.join(self.tmp_root, "sync.pid")
+        os.makedirs(run_dir, exist_ok=True)
+
+        lora_path = os.path.join(run_dir, "final_lora.safetensors")
+        with open(lora_path, "wb") as f:
+            f.write(b"lora-weights")
+
+        trainer = subprocess.Popen([os.sys.executable, "-c", "import time; time.sleep(0.2)"])
+        reaper = threading.Thread(target=trainer.wait, daemon=True)
+        reaper.start()
+        try:
+            with open(trainer_pid_file, "w", encoding="utf-8") as f:
+                f.write(f"{trainer.pid}\n")
+            rc = cli.main([
+                "training-sync-daemon",
+                "--local-output", local_out,
+                "--runs-dir", drive_runs,
+                "--loras-dir", drive_loras,
+                "--status-file", status_file,
+                "--engine", "ai_toolkit",
+                "--pid-file", trainer_pid_file,
+                "--sync-pid-file", sync_pid_file,
+                "--interval", "0.05",
+            ])
+            self.assertEqual(rc, 0)
+            self.assertTrue(os.path.isfile(os.path.join(drive_loras, "final_lora.safetensors")))
+            self.assertFalse(os.path.exists(sync_pid_file))
+            with open(status_file, "r", encoding="utf-8") as f:
+                self.assertEqual(json.load(f)["last_exported_lora"], "final_lora.safetensors")
+        finally:
+            if trainer.poll() is None:
+                trainer.kill()
+            reaper.join(timeout=2)
+            if trainer.poll() is None:
+                trainer.wait(timeout=2)
+
     def test_cli_serve_training_and_bootstrap_syntax(self):
         with patch("comfycolab.training.launch_training_headless", return_value=0) as mock_launch:
             rc = cli.main([
@@ -270,6 +547,8 @@ class TestLoRATraining(unittest.TestCase):
                 "--port", "8188",
                 "--telemetry-port", "8199",
                 "--no-persist-hf-cache",
+                "--no-auto-stop-on-complete",
+                "--post-complete-grace-minutes", "12",
                 "--detach",
             ])
         self.assertEqual(rc, 0)
@@ -279,6 +558,8 @@ class TestLoRATraining(unittest.TestCase):
         self.assertEqual(mock_launch.call_args.kwargs["dataset_rel_path"], "training/datasets/skin_raw")
         self.assertEqual(mock_launch.call_args.kwargs["trigger_word"], "real_skin_v1")
         self.assertFalse(mock_launch.call_args.kwargs["persist_hf_cache"])
+        self.assertFalse(mock_launch.call_args.kwargs["auto_stop_on_complete"])
+        self.assertEqual(mock_launch.call_args.kwargs["post_complete_grace_minutes"], 12)
         self.assertTrue(mock_launch.call_args.kwargs["detach"])
 
         if shutil.which("bash"):
@@ -291,7 +572,15 @@ class TestLoRATraining(unittest.TestCase):
             self.assertIn("serve-training", text)
             self.assertIn("--training-model-family", text)
             self.assertIn("--training-objective", text)
+            self.assertIn("--training-autostop", text)
+            self.assertIn("--training-grace", text)
+            self.assertIn("--auto-stop-on-complete", text)
+            self.assertIn("--post-complete-grace-minutes", text)
             self.assertIn("COMFYCOLAB_SESSION_META", text)
+            self.assertIn("--prepare-only", text)
+            self.assertIn("prepare-training", text)
+            self.assertIn("--print-marker", text)
+            self.assertIn("COMFYCOLAB_TRAINING_PREPARED", text)
 
     def test_generate_training_preset_models_and_objectives(self):
         from comfycolab.training import generate_training_preset

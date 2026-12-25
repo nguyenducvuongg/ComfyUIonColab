@@ -14,6 +14,9 @@ DEFAULT_SSH_PORT = 2222
 DEFAULT_TAILSCALE_HOSTNAME = "colab-comfy"
 DEFAULT_SERVER_PID_FILE = "/tmp/comfycolab_server.pid"
 DEFAULT_SYNC_PID_FILE = "/tmp/comfycolab_sync.pid"
+DEFAULT_TRAINING_SYNC_PID_FILE = "/tmp/comfycolab_training_sync.pid"
+DEFAULT_TRAINING_PID_FILE = "/tmp/comfycolab_trainer.pid"
+DEFAULT_TRAINING_LOG_FILE = "/tmp/comfycolab_training.log"
 DEFAULT_TAILSCALE_PID_FILE = "/tmp/comfycolab_tailscaled.pid"
 DEFAULT_TAILSCALE_URL_FILE = "/tmp/comfycolab_tailscale_url.txt"
 

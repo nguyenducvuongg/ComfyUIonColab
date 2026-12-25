@@ -709,7 +709,14 @@ struct DashboardView: View {
                     LogConsoleView(orchestrator: orchestrator)
                         .padding(20)
                 case .workspace:
-                    if orchestrator.activeLocalURL == nil {
+                    if orchestrator.activeSessionMode.isTraining, orchestrator.trainingStudioPhase != .inactive {
+                        TrainingStudioView(
+                            controller: controller,
+                            orchestrator: orchestrator,
+                            language: language,
+                            selectedGPU: selectedConfig.gpuType
+                        )
+                    } else if orchestrator.activeLocalURL == nil {
                         workspaceEmptyState
                     } else {
                         Color.clear
@@ -717,7 +724,7 @@ struct DashboardView: View {
                 }
             }
 
-            if let localURL = orchestrator.activeLocalURL {
+            if let localURL = orchestrator.activeLocalURL, !orchestrator.activeSessionMode.isTraining {
                 HStack(spacing: 0) {
                     ComfyWebView(
                         url: localURL,

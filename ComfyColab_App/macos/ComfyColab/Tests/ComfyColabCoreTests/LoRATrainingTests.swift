@@ -264,6 +264,8 @@ final class LoRATrainingTests: XCTestCase {
         XCTAssertTrue(bootstrapCmd.contains("--training-objective '\\''realistic_skin_detail'\\''"))
         XCTAssertTrue(bootstrapCmd.contains("--training-dataset '\\''training/datasets/portrait_hd'\\''"))
         XCTAssertTrue(bootstrapCmd.contains("--training-trigger '\\''sks_skin'\\''"))
+        XCTAssertTrue(bootstrapCmd.contains("--training-autostop 1"))
+        XCTAssertTrue(bootstrapCmd.contains("--training-grace 5"))
         XCTAssertTrue(bootstrapCmd.contains("--telemetry-port 8199"))
         XCTAssertTrue(bootstrapCmd.contains("--persist-hf-cache 0"))
     }
@@ -279,11 +281,41 @@ final class LoRATrainingTests: XCTestCase {
             phase: .bootstrapping
         )
 
-        XCTAssertTrue(signals.contains(.sessionMetadataDetected(mode: .loraTraining, engine: .kohyaSS)))
+        XCTAssertTrue(signals.contains(.sessionMetadataDetected(PTYSessionMetadata(mode: .loraTraining, engine: .kohyaSS))))
         XCTAssertTrue(signals.contains(.bootstrapStage(.TRAINING_ENV)))
         XCTAssertTrue(signals.contains(.bootstrapStage(.TRAINING_SYNC)))
         XCTAssertEqual(BootstrapStage.TRAINING_ENV.progress, 0.45, accuracy: 0.001)
         XCTAssertEqual(BootstrapStage.TRAINING_SYNC.progress, 0.70, accuracy: 0.001)
+
+        // Extended marker with training config fields (URL-encoded dataset/trigger, empty trigger)
+        let extendedSignals = parser.feed(
+            "[COMFYCOLAB_SESSION_META:mode=lora_training;engine=ai_toolkit;model_family=krea2;objective=realistic_skin_detail;dataset=training%2Fdatasets%2Fportrait_hd;trigger=sks_hero%20v1;autostop=0;grace=12;persist_hf=0]\n",
+            phase: .bootstrapping
+        )
+        XCTAssertTrue(extendedSignals.contains(.sessionMetadataDetected(PTYSessionMetadata(
+            mode: .loraTraining,
+            engine: .aiToolkit,
+            modelFamily: .krea2,
+            objective: .realisticSkinDetail,
+            datasetRelativePath: "training/datasets/portrait_hd",
+            triggerWord: "sks_hero v1",
+            autoStopOnComplete: false,
+            postCompleteGraceMinutes: 12,
+            persistHuggingFaceCache: false
+        ))))
+
+        let emptyTriggerSignals = parser.feed(
+            "[COMFYCOLAB_SESSION_META:mode=lora_training;engine=kohya_ss;trigger=;autostop=1;grace=5;persist_hf=1]\n",
+            phase: .bootstrapping
+        )
+        XCTAssertTrue(emptyTriggerSignals.contains(.sessionMetadataDetected(PTYSessionMetadata(
+            mode: .loraTraining,
+            engine: .kohyaSS,
+            triggerWord: "",
+            autoStopOnComplete: true,
+            postCompleteGraceMinutes: 5,
+            persistHuggingFaceCache: true
+        ))))
     }
 
     func testTelemetryServiceDecodesTrainingStatusAndStorageHealth() throws {
@@ -423,13 +455,162 @@ final class LoRATrainingTests: XCTestCase {
         XCTAssertEqual(orchestrator.state, .idle)
     }
 
+    func testParsesTrainingPreparedMarkerReport() {
+        let json = #"{"drive_path":"/content/drive/MyDrive/ComfyUI_Data","engine":"ai_toolkit","venv_python":"/venv/bin/python","dirs":[{"path":"training/datasets","created":true}],"datasets":[{"path":"portrait_hd","image_count":12,"caption_count":12}],"templates":[{"id":"flux_lora_starter","path":"training/configs/ai_toolkit/flux_lora_starter.yaml","engine":"ai_toolkit","model_family":"flux"}],"web_port":8188,"telemetry_port":8199}"#
+        var parser = PTYOutputParser()
+        let signals = parser.feed("[COMFYCOLAB_TRAINING_PREPARED:\(Self.base64url(json))]\n", phase: .bootstrapping)
+        guard case .trainingPrepared(let report)? = signals.first else { return XCTFail("expected prepared signal") }
+        XCTAssertEqual(report.datasets.first?.imageCount, 12)
+        XCTAssertEqual(report.datasets.first?.captionCount, 12)
+        XCTAssertTrue(report.dirs.first?.created ?? false)
+        XCTAssertEqual(report.templates.first?.modelFamily, "flux")
+        XCTAssertEqual(report.telemetryPort, 8199)
+        XCTAssertEqual(TrainingSetupReport.decodePreparedMarker(Self.base64url(json))?.engine, .aiToolkit)
+    }
+
+    func testTrainingJobDraftValidationBlocksEmptyDatasetAndBadNumbers() {
+        let report = TrainingSetupReport.fixture(datasets: [
+            .init(path: "portrait_hd", imageCount: 12, captionCount: 12),
+            .init(path: "empty_set", imageCount: 0, captionCount: 0),
+        ])
+        var draft = TrainingJobDraft(config: LoRATrainingConfig(), report: report)
+
+        draft.selectDataset("empty_set")
+        guard case .invalid(.emptyDataset) = draft.validation else { return XCTFail("expected emptyDataset") }
+
+        draft.selectDataset("portrait_hd")
+        draft.runName = "  "
+        guard case .invalid(.missingRunName) = draft.validation else { return XCTFail("expected missingRunName") }
+
+        draft.runName = "portrait_v1"
+        draft.steps = 0
+        guard case .invalid(.invalidSteps) = draft.validation else { return XCTFail("expected invalidSteps") }
+
+        draft.steps = 800
+        guard case .valid(let params) = draft.validation else { return XCTFail("expected valid") }
+        XCTAssertEqual(params.rank, 32)
+        XCTAssertEqual(params.learningRate, draft.learningRate)
+        XCTAssertEqual(params.datasetRelativePath, "training/datasets/portrait_hd")
+    }
+
+    func testTrainingSetupReportCreatedAndKeptCounts() {
+        let report = TrainingSetupReport.fixture()
+        XCTAssertEqual(report.createdDirectoryCount, 1)
+        XCTAssertEqual(report.keptDirectoryCount, 1)
+        XCTAssertEqual(report.datasets.first(where: { $0.path == "empty_set" })?.isEmpty, true)
+    }
+
+    private static func base64url(_ text: String) -> String {
+        Data(text.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    func testStartTrainingJobMovesPhaseToRunning() async throws {
+        let report = TrainingSetupReport.fixture(engine: .aiToolkit)
+        let executor = StubTrainingControlMaster(outputJSON: #"{"ok":true,"run_name":"portrait_v1","pid":4242}"#)
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlight,
+            ptyRunner: TrainingMockPTYRunner { _ in },
+            commandRunner: TrainingMockCommandRunner(),
+            portProbe: TrainingMockPortProber(availablePorts: [8188, 8199]),
+            sessionDiscovery: TrainingMockSessionDiscovery(sessions: [
+                ColabSessionRecord(id: "comfy-app", gpu: "L4", status: "running", source: .cli)
+            ]),
+            healthProbe: TrainingMockHealthProbe(comfyReady: false, webReady: true),
+            browserOpener: TrainingMockBrowserOpener(),
+            readinessPollIntervalSeconds: 0.01,
+            autoOpenBrowserOnReady: false,
+            controlMasterExecutor: executor
+        )
+
+        await orchestrator.setTrainingStudioPhaseForTesting(.awaitingConfiguration(report))
+        await orchestrator.startTrainingJob(TrainingJobRequest(
+            mode: "manual",
+            templateID: nil,
+            params: .init(
+                modelFamily: .flux,
+                objective: .characterConsistency,
+                datasetRelativePath: "training/datasets/portrait_hd",
+                triggerWord: "sks hero",
+                runName: "portrait_v1",
+                rank: 16,
+                alpha: 8,
+                learningRate: "5e-5",
+                steps: 800,
+                resolutionOrFrames: "768,1024",
+                persistHuggingFaceCache: true
+            )
+        ))
+
+        let phase = await orchestrator.trainingStudioPhase
+        guard case .running = phase else { return XCTFail("expected running") }
+        XCTAssertTrue(executor.lastCommand.contains("start-training --stdin-json"))
+        XCTAssertTrue(executor.lastCommand.contains("PYTHONPATH=\"$ENGINE_DIR\""))
+    }
+
+    func testReattachPreparedSessionRestoresStudioNotProgress() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let report = TrainingSetupReport.fixture(engine: .aiToolkit)
+        let marker = "[COMFYCOLAB_TRAINING_PREPARED:\(Self.base64url(report.jsonString()))]"
+        let ptyRunner = TrainingMockPTYRunner { handle in
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(10)) {
+                handle.emitOutput(
+                    "[COMFYCOLAB_STAGE:REPO_SYNC]\n"
+                        + "[COMFYCOLAB_SESSION_META:mode=lora_training;engine=ai_toolkit;model_family=flux;objective=character_consistency;dataset=training%2Fdatasets%2Fportrait_hd]\n"
+                        + marker
+                        + "\n[COMFYCOLAB_STAGE:REATTACHED]\n[COMFYCOLAB_STAGE:READY]\n"
+                )
+            }
+        }
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlight,
+            ptyRunner: ptyRunner,
+            commandRunner: TrainingMockCommandRunner(),
+            portProbe: TrainingMockPortProber(availablePorts: [8188, 8199]),
+            sessionDiscovery: TrainingMockSessionDiscovery(sessions: [
+                ColabSessionRecord(id: "comfy-app", gpu: "L4", status: "running", source: .cli)
+            ]),
+            healthProbe: TrainingMockHealthProbe(comfyReady: false, webReady: false),
+            browserOpener: TrainingMockBrowserOpener(),
+            readinessPollIntervalSeconds: 0.01,
+            autoOpenBrowserOnReady: false
+        )
+
+        await orchestrator.reattachSession(
+            ColabSessionRecord(id: "comfy-app", gpu: "L4", status: "running", source: .cli)
+        )
+
+        let currentState = await orchestrator.state
+        let phase = await orchestrator.trainingStudioPhase
+
+        XCTAssertEqual(currentState, .ready(localURL: URL(string: "http://127.0.0.1:8188")!))
+        guard case .awaitingConfiguration(let restored) = phase else {
+            return XCTFail("expected studio waiting for configuration, got \(phase)")
+        }
+        XCTAssertEqual(restored.datasets.first?.imageCount, 12)
+        let enteredAt = await orchestrator.trainingStudioEnteredAt
+        XCTAssertNotNil(enteredAt)
+
+        await orchestrator.stopSession()
+        let stoppedPhase = await orchestrator.trainingStudioPhase
+        XCTAssertEqual(stoppedPhase, .inactive)
+    }
+
     func testReattachSessionRestoresLoRATrainingModeAndDualForward() async throws {
         let fixture = try makePreFlightFixture()
         defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
 
         let ptyRunner = TrainingMockPTYRunner { handle in
             DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(10)) {
-                handle.emitOutput("[COMFYCOLAB_STAGE:REPO_SYNC]\n[COMFYCOLAB_SESSION_META:mode=lora_training;engine=ai_toolkit]\n[COMFYCOLAB_STAGE:REATTACHED]\n[COMFYCOLAB_STAGE:READY]\n")
+                handle.emitOutput("[COMFYCOLAB_STAGE:REPO_SYNC]\n[COMFYCOLAB_SESSION_META:mode=lora_training;engine=ai_toolkit;model_family=krea2;objective=realistic_skin_detail;dataset=training%2Fdatasets%2Fportrait_hd;trigger=sks_hero;autostop=0;grace=12;persist_hf=0]\n[COMFYCOLAB_STAGE:REATTACHED]\n[COMFYCOLAB_STAGE:READY]\n")
             }
         }
 
@@ -458,6 +639,13 @@ final class LoRATrainingTests: XCTestCase {
         XCTAssertEqual(currentState, .ready(localURL: URL(string: "http://127.0.0.1:8188")!))
         XCTAssertTrue(activeMode.isTraining)
         XCTAssertEqual(activeMode.trainingConfig?.engine, .aiToolkit)
+        XCTAssertEqual(activeMode.trainingConfig?.modelFamily, .krea2)
+        XCTAssertEqual(activeMode.trainingConfig?.objective, .realisticSkinDetail)
+        XCTAssertEqual(activeMode.trainingConfig?.datasetRelativePath, "training/datasets/portrait_hd")
+        XCTAssertEqual(activeMode.trainingConfig?.triggerWord, "sks_hero")
+        XCTAssertEqual(activeMode.trainingConfig?.autoStopOnComplete, false)
+        XCTAssertEqual(activeMode.trainingConfig?.postCompleteGraceMinutes, 12)
+        XCTAssertEqual(activeMode.trainingConfig?.persistHuggingFaceCache, false)
         XCTAssertEqual(telemetryPort, 8199)
 
         let sshArgs = ptyRunner.spawnedCommands.first?.arguments ?? []
