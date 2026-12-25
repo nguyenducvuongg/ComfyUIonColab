@@ -203,6 +203,7 @@ struct TrainingStudioView: View {
                         report: report,
                         config: trainingConfig,
                         language: language,
+                        launchesDisabled: orchestrator.isAutoCaptionRunning,
                         onLaunch: launch
                     )
                 case .manual:
@@ -211,9 +212,17 @@ struct TrainingStudioView: View {
                         report: report,
                         config: trainingConfig,
                         language: language,
+                        launchesDisabled: orchestrator.isAutoCaptionRunning,
                         onLaunch: launch
                     )
                 }
+
+                TrainingCaptionSection(
+                    orchestrator: orchestrator,
+                    report: report,
+                    config: trainingConfig,
+                    language: language
+                )
             }
             .id(report)
 

@@ -13,6 +13,67 @@ public enum TrainingJobState: String, Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// Snapshot of the auto-caption job reported by `telemetry_agent.py` under `caption_status`.
+public enum CaptionJobState: String, Codable, Equatable, Hashable, Sendable {
+    case idle
+    case running
+    case completed
+    case failed
+
+    public var isActive: Bool { self == .running }
+}
+
+public struct CaptionStatusSnapshot: Equatable, Codable, Sendable {
+    public let state: CaptionJobState
+    public let model: String?
+    public let datasetRelPath: String?
+    public let total: Int
+    public let done: Int
+    public let skipped: Int
+    public let failed: Int
+    public let current: String?
+    public let error: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case state
+        case model
+        case datasetRelPath = "dataset_rel_path"
+        case total
+        case done
+        case skipped
+        case failed
+        case current
+        case error
+    }
+
+    public init(
+        state: CaptionJobState,
+        model: String? = nil,
+        datasetRelPath: String? = nil,
+        total: Int = 0,
+        done: Int = 0,
+        skipped: Int = 0,
+        failed: Int = 0,
+        current: String? = nil,
+        error: String? = nil
+    ) {
+        self.state = state
+        self.model = model
+        self.datasetRelPath = datasetRelPath
+        self.total = max(0, total)
+        self.done = max(0, done)
+        self.skipped = max(0, skipped)
+        self.failed = max(0, failed)
+        self.current = current
+        self.error = error
+    }
+
+    public var progressRatio: Double? {
+        guard total > 0 else { return nil }
+        return min(1.0, Double(done) / Double(total))
+    }
+}
+
 /// Snapshot of an active or recently finished LoRA training run on Colab.
 public struct TrainingStatusSnapshot: Equatable, Codable, Sendable {
     public let state: TrainingJobState
@@ -68,6 +129,7 @@ public struct TelemetrySnapshot: Equatable, Codable, Sendable {
     public let queuePendingCount: Int
     public let idleSeconds: TimeInterval
     public let trainingStatus: TrainingStatusSnapshot?
+    public let captionStatus: CaptionStatusSnapshot?
     public let storageHealth: StorageHealthSnapshot?
     public let fetchedAt: Date
 
@@ -81,6 +143,7 @@ public struct TelemetrySnapshot: Equatable, Codable, Sendable {
         queuePendingCount: Int,
         idleSeconds: TimeInterval,
         trainingStatus: TrainingStatusSnapshot? = nil,
+        captionStatus: CaptionStatusSnapshot? = nil,
         storageHealth: StorageHealthSnapshot? = nil,
         fetchedAt: Date = Date()
     ) {
@@ -95,14 +158,19 @@ public struct TelemetrySnapshot: Equatable, Codable, Sendable {
         self.queueRunningCount = running
         self.queuePendingCount = pending
         self.trainingStatus = trainingStatus
+        self.captionStatus = captionStatus
         self.storageHealth = storageHealth
-        let activeWork = (running + pending > 0) || (trainingStatus?.state.isActiveWork == true)
+        let activeWork = (running + pending > 0)
+            || (trainingStatus?.state.isActiveWork == true)
+            || (captionStatus?.state.isActive == true)
         self.idleSeconds = activeWork ? 0 : max(0, idleSeconds)
         self.fetchedAt = fetchedAt
     }
 
     public var hasActiveQueueWork: Bool {
-        (queueRunningCount + queuePendingCount > 0) || (trainingStatus?.state.isActiveWork == true)
+        (queueRunningCount + queuePendingCount > 0)
+            || (trainingStatus?.state.isActiveWork == true)
+            || (captionStatus?.state.isActive == true)
     }
 
     public var vramUsageRatio: Double {

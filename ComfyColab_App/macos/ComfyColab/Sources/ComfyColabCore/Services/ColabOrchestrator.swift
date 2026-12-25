@@ -540,6 +540,8 @@ public final class ColabOrchestrator: ObservableObject {
     @Published public internal(set) var lastCompletedTrainingLora: String?
     @Published public internal(set) var trainingStudioPhase: TrainingStudioPhase = .inactive
     @Published public internal(set) var trainingStudioEnteredAt: Date?
+    @Published public internal(set) var autoCaptionError: String?
+    @Published public internal(set) var autoCaptionNotice: String?
     @Published public var settings: AppSettings
 
     /// True whenever a remote VM may still be running and incurring Compute Units, including mid-session errors.
@@ -603,6 +605,8 @@ public final class ColabOrchestrator: ObservableObject {
     var bootStageProfiler = BootStageProfiler()
     public var onTrainingCompleted: (@MainActor (String?) -> Void)?
     var previousTrainingJobState: TrainingJobState = .idle
+    var previousCaptionJobState: CaptionJobState = .idle
+    var autoCaptionExpectingCompletion = false
     var trainingAutoStopTaskID: UUID?
     var trainingGraceSecondsOverride: Int?
 

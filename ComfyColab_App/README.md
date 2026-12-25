@@ -34,7 +34,11 @@
 - **Tự Động Kiểm Tra & Cập Nhật Từ GitHub Releases (Check for Updates):**
   - Tự động kiểm tra bản phát hành mới từ GitHub Releases khi khởi động (có thể bật/tắt trong **Cài đặt**) hoặc thủ công qua menu **ComfyColab ▸ Kiểm tra cập nhật...** / nút trong **Cài đặt** & **Menu Bar**.
   - Khi có phiên bản mới, app tải tệp `.dmg` trực tiếp từ host tin cậy của GitHub, kiểm tra toàn vẹn `SHA-256` (`SHA256SUMS.txt`), xác thực chữ ký `codesign` và tự thay thế `.app` + khởi động lại (khóa thao tác khi phiên GPU đang chạy).
-- **Cải Tiến Mới Nhất v3.1.0 (LoRA Training Studio *Prepare-then-Confirm*):**
+- **Cải Tiến Mới Nhất v3.2.0 (Auto Caption Ảnh Dataset Cho LoRA Training):**
+  - **Tạo caption ngay trong LoRA Training Studio:** sau khi cấp phát GPU → kết nối Drive → quét/tạo thư mục thành công, chọn dataset rồi chạy **Florence-2 (GPU)** để mô tả chi tiết từng ảnh, hoặc **Chỉ trigger word** (không tải model, ghi ngay `<trigger>, photo`) để có caption dùng được tức thì.
+  - **Ghép trigger word tự động:** caption = `<trigger>, <mô tả>` (trigger lấy từ form Studio, sửa được trước khi chạy); tuỳ chọn **Ghi đè .txt đã có**, mặc định bỏ qua ảnh đã có caption.
+  - **Worker tách tiến trình trên Colab (`comfycolab auto-caption`):** Florence-2 fp16 chạy trong venv training, ghi `<tên_ảnh>.txt` cạnh ảnh trên Drive để trainer đọc ngay; tiến độ `done/total` + tên ảnh đang xử lý hiển thị trong app qua telemetry `:8199` (`caption_status`), tự quét lại số caption khi xong và **khóa nút Train** khi caption đang chạy.
+- **Cải Tiến v3.1.0 (LoRA Training Studio *Prepare-then-Confirm*):**
   - **Chuẩn bị trước khi train:** Cấp phát GPU → mount Google Drive → quét/tạo thư mục training (`created · kept`) → chỉ khi sẵn sàng mới hiện Studio, kèm chip trạng thái GPU / Drive / thư mục / engine + số dataset và đồng hồ đếm thời gian GPU đang chạy.
   - **Hai chế độ train:** **Tự động** (template có sẵn `flux_lora_starter` / `krea2_realistic_skin` → *Train with template*) và **Thủ công** (family / objective / engine / run name / trigger / rank+alpha / LR / steps / resolution / grace); **Confirm & Train** chỉ bật khi draft hợp lệ (run name khác rỗng, dataset có ảnh, thông số hợp lệ).
   - **Khởi chạy qua `ControlMaster` sẵn có:** lệnh `comfycolab start-training` chạy trên đường hầm SSH đang mở (không mở tunnel mới, không đốt thêm Compute Unit); telemetry `.completed` / `.failed` tự chuyển sang pane tiến trình, LoRA đã xuất và đếm ngược auto-stop; **Free GPU** và tạo thư mục dataset mới ngay trong Studio.
@@ -54,7 +58,7 @@
 
 ### 📥 Tải Trực Tiếp Bản Cài Đặt (macOS `.dmg`)
 
-- Tải bản phát hành mới nhất tại: [GitHub Releases (`ComfyColab-3.1.0-macOS.dmg`)](https://github.com/nguyenducvuongg/ComfyUIonColab/releases/latest)
+- Tải bản phát hành mới nhất tại: [GitHub Releases (`ComfyColab-3.2.0-macOS.dmg`)](https://github.com/nguyenducvuongg/ComfyUIonColab/releases/latest)
 
 ---
 
@@ -115,7 +119,7 @@ Làm theo liên kết Google OAuth hiện trên terminal để đăng nhập 1 l
 ```bash
 cd ComfyColab_App/macos/ComfyColab
 bash scripts/build_app.sh      # Tạo build/ComfyColab.app (Release qua XcodeGen + xcodebuild)
-bash scripts/build_dmg.sh      # Tạo và kiểm chứng build/ComfyColab-3.1.0-macOS.dmg + SHA256SUMS.txt
+bash scripts/build_dmg.sh      # Tạo và kiểm chứng build/ComfyColab-3.2.0-macOS.dmg + SHA256SUMS.txt
 open build/ComfyColab.app
 ```
 
@@ -123,7 +127,7 @@ Script `scripts/build_app.sh` và `scripts/build_dmg.sh` sẽ tự động:
 1. Sinh dự án Xcode từ [project.yml](macos/ComfyColab/project.yml) bằng `xcodegen generate` (tích hợp `ComfyColabCore.framework`, `AppIcon.appiconset`, `Info.plist`, `ComfyColab.entitlements`).
 2. Build cấu hình **Release** bằng `xcodebuild` (`SWIFT_STRICT_CONCURRENCY = complete`) vào `build/ComfyColab.app` (hoặc fallback sang `swift build -c release` nếu máy không có `xcodebuild`).
 3. Ký ad-hoc không bật App Sandbox cho cả `ComfyColabCore.framework` và `ComfyColab.app` (`com.apple.security.app-sandbox = false`), kiểm tra `codesign --verify --deep --strict`.
-4. (`build_dmg.sh`) Đóng gói `build/ComfyColab-3.1.0-macOS.dmg` kèm liên kết `/Applications` và `build/SHA256SUMS.txt`, kiểm tra toàn vẹn bằng `hdiutil verify`, mount thử và xác thực chữ ký trong ảnh đĩa.
+4. (`build_dmg.sh`) Đóng gói `build/ComfyColab-3.2.0-macOS.dmg` kèm liên kết `/Applications` và `build/SHA256SUMS.txt`, kiểm tra toàn vẹn bằng `hdiutil verify`, mount thử và xác thực chữ ký trong ảnh đĩa.
 
 ### Mở & Phát Triển Trực Tiếp Trong Xcode
 
@@ -186,6 +190,7 @@ python3 -m unittest discover -s tests -v
 - **First-Time Google OAuth & Drive Auth:** Use the in-app **Account & Environment** sidebar tab (`Đăng nhập Google Colab` / `colab whoami`) or run `colab whoami` in Terminal beforehand. The in-app `AuthPromptSheet` automatically opens Google OAuth (`token_usage=remote`) for pasting the authorization code (stored in macOS Keychain by `google-colab-cli`), followed by the 120s-bounded Google Drive mount permission flow (`colab drivemount`) when starting a GPU session.
 - **Always-Latest + Fast Manifest Diff:** Defaults `updateNodes = true` so ComfyUI Core, `ComfyUI-Pixaroma`, `ComfyReel` (`origin/HEAD` by default, optional emergency `COMFYCOLAB_COMFYREEL_COMMIT` env pin), default custom nodes, and user-installed custom nodes always track their latest upstream commits with lightweight `git ls-remote` pre-checks against `custom_nodes_manifest.json` (12 parallel workers) plus SHA-256 `requirements.txt` stamp caching (`.comfycolab_core_reqs.sha256`).
 - **Tailscale Hybrid, Route Switcher & Phone VCam QR:** Opt-in parallel `tailscaled` + `tailscale serve` mode running alongside OpenSSH (Auth Key stored securely in macOS Keychain `com.comfycolab.tailscale`), toolbar switching between SSH Tunnel and `https://*.ts.net`, and a native `CoreImage` QR modal (`PhoneVCamQRSheet`) for instant mobile VCam access to `/comfyreel/` or `/`.
+- **Auto Caption Dataset Images (v3.2.0):** The LoRA Training Studio now generates `<image>.txt` captions before training — **Florence-2 (GPU)** writes detailed descriptions, while **Trigger word only** needs no model and writes `<trigger>, photo` instantly; captions are `<trigger>, <description>` (trigger editable before running), existing `.txt` files are skipped unless **Overwrite** is enabled, and `comfycolab auto-caption` runs as a detached worker in the training venv so progress (`done/total`, current image) arrives over `:8199` telemetry (`caption_status`), the dataset list rescans on completion, and **Train** stays disabled while captioning.
 - **Prepare-then-Confirm LoRA Training Studio (v3.1.0):** Allocating a GPU, mounting Drive, and scanning/creating training folders now completes before the studio appears; the checklist shows GPU / Drive / folders (`created · kept`) / engine + dataset count with a live GPU idle timer. Studio offers **Auto** (built-in templates → *Train with template*) and **Manual** (family, objective, engine, run name, trigger, rank/alpha, LR, steps, resolution, grace) where **Confirm & Train** stays disabled until the draft validates, then launches `comfycolab start-training` over the existing SSH `ControlMaster` (no extra tunnel, no wasted Compute Units), with telemetry-driven progress, exported LoRA, auto-stop countdown, in-studio folder creation and reattach straight into the progress pane.
 - **Bespoke C³ Icon & Update Engine (v3.0.1a):** Updated the macOS App Icon and in-app Brand Avatar (`AppIcon.appiconset`, `BrandAvatar.imageset`, `assets/comfycolab-avatar.png`) to the liquid-glass **C³ (ComfyUI + Colab + Cloud)** emblem and added patch-letter SemVer support (`3.0.1a`) to `AppUpdateService`.
 - **Pre-Connect LoRA Training Studio & Drive Explorer (v3.0.1):** Choose **ComfyUI Studio** vs **LoRA Training Studio** (`Krea 2`, `MiniMax H3`, `ACE-Step 1.5` music/song, `FLUX.2`, `Z-Image`, `LTX-2` across 9 objective presets including Face, Character, Style, Body, Realistic Skin Detail, and Vocal/Music via `Ostris AI-Toolkit` + `Kohya_ss` with multiplexed `-L :8199` telemetry, atomic `.safetensors` export to `models/loras/`, and Training Guard auto-stop), manage/add/delete/caption (`.txt`/`.lrc`) Drive files in an inline Training Side Drawer over `ControlMaster`, and use the visible Optimization Suite.
@@ -194,7 +199,7 @@ python3 -m unittest discover -s tests -v
   ```bash
   cd ComfyColab_App/macos/ComfyColab
   xcodegen generate          # Optional: opens ComfyColab.xcodeproj in Xcode
-  bash scripts/build_dmg.sh  # Builds Release .app + build/ComfyColab-3.1.0-macOS.dmg + SHA256SUMS.txt
+  bash scripts/build_dmg.sh  # Builds Release .app + build/ComfyColab-3.2.0-macOS.dmg + SHA256SUMS.txt
   open build/ComfyColab.app
   ```
   The app bundle embeds `ComfyColabCore.framework`, `AppIcon.appiconset`, and is ad-hoc signed without App Sandbox (`com.apple.security.app-sandbox = false`). If macOS Gatekeeper blocks launch after downloading, use **Right-click → Open** or run `xattr -cr build/ComfyColab.app`.

@@ -7,6 +7,7 @@ struct TrainingManualForm: View {
     let report: TrainingSetupReport
     let config: LoRATrainingConfig
     let language: AppLanguage
+    let launchesDisabled: Bool
     let onLaunch: (TrainingJobRequest) -> Void
 
     @State private var draft: TrainingJobDraft
@@ -16,12 +17,14 @@ struct TrainingManualForm: View {
         report: TrainingSetupReport,
         config: LoRATrainingConfig,
         language: AppLanguage,
+        launchesDisabled: Bool = false,
         onLaunch: @escaping (TrainingJobRequest) -> Void
     ) {
         self.orchestrator = orchestrator
         self.report = report
         self.config = config
         self.language = language
+        self.launchesDisabled = launchesDisabled
         self.onLaunch = onLaunch
         self._draft = State(initialValue: TrainingJobDraft(config: config, report: report))
     }
@@ -193,7 +196,7 @@ struct TrainingManualForm: View {
                             onLaunch(request)
                         }
                     }
-                    .disabled(draft.request(mode: "manual") == nil)
+                    .disabled(draft.request(mode: "manual") == nil || launchesDisabled)
                 }
             }
         }

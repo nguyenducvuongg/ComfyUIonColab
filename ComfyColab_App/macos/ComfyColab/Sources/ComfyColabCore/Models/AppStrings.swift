@@ -489,6 +489,16 @@ public enum AppStringKey: CaseIterable, Sendable {
     case trainingTemplateFluxSubtitle
     case trainingTemplateKreaTitle
     case trainingTemplateKreaSubtitle
+    case trainingCaptionTitle
+    case trainingCaptionSubtitle
+    case trainingCaptionModelLabel
+    case trainingCaptionStartButton
+    case trainingCaptionOverwriteToggle
+    case trainingCaptionProgressFormat
+    case trainingCaptionDoneFormat
+    case trainingCaptionNonePending
+    case trainingCaptionTriggerHint
+    case trainingCaptionNoTunnelError
 }
 
 /// Provides Vietnamese (primary) and English (secondary) copy for every UI string.
@@ -967,6 +977,16 @@ public enum AppStrings {
         case .trainingTemplateFluxSubtitle: return "Nhân vật/OC đồng nhất, ưu tiên khuôn mặt và trang phục."
         case .trainingTemplateKreaTitle: return "Krea2 · Realistic Skin"
         case .trainingTemplateKreaSubtitle: return "Da thật, micro-detail, LR thấp và timestep weighting."
+        case .trainingCaptionTitle: return "Auto caption ảnh dataset"
+        case .trainingCaptionSubtitle: return "Florence-2 mô tả ảnh bằng GPU rồi ghi <tên_ảnh>.txt cạnh ảnh trên Drive (có thể ghép trigger word). Chế độ chỉ trigger không cần tải model."
+        case .trainingCaptionModelLabel: return "Model caption"
+        case .trainingCaptionStartButton: return "Tạo caption"
+        case .trainingCaptionOverwriteToggle: return "Ghi đè .txt đã có"
+        case .trainingCaptionProgressFormat: return "%d/%d ảnh · %@"
+        case .trainingCaptionDoneFormat: return "Đã tạo xong %d caption."
+        case .trainingCaptionNonePending: return "Tất cả ảnh đã có caption .txt."
+        case .trainingCaptionTriggerHint: return "Chế độ chỉ trigger cần nhập trigger word (vd: sks_person)."
+        case .trainingCaptionNoTunnelError: return "Chưa có đường hầm SSH để tạo caption."
         }
     }
 
@@ -1435,6 +1455,16 @@ public enum AppStrings {
         case .trainingTemplateFluxSubtitle: return "Consistent character/OC, prioritising face and outfit."
         case .trainingTemplateKreaTitle: return "Krea2 · Realistic Skin"
         case .trainingTemplateKreaSubtitle: return "Real skin texture and micro-detail with low LR and weighted timesteps."
+        case .trainingCaptionTitle: return "Auto caption dataset images"
+        case .trainingCaptionSubtitle: return "Florence-2 describes each image on the GPU and writes <image_name>.txt beside it on Drive (optionally prefixed with the trigger word). Trigger-only mode needs no model download."
+        case .trainingCaptionModelLabel: return "Caption model"
+        case .trainingCaptionStartButton: return "Generate captions"
+        case .trainingCaptionOverwriteToggle: return "Overwrite existing .txt"
+        case .trainingCaptionProgressFormat: return "%d/%d images · %@"
+        case .trainingCaptionDoneFormat: return "Generated %d captions."
+        case .trainingCaptionNonePending: return "Every image already has a .txt caption."
+        case .trainingCaptionTriggerHint: return "Trigger-only mode needs a trigger word (e.g. sks_person)."
+        case .trainingCaptionNoTunnelError: return "No SSH tunnel available for captioning."
         }
     }
 }

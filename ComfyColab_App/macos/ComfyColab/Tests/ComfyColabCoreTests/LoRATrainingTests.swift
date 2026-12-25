@@ -654,4 +654,202 @@ final class LoRATrainingTests: XCTestCase {
 
         await orchestrator.stopSession()
     }
+
+    // MARK: Auto caption
+
+    func testAutoCaptionRequestEncodesSnakeCasePayload() throws {
+        let request = AutoCaptionRequest(
+            datasetRelPath: "training/datasets/portrait_hd",
+            triggerWord: "sks hero",
+            model: .florence2,
+            overwrite: true
+        )
+        let data = try XCTUnwrap(request.encodedJSONString().data(using: .utf8))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(object["dataset_rel_path"] as? String, "training/datasets/portrait_hd")
+        XCTAssertEqual(object["trigger_word"] as? String, "sks hero")
+        XCTAssertEqual(object["model"] as? String, "florence2")
+        XCTAssertEqual(object["overwrite"] as? Bool, true)
+    }
+
+    func testAutoCaptionJobResultParsesLastJSONLineAndReportsFailures() {
+        let stdout = """
+        INFO loading engine
+        {"ok":true,"pid":4242,"model":"florence2","dataset_rel_path":"training/datasets/portrait_hd","total":12,"pending":8,"skipped":4,"status_file":"/tmp/comfycolab_caption_status.json"}
+        """
+        let result = AutoCaptionJobResult.parse(stdout: stdout)
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(result.pid, 4242)
+        XCTAssertEqual(result.model, "florence2")
+        XCTAssertEqual(result.datasetRelPath, "training/datasets/portrait_hd")
+        XCTAssertEqual(result.total, 12)
+        XCTAssertEqual(result.pending, 8)
+        XCTAssertEqual(result.skipped, 4)
+        XCTAssertEqual(result.statusFile, "/tmp/comfycolab_caption_status.json")
+
+        let failure = AutoCaptionJobResult.parse(
+            stdout: "noise\n{\"ok\":false,\"error\":\"Thư mục dataset chưa có ảnh.\",\"code\":\"dataset_empty\"}",
+            stderr: ""
+        )
+        XCTAssertFalse(failure.ok)
+        XCTAssertEqual(failure.code, "dataset_empty")
+        XCTAssertEqual(failure.error, "Thư mục dataset chưa có ảnh.")
+
+        let unparseable = AutoCaptionJobResult.parse(stdout: "", stderr: "ssh: connect failed")
+        XCTAssertFalse(unparseable.ok)
+        XCTAssertEqual(unparseable.error, "ssh: connect failed")
+    }
+
+    func testAutoCaptionCommandUsesStdinJSONAndDrivePath() {
+        let command = SSHCommandBuilder.buildAutoCaptionPayload(
+            driveDataPath: "/content/drive/MyDrive/ComfyUI_Data",
+            engine: .aiToolkit
+        )
+        XCTAssertTrue(command.contains("comfycolab auto-caption --stdin-json"))
+        XCTAssertTrue(command.contains("PYTHONPATH=\"$ENGINE_DIR\""))
+        XCTAssertTrue(command.contains("/content/drive/MyDrive/ComfyUI_Data"))
+        XCTAssertTrue(command.contains("--engine ai_toolkit"))
+    }
+
+    func testTelemetryServiceDecodesCaptionStatus() throws {
+        let queueJSON = Data(#"""
+        {
+          "queue_running": [],
+          "queue_pending": [],
+          "training_status": {"state": "idle", "engine": "ai_toolkit", "active_job": null, "step": 0, "total_steps": 0, "last_exported_lora": null, "gpu_util_percent": 40.0},
+          "caption_status": {"state": "running", "model": "florence2", "dataset_rel_path": "training/datasets/portrait_hd", "total": 10, "done": 4, "skipped": 1, "failed": 0, "current": "img_05.png"}
+        }
+        """#.utf8)
+
+        let snap = try TelemetryService.decode(
+            systemStatsData: Data("{\"system\":{},\"devices\":[]}".utf8),
+            queueData: queueJSON,
+            idleSeconds: 30
+        )
+        XCTAssertEqual(snap.trainingStatus?.state, .idle)
+        XCTAssertEqual(snap.captionStatus?.state, .running)
+        XCTAssertEqual(snap.captionStatus?.model, "florence2")
+        XCTAssertEqual(snap.captionStatus?.datasetRelPath, "training/datasets/portrait_hd")
+        XCTAssertEqual(snap.captionStatus?.done, 4)
+        XCTAssertEqual(snap.captionStatus?.skipped, 1)
+        XCTAssertEqual(snap.captionStatus?.total, 10)
+        XCTAssertEqual(snap.captionStatus?.current, "img_05.png")
+        XCTAssertEqual(snap.captionStatus?.progressRatio ?? 0, 0.4, accuracy: 0.0001)
+        XCTAssertTrue(snap.hasActiveQueueWork)
+    }
+
+    @MainActor
+    func testStartAutoCaptionWaitsForCompletionTelemetry() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let report = TrainingSetupReport.fixture(engine: .aiToolkit)
+        let executor = StubTrainingControlMaster(outputJSON: #"{"ok":true,"pid":4242,"model":"florence2","dataset_rel_path":"training/datasets/portrait_hd","total":12,"pending":8,"skipped":4}"#)
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlight,
+            ptyRunner: TrainingMockPTYRunner { _ in },
+            commandRunner: TrainingMockCommandRunner(),
+            portProbe: TrainingMockPortProber(availablePorts: [8188, 8199]),
+            sessionDiscovery: TrainingMockSessionDiscovery(sessions: []),
+            healthProbe: TrainingMockHealthProbe(comfyReady: false, webReady: true),
+            browserOpener: TrainingMockBrowserOpener(),
+            readinessPollIntervalSeconds: 0.01,
+            autoOpenBrowserOnReady: false,
+            controlMasterExecutor: executor
+        )
+
+        orchestrator.seedReadyStateForTesting(
+            localPort: 8188,
+            sessionMode: .loraTraining(LoRATrainingConfig(engine: .aiToolkit))
+        )
+        await orchestrator.setTrainingStudioPhaseForTesting(.awaitingConfiguration(report))
+        await orchestrator.startAutoCaption(
+            AutoCaptionRequest(
+                datasetRelPath: "training/datasets/portrait_hd",
+                triggerWord: "sks hero",
+                model: .florence2
+            )
+        )
+
+        XCTAssertTrue(
+            executor.commands.contains { $0.contains("auto-caption --stdin-json") },
+            executor.commands.joined(separator: "\n")
+        )
+        XCTAssertTrue(orchestrator.isAutoCaptionRunning)
+        XCTAssertNil(orchestrator.autoCaptionError)
+
+        let completed = TelemetrySnapshot(
+            gpuName: "NVIDIA L4",
+            vramUsedBytes: 1_000,
+            vramTotalBytes: 24_000,
+            ramUsedBytes: 8_000,
+            ramTotalBytes: 32_000,
+            queueRunningCount: 0,
+            queuePendingCount: 0,
+            idleSeconds: 5,
+            captionStatus: CaptionStatusSnapshot(
+                state: .completed,
+                model: "florence2",
+                datasetRelPath: "training/datasets/portrait_hd",
+                total: 8,
+                done: 8,
+                skipped: 4,
+                failed: 0
+            )
+        )
+        orchestrator.applyTelemetrySnapshot(completed)
+
+        XCTAssertFalse(orchestrator.isAutoCaptionRunning)
+        XCTAssertEqual(
+            orchestrator.autoCaptionNotice,
+            String(format: AppStrings.text(.trainingCaptionDoneFormat, language: .vi), 8)
+        )
+    }
+
+    @MainActor
+    func testStartAutoCaptionSkipsWhenNothingPendingAndSurfacesErrors() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let report = TrainingSetupReport.fixture(engine: .aiToolkit)
+        func makeOrchestrator(_ executor: StubTrainingControlMaster) async -> ColabOrchestrator {
+            let orchestrator = await ColabOrchestrator(
+                preFlightService: fixture.preFlight,
+                ptyRunner: TrainingMockPTYRunner { _ in },
+                commandRunner: TrainingMockCommandRunner(),
+                portProbe: TrainingMockPortProber(availablePorts: [8188, 8199]),
+                sessionDiscovery: TrainingMockSessionDiscovery(sessions: []),
+                healthProbe: TrainingMockHealthProbe(comfyReady: false, webReady: true),
+                browserOpener: TrainingMockBrowserOpener(),
+                readinessPollIntervalSeconds: 0.01,
+                autoOpenBrowserOnReady: false,
+                controlMasterExecutor: executor
+            )
+            orchestrator.seedReadyStateForTesting(
+                localPort: 8188,
+                sessionMode: .loraTraining(LoRATrainingConfig(engine: .aiToolkit))
+            )
+            await orchestrator.setTrainingStudioPhaseForTesting(.awaitingConfiguration(report))
+            return orchestrator
+        }
+
+        let noPending = await makeOrchestrator(
+            StubTrainingControlMaster(outputJSON: #"{"ok":true,"pending":0,"total":12,"skipped":12,"message":"Tất cả ảnh đã có caption .txt (bật ghi đè để tạo lại)."}"#)
+        )
+        await noPending.startAutoCaption(
+            AutoCaptionRequest(datasetRelPath: "training/datasets/portrait_hd", triggerWord: "sks hero", model: .trigger)
+        )
+        XCTAssertFalse(noPending.isAutoCaptionRunning)
+        XCTAssertNil(noPending.autoCaptionError)
+        XCTAssertEqual(noPending.autoCaptionNotice, AppStrings.text(.trainingCaptionNonePending, language: .vi))
+
+        let failing = await makeOrchestrator(
+            StubTrainingControlMaster(outputJSON: #"{"ok":false,"error":"Thư mục dataset chưa có ảnh.","code":"dataset_empty"}"#)
+        )
+        await failing.startAutoCaption(
+            AutoCaptionRequest(datasetRelPath: "training/datasets/portrait_hd", triggerWord: "sks hero", model: .trigger)
+        )
+        XCTAssertEqual(failing.autoCaptionError, "Thư mục dataset chưa có ảnh.")
+        XCTAssertFalse(failing.isAutoCaptionRunning)
+    }
 }

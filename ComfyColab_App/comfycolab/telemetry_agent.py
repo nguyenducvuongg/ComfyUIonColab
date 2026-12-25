@@ -14,13 +14,15 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from .config import DEFAULT_DRIVE_DATA_DIR, DEFAULT_TRAINING_SYNC_PID_FILE
+from .config import DEFAULT_CAPTION_STATUS_FILE, DEFAULT_DRIVE_DATA_DIR, DEFAULT_TRAINING_SYNC_PID_FILE
 
 DEFAULT_TELEMETRY_PORT = 8199
 DEFAULT_TRAINING_STATUS_FILE = "/tmp/comfycolab_training_status.json"
 DEFAULT_TELEMETRY_PID_FILE = "/tmp/comfycolab_telemetry.pid"
 VALID_TRAINING_STATES = ("idle", "training", "syncing", "completed", "failed")
 GPU_ACTIVE_THRESHOLD = 15.0
+# Sau khi caption xong, GPU có thể còn bận vài giây; đừng báo nhầm là "training" trong cửa sổ này.
+CAPTION_GPU_GRACE_SECONDS = 45.0
 
 TRAINER_CMDLINE_PATTERNS = (
     "run.py",
@@ -181,8 +183,9 @@ def collect_queue_payload(
     sync_pid_file=None,
     previous_active=False,
     persist=False,
+    caption_status_file=DEFAULT_CAPTION_STATUS_FILE,
 ):
-    """Tổng hợp JSON `/queue` tương thích `TelemetryService` kèm `training_status` chi tiết."""
+    """Tổng hợp JSON `/queue` tương thích `TelemetryService` kèm `training_status` + `caption_status`."""
     status_data = {}
     if status_file and os.path.isfile(status_file):
         try:
@@ -205,7 +208,31 @@ def collect_queue_payload(
     if stored_state not in VALID_TRAINING_STATES:
         stored_state = "idle"
 
-    active = bool(trainer_proc) or gpu_util >= GPU_ACTIVE_THRESHOLD
+    caption_data = {}
+    if caption_status_file and os.path.isfile(caption_status_file):
+        try:
+            with open(caption_status_file, "r", encoding="utf-8") as f:
+                loaded_caption = json.load(f)
+                if isinstance(loaded_caption, dict):
+                    caption_data = loaded_caption
+        except Exception:
+            caption_data = {}
+    caption_state = str(caption_data.get("state") or "idle").strip().lower()
+    if caption_state not in ("idle", "running", "completed", "failed"):
+        caption_state = "idle"
+    caption_running = caption_state == "running"
+    caption_recent = False
+    if caption_state == "completed":
+        finished_at = caption_data.get("finished_at") or caption_data.get("updated_at") or 0
+        try:
+            caption_recent = float(finished_at) > 0 and (time.time() - float(finished_at)) < CAPTION_GPU_GRACE_SECONDS
+        except (TypeError, ValueError):
+            caption_recent = False
+
+    # GPU đang bận vì caption cũng làm util >= 15%; đừng báo nhầm là đang train.
+    active = bool(trainer_proc) or (
+        gpu_util >= GPU_ACTIVE_THRESHOLD and not caption_running and not caption_recent
+    )
     if active:
         state = "training"
     elif stored_state == "failed":
@@ -249,6 +276,17 @@ def collect_queue_payload(
         "queue_running": [training_status] if is_active_work else [],
         "queue_pending": [],
         "training_status": training_status,
+        "caption_status": {
+            "state": caption_state,
+            "model": caption_data.get("model"),
+            "dataset_rel_path": caption_data.get("dataset_rel_path"),
+            "total": int(caption_data.get("total") or 0),
+            "done": int(caption_data.get("done") or 0),
+            "skipped": int(caption_data.get("skipped") or 0),
+            "failed": int(caption_data.get("failed") or 0),
+            "current": caption_data.get("current"),
+            "error": caption_data.get("error"),
+        },
     }
 
 
@@ -260,6 +298,7 @@ def create_telemetry_server(
     data_dir=DEFAULT_DRIVE_DATA_DIR,
     status_file=DEFAULT_TRAINING_STATUS_FILE,
     sync_pid_file=DEFAULT_TRAINING_SYNC_PID_FILE,
+    caption_status_file=DEFAULT_CAPTION_STATUS_FILE,
 ):
     """Tạo instance `ThreadingHTTPServer` cho telemetry agent (dễ kiểm thử unit test)."""
     config = {
@@ -269,6 +308,7 @@ def create_telemetry_server(
         "data_dir": data_dir,
         "status_file": status_file,
         "sync_pid_file": sync_pid_file,
+        "caption_status_file": caption_status_file,
     }
     state_tracker = {"active": False}
 
@@ -308,6 +348,7 @@ def create_telemetry_server(
                     sync_pid_file=config["sync_pid_file"],
                     previous_active=state_tracker["active"],
                     persist=True,
+                    caption_status_file=config["caption_status_file"],
                 )
                 state_tracker["active"] = payload["training_status"]["state"] in ("training", "syncing")
                 self._write_json(200, payload)
@@ -327,6 +368,7 @@ def start_telemetry_agent_detached(
     pid_file=DEFAULT_TELEMETRY_PID_FILE,
     log_file="/tmp/comfycolab_telemetry.log",
     sync_pid_file=DEFAULT_TRAINING_SYNC_PID_FILE,
+    caption_status_file=DEFAULT_CAPTION_STATUS_FILE,
 ):
     """Khởi chạy telemetry agent trong tiến trình tách rời và lưu PID."""
     from .sync_daemon import _is_pid_alive, _read_pid_file
@@ -357,6 +399,8 @@ def start_telemetry_agent_detached(
         str(pid_file),
         "--sync-pid-file",
         str(sync_pid_file),
+        "--caption-status-file",
+        str(caption_status_file),
     ]
     log_dir = os.path.dirname(os.path.abspath(log_file))
     if log_dir:
@@ -394,6 +438,7 @@ def main(argv=None):
     parser.add_argument("--status-file", default=DEFAULT_TRAINING_STATUS_FILE)
     parser.add_argument("--pid-file", default=DEFAULT_TELEMETRY_PID_FILE)
     parser.add_argument("--sync-pid-file", default=DEFAULT_TRAINING_SYNC_PID_FILE)
+    parser.add_argument("--caption-status-file", default=DEFAULT_CAPTION_STATUS_FILE)
     args = parser.parse_args(argv)
 
     pid_dir = os.path.dirname(os.path.abspath(args.pid_file))
@@ -410,6 +455,7 @@ def main(argv=None):
         data_dir=args.drive_path,
         status_file=args.status_file,
         sync_pid_file=args.sync_pid_file,
+        caption_status_file=args.caption_status_file,
     )
     try:
         server.serve_forever(poll_interval=0.5)

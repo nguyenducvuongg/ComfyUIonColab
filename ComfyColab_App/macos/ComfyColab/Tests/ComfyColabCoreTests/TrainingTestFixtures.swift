@@ -54,6 +54,12 @@ final class StubTrainingControlMaster: ControlMasterExecuting, @unchecked Sendab
         return _commands.last ?? ""
     }
 
+    var commands: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _commands
+    }
+
     init(outputJSON: String) {
         self.outputJSON = outputJSON
     }

@@ -381,6 +381,18 @@ public enum SSHCommandBuilder {
         return "bash -lc \(shellSingleQuote(inner))"
     }
 
+    /// Builds `comfycolab auto-caption --stdin-json` payload; the caption request JSON is piped over stdin.
+    public static func buildAutoCaptionPayload(
+        driveDataPath: String = AppSettings.defaultDriveDataPath,
+        engine: LoRATrainingEngine = .aiToolkit
+    ) -> String {
+        let engineResolve =
+            "ENGINE_DIR='/content/ComfyUIonColab/ComfyColab_App'; [ -d \"$ENGINE_DIR/comfycolab\" ] || ENGINE_DIR='/content/ComfyUIonColab'"
+        let inner =
+            "\(engineResolve); PYTHONPATH=\"$ENGINE_DIR\" python3 -u -m comfycolab auto-caption --stdin-json --engine \(engine.rawValue) --drive-path \(shellSingleQuote(driveDataPath))"
+        return "bash -lc \(shellSingleQuote(inner))"
+    }
+
     /// Builds `comfycolab drive-fs <subcommand>` shell payload for interactive Drive Explorer operations.
     public static func buildDriveFSCommand(
         driveDataPath: String = AppSettings.defaultDriveDataPath,

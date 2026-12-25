@@ -243,6 +243,12 @@ public final class TelemetryService: TelemetryMonitoring {
             decodedTrainingStatus = try? JSONDecoder().decode(TrainingStatusSnapshot.self, from: trainingData)
         }
 
+        var decodedCaptionStatus: CaptionStatusSnapshot?
+        if let captionObj = queueDict["caption_status"] as? [String: Any],
+           let captionData = try? JSONSerialization.data(withJSONObject: captionObj, options: []) {
+            decodedCaptionStatus = try? JSONDecoder().decode(CaptionStatusSnapshot.self, from: captionData)
+        }
+
         var decodedStorage: StorageHealthSnapshot?
         if let storageObj = statsDict["storage"] as? [String: Any],
            let storageData = try? JSONSerialization.data(withJSONObject: storageObj, options: []) {
@@ -259,6 +265,7 @@ public final class TelemetryService: TelemetryMonitoring {
             queuePendingCount: pendingArray?.count ?? 0,
             idleSeconds: idleSeconds,
             trainingStatus: decodedTrainingStatus,
+            captionStatus: decodedCaptionStatus,
             storageHealth: decodedStorage,
             fetchedAt: fetchedAt
         )

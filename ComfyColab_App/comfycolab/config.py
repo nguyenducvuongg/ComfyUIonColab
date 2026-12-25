@@ -19,6 +19,9 @@ DEFAULT_TRAINING_PID_FILE = "/tmp/comfycolab_trainer.pid"
 DEFAULT_TRAINING_LOG_FILE = "/tmp/comfycolab_training.log"
 DEFAULT_TAILSCALE_PID_FILE = "/tmp/comfycolab_tailscaled.pid"
 DEFAULT_TAILSCALE_URL_FILE = "/tmp/comfycolab_tailscale_url.txt"
+DEFAULT_CAPTION_STATUS_FILE = "/tmp/comfycolab_caption_status.json"
+DEFAULT_CAPTION_PID_FILE = "/tmp/comfycolab_caption.pid"
+DEFAULT_CAPTION_LOG_FILE = "/tmp/comfycolab_caption.log"
 
 # Thư mục gốc chứa package comfycolab
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))

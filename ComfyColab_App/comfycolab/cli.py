@@ -13,6 +13,9 @@ import shutil
 import sys
 
 from .config import (
+    DEFAULT_CAPTION_LOG_FILE,
+    DEFAULT_CAPTION_PID_FILE,
+    DEFAULT_CAPTION_STATUS_FILE,
     DEFAULT_COMFYUI_DIR,
     DEFAULT_DRIVE_DATA_DIR,
     DEFAULT_SERVER_PID_FILE,
@@ -122,6 +125,34 @@ def run_prepare_training_cmd(parsed):
         web_port=parsed.port,
         telemetry_port=parsed.telemetry_port,
     )
+    return 0
+
+
+def run_auto_caption_cmd(parsed):
+    """Đọc yêu cầu caption (JSON qua stdin), validate dataset và tách worker Florence-2."""
+    from .captioning import CaptionJobError, start_auto_caption
+
+    raw = sys.stdin.read() if parsed.stdin_json else ""
+    try:
+        request = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        print(json.dumps({"ok": False, "error": "JSON yêu cầu không hợp lệ.", "code": "invalid_config"}), flush=True)
+        return 2
+    request.setdefault("model", parsed.model)
+    try:
+        result = start_auto_caption(
+            request,
+            drive_data_dir=parsed.drive_path,
+            engine=parsed.engine,
+            venv_python=parsed.venv_python or None,
+            status_file=parsed.status_file,
+            pid_file=parsed.pid_file,
+            log_file=parsed.log_file,
+        )
+    except CaptionJobError as exc:
+        print(json.dumps({"ok": False, "error": exc.message, "code": exc.code}, ensure_ascii=False), flush=True)
+        return 2
+    print(json.dumps(result, ensure_ascii=False), flush=True)
     return 0
 
 
@@ -354,6 +385,16 @@ def main(argv=None):
     start_p.add_argument("--log-file", default=DEFAULT_TRAINING_LOG_FILE)
     start_p.add_argument("--status-file", default=DEFAULT_TRAINING_STATUS_FILE)
 
+    cap_p = sub.add_parser("auto-caption", help="Tạo caption .txt tự động cho ảnh dataset (Florence-2 hoặc trigger-only)")
+    cap_p.add_argument("--stdin-json", action="store_true", dest="stdin_json", default=False)
+    cap_p.add_argument("--drive-path", default=DEFAULT_DRIVE_DATA_DIR)
+    cap_p.add_argument("--engine", choices=["ai_toolkit", "kohya_ss"], default="ai_toolkit")
+    cap_p.add_argument("--model", choices=["florence2", "trigger"], default="florence2")
+    cap_p.add_argument("--venv-python", default="")
+    cap_p.add_argument("--status-file", default=DEFAULT_CAPTION_STATUS_FILE)
+    cap_p.add_argument("--pid-file", default=DEFAULT_CAPTION_PID_FILE)
+    cap_p.add_argument("--log-file", default=DEFAULT_CAPTION_LOG_FILE)
+
     tsync_p = sub.add_parser("training-sync-daemon", help="Chạy nền đồng bộ output LoRA training sang Drive")
     tsync_p.add_argument("--local-output", required=True)
     tsync_p.add_argument("--runs-dir", required=True)
@@ -437,6 +478,8 @@ def main(argv=None):
         return run_prepare_training_cmd(parsed)
     if parsed.command == "start-training":
         return run_start_training_cmd(parsed)
+    if parsed.command == "auto-caption":
+        return run_auto_caption_cmd(parsed)
     if parsed.command == "connect":
         from scripts.local_connect import main as connect_main
         return connect_main(parsed.args)

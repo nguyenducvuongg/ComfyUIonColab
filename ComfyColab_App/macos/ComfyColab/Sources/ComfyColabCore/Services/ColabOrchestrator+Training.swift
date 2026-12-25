@@ -28,12 +28,70 @@ extension ColabOrchestrator {
         previousTrainingJobState = .idle
         trainingStudioPhase = .inactive
         trainingStudioEnteredAt = nil
+        autoCaptionError = nil
+        autoCaptionNotice = nil
+        previousCaptionJobState = .idle
+        autoCaptionExpectingCompletion = false
+    }
+
+    /// True while `comfycolab auto-caption` is writing captions on the remote dataset.
+    public var isAutoCaptionRunning: Bool {
+        (telemetry?.captionStatus?.state.isActive ?? false) || autoCaptionExpectingCompletion
+    }
+
+    /// Starts Florence-2 (or trigger-only) captioning for the studio's selected dataset.
+    public func startAutoCaption(_ request: AutoCaptionRequest) async {
+        guard case .awaitingConfiguration = trainingStudioPhase else {
+            appendLog("[AutoCaption] Bỏ qua vì studio chưa ở bước cấu hình.")
+            return
+        }
+        guard !isAutoCaptionRunning else {
+            appendLog("[AutoCaption] Đang có job caption chạy sẵn.")
+            return
+        }
+        guard let controlPath = activeControlPath else {
+            autoCaptionError = AppStrings.text(.trainingCaptionNoTunnelError, language: settings.language)
+            return
+        }
+
+        let engine = activeSessionMode.trainingConfig?.engine ?? .aiToolkit
+        let launcher = ControlMasterAutoCaptionLauncher(
+            executor: controlMasterExecutor,
+            driveDataPath: settings.driveDataPath
+        )
+        autoCaptionError = nil
+        autoCaptionNotice = nil
+        appendLog("[AutoCaption] Bắt đầu caption '\(request.datasetRelPath)' với \(request.model.rawValue)...")
+
+        do {
+            let result = try await launcher.start(request, engine: engine, controlPath: controlPath)
+            guard result.ok else {
+                autoCaptionError = result.error ?? "Không bắt đầu được job caption."
+                appendLog("[AutoCaption] Thất bại: \(autoCaptionError ?? "")")
+                return
+            }
+            if let pending = result.pending, pending == 0 {
+                autoCaptionNotice = AppStrings.text(.trainingCaptionNonePending, language: settings.language)
+                await rescanTrainingSetup()
+            } else {
+                autoCaptionExpectingCompletion = true
+                previousCaptionJobState = .running
+                appendLog("[AutoCaption] \(result.pending ?? 0)/\(result.total ?? 0) ảnh cần caption (PID \(result.pid.map(String.init) ?? "?")).")
+            }
+        } catch {
+            autoCaptionError = error.localizedDescription
+            appendLog("[AutoCaption] Lỗi: \(error.localizedDescription)")
+        }
     }
 
     /// Launches the trainer configured in the studio over the existing SSH `ControlMaster` socket.
     public func startTrainingJob(_ request: TrainingJobRequest) async {
         guard trainingStudioPhase.canCompose else {
             appendLog("[TrainingStudio] Bỏ qua yêu cầu train vì studio chưa sẵn sàng.")
+            return
+        }
+        guard !isAutoCaptionRunning else {
+            appendLog("[TrainingStudio] Bỏ qua yêu cầu train vì job caption đang chạy.")
             return
         }
 
@@ -101,6 +159,27 @@ extension ColabOrchestrator {
     func processTrainingGuardTelemetry(_ snapshot: TelemetrySnapshot) {
         if let storage = snapshot.storageHealth {
             storageHealth = storage
+        }
+
+        if let caption = snapshot.captionStatus {
+            let previousCaption = previousCaptionJobState
+            previousCaptionJobState = caption.state
+            if caption.state == .completed, previousCaption != .completed {
+                autoCaptionError = nil
+                if autoCaptionExpectingCompletion {
+                    autoCaptionExpectingCompletion = false
+                    autoCaptionNotice = String(
+                        format: AppStrings.text(.trainingCaptionDoneFormat, language: settings.language),
+                        caption.done
+                    )
+                    appendLog("[AutoCaption] Hoàn tất \(caption.done) caption (\(caption.failed) lỗi, \(caption.skipped) bỏ qua).")
+                    Task { await rescanTrainingSetup() }
+                }
+            } else if caption.state == .failed, previousCaption != .failed, let message = caption.error {
+                autoCaptionError = message
+                autoCaptionExpectingCompletion = false
+                appendLog("[AutoCaption] Thất bại: \(message)")
+            }
         }
 
         guard activeSessionMode.isTraining, let tStatus = snapshot.trainingStatus else {

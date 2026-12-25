@@ -7,6 +7,7 @@ struct TrainingTemplateGallery: View {
     let report: TrainingSetupReport
     let config: LoRATrainingConfig
     let language: AppLanguage
+    let launchesDisabled: Bool
     let onLaunch: (TrainingJobRequest) -> Void
 
     @State private var selectedTemplateID: String?
@@ -17,12 +18,14 @@ struct TrainingTemplateGallery: View {
         report: TrainingSetupReport,
         config: LoRATrainingConfig,
         language: AppLanguage,
+        launchesDisabled: Bool = false,
         onLaunch: @escaping (TrainingJobRequest) -> Void
     ) {
         self.orchestrator = orchestrator
         self.report = report
         self.config = config
         self.language = language
+        self.launchesDisabled = launchesDisabled
         self.onLaunch = onLaunch
         self._selectedTemplateID = State(initialValue: TrainingTemplatePreset.builtIn.first?.id)
         self._selectedDataset = State(initialValue: TrainingJobDraft(config: config, report: report).datasetPath)
@@ -81,7 +84,7 @@ struct TrainingTemplateGallery: View {
                             onLaunch(request)
                         }
                     }
-                    .disabled(request == nil)
+                    .disabled(request == nil || launchesDisabled)
                 }
             }
         }
