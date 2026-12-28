@@ -316,4 +316,32 @@ final class PreFlightServiceTests: XCTestCase {
         XCTAssertEqual(result.stdout, "out-payload")
         XCTAssertEqual(result.stderr, "err-payload")
     }
+
+    func testEnsureEd25519KeyAsyncGeneratesKeyOffMainActor() async throws {
+        let tmpDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let fakeKeygenURL = tmpDir.appendingPathComponent("fake-ssh-keygen")
+        let script = """
+        #!/bin/sh
+        out_path=""
+        while [ "$#" -gt 0 ]; do
+          if [ "$1" = "-f" ]; then
+            out_path="$2"
+            break
+          fi
+          shift
+        done
+        printf 'PRIVATE-KEY' > "$out_path"
+        printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 test@local\n' > "${out_path}.pub"
+        exit 0
+        """
+        try script.write(to: fakeKeygenURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeKeygenURL.path)
+
+        let service = PreFlightService(homeDirectory: tmpDir, sshKeygenURL: fakeKeygenURL)
+        let generatedURL = try await service.ensureEd25519KeyAsync()
+        XCTAssertEqual(generatedURL.path, service.privateKeyURL.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: service.publicKeyURL.path))
+    }
 }

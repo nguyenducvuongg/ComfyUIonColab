@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Binary stdout/stderr result produced by a non-PTY SSH `ControlMaster` command execution.
@@ -167,19 +168,56 @@ private final class DataAccumulator: @unchecked Sendable {
     }
 }
 
+@discardableResult
+private func terminateProcessWithEscalation(
+    _ process: Process,
+    graceSeconds: TimeInterval
+) -> DispatchWorkItem? {
+    guard process.isRunning else { return nil }
+    process.terminate()
+    let pid = process.processIdentifier
+    guard pid > 0 else { return nil }
+    let delay = max(0.05, graceSeconds)
+    let killItem = DispatchWorkItem {
+        if process.isRunning {
+            _ = Darwin.kill(pid, SIGKILL)
+        }
+    }
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay, execute: killItem)
+    return killItem
+}
+
 private final class ProcessTerminationBox: @unchecked Sendable {
     private let lock = NSLock()
+    private let sigkillGraceSeconds: TimeInterval
     private var processes: [Process] = []
+    private var escalationWorkItems: [DispatchWorkItem] = []
     private var cancelled = false
+    private var completed = false
+
+    init(sigkillGraceSeconds: TimeInterval = 1.5) {
+        self.sigkillGraceSeconds = max(0.05, sigkillGraceSeconds)
+    }
 
     func register(_ process: Process) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        if cancelled {
+        if cancelled || completed {
             return false
         }
         processes.append(process)
         return true
+    }
+
+    func trackEscalation(_ item: DispatchWorkItem) {
+        lock.lock()
+        if completed {
+            lock.unlock()
+            item.cancel()
+            return
+        }
+        escalationWorkItems.append(item)
+        lock.unlock()
     }
 
     func cancelAll() {
@@ -187,9 +225,24 @@ private final class ProcessTerminationBox: @unchecked Sendable {
         cancelled = true
         let active = processes
         processes.removeAll()
+        let alreadyCompleted = completed
         lock.unlock()
+        guard !alreadyCompleted else { return }
         for process in active where process.isRunning {
-            process.terminate()
+            if let item = terminateProcessWithEscalation(process, graceSeconds: sigkillGraceSeconds) {
+                trackEscalation(item)
+            }
+        }
+    }
+
+    func clearEscalations() {
+        lock.lock()
+        completed = true
+        let items = escalationWorkItems
+        escalationWorkItems.removeAll()
+        lock.unlock()
+        for item in items {
+            item.cancel()
         }
     }
 
@@ -207,16 +260,19 @@ public struct SystemControlMasterExecutor: ControlMasterExecuting, Sendable {
     public let executableURL: URL
     public let argumentBuilder: ArgumentBuilder
     public let validateControlSocketExists: Bool
+    public let sigkillGraceSeconds: TimeInterval
 
     public init(
         executableURL: URL = SSHCommandBuilder.sshExecutableURL,
         validateControlSocketExists: Bool = true,
+        sigkillGraceSeconds: TimeInterval = 1.5,
         argumentBuilder: @escaping ArgumentBuilder = { controlPath, remoteCommand in
             SSHCommandBuilder.buildControlCommandArguments(controlPath: controlPath, remoteCommand: remoteCommand)
         }
     ) {
         self.executableURL = executableURL
         self.validateControlSocketExists = validateControlSocketExists
+        self.sigkillGraceSeconds = max(0.05, sigkillGraceSeconds)
         self.argumentBuilder = argumentBuilder
     }
 
@@ -229,7 +285,8 @@ public struct SystemControlMasterExecutor: ControlMasterExecuting, Sendable {
         try ensureControlSocketReady(controlPath: controlPath)
 
         let args = argumentBuilder(controlPath, remoteCommand)
-        let terminationBox = ProcessTerminationBox()
+        let terminationBox = ProcessTerminationBox(sigkillGraceSeconds: sigkillGraceSeconds)
+        let grace = sigkillGraceSeconds
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -271,8 +328,8 @@ public struct SystemControlMasterExecutor: ControlMasterExecuting, Sendable {
                     if timeoutSeconds > 0 {
                         let item = DispatchWorkItem {
                             timeoutFlag.set()
-                            if process.isRunning {
-                                process.terminate()
+                            if let killItem = terminateProcessWithEscalation(process, graceSeconds: grace) {
+                                terminationBox.trackEscalation(killItem)
                             }
                         }
                         timeoutWorkItem = item
@@ -315,8 +372,13 @@ public struct SystemControlMasterExecutor: ControlMasterExecuting, Sendable {
                     }
 
                     process.waitUntilExit()
-                    ioGroup.wait()
                     timeoutWorkItem?.cancel()
+                    terminationBox.clearEscalations()
+                    if timeoutFlag.value || terminationBox.wasCancelled || Task.isCancelled {
+                        _ = ioGroup.wait(timeout: .now() + 0.25)
+                    } else {
+                        ioGroup.wait()
+                    }
 
                     if terminationBox.wasCancelled || Task.isCancelled {
                         continuation.resume(throwing: ControlMasterError.cancelled)
@@ -351,7 +413,7 @@ public struct SystemControlMasterExecutor: ControlMasterExecuting, Sendable {
         try ensureControlSocketReady(controlPath: controlPath)
 
         let args = argumentBuilder(controlPath, remoteCommand)
-        let terminationBox = ProcessTerminationBox()
+        let terminationBox = ProcessTerminationBox(sigkillGraceSeconds: sigkillGraceSeconds)
         let parentDir = destinationURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
 
@@ -434,7 +496,12 @@ public struct SystemControlMasterExecutor: ControlMasterExecuting, Sendable {
                     }
 
                     process.waitUntilExit()
-                    ioGroup.wait()
+                    terminationBox.clearEscalations()
+                    if terminationBox.wasCancelled || Task.isCancelled {
+                        _ = ioGroup.wait(timeout: .now() + 0.25)
+                    } else {
+                        ioGroup.wait()
+                    }
 
                     if terminationBox.wasCancelled || Task.isCancelled {
                         try? FileManager.default.removeItem(at: stagingURL)
@@ -486,7 +553,8 @@ public struct SystemControlMasterExecutor: ControlMasterExecuting, Sendable {
         try ensureControlSocketReady(controlPath: controlPath)
 
         let sshArgs = argumentBuilder(controlPath, remoteCommand)
-        let terminationBox = ProcessTerminationBox()
+        let terminationBox = ProcessTerminationBox(sigkillGraceSeconds: sigkillGraceSeconds)
+        let grace = sigkillGraceSeconds
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -520,12 +588,24 @@ public struct SystemControlMasterExecutor: ControlMasterExecuting, Sendable {
                         return
                     }
 
+                    var sshStarted = false
                     do {
                         try sshProcess.run()
+                        sshStarted = true
                         try sourceProcess.run()
                     } catch {
-                        if sshProcess.isRunning { sshProcess.terminate() }
-                        if sourceProcess.isRunning { sourceProcess.terminate() }
+                        try? sshStdin.fileHandleForWriting.close()
+                        if sshStarted {
+                            let killItem = terminateProcessWithEscalation(sshProcess, graceSeconds: grace)
+                            sshProcess.waitUntilExit()
+                            killItem?.cancel()
+                        }
+                        if sourceProcess.isRunning {
+                            let srcKill = terminateProcessWithEscalation(sourceProcess, graceSeconds: grace)
+                            sourceProcess.waitUntilExit()
+                            srcKill?.cancel()
+                        }
+                        terminationBox.clearEscalations()
                         continuation.resume(throwing: ControlMasterError.spawnFailed(detail: error.localizedDescription))
                         return
                     }
@@ -582,7 +662,12 @@ public struct SystemControlMasterExecutor: ControlMasterExecuting, Sendable {
 
                     sourceProcess.waitUntilExit()
                     sshProcess.waitUntilExit()
-                    ioGroup.wait()
+                    terminationBox.clearEscalations()
+                    if terminationBox.wasCancelled || Task.isCancelled {
+                        _ = ioGroup.wait(timeout: .now() + 0.25)
+                    } else {
+                        ioGroup.wait()
+                    }
 
                     if terminationBox.wasCancelled || Task.isCancelled {
                         continuation.resume(throwing: ControlMasterError.cancelled)

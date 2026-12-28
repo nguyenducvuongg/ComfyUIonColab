@@ -175,6 +175,8 @@ public struct TrainingJobParams: Codable, Equatable, Sendable {
     public var steps: Int
     public var resolutionOrFrames: String
     public var persistHuggingFaceCache: Bool
+    public var autoStopOnComplete: Bool
+    public var postCompleteGraceMinutes: Int
 
     public init(
         modelFamily: LoRAModelFamily,
@@ -187,7 +189,9 @@ public struct TrainingJobParams: Codable, Equatable, Sendable {
         learningRate: String,
         steps: Int,
         resolutionOrFrames: String,
-        persistHuggingFaceCache: Bool
+        persistHuggingFaceCache: Bool,
+        autoStopOnComplete: Bool = true,
+        postCompleteGraceMinutes: Int = 5
     ) {
         self.modelFamily = modelFamily
         self.objective = objective
@@ -200,6 +204,8 @@ public struct TrainingJobParams: Codable, Equatable, Sendable {
         self.steps = steps
         self.resolutionOrFrames = resolutionOrFrames
         self.persistHuggingFaceCache = persistHuggingFaceCache
+        self.autoStopOnComplete = autoStopOnComplete
+        self.postCompleteGraceMinutes = postCompleteGraceMinutes
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -214,6 +220,8 @@ public struct TrainingJobParams: Codable, Equatable, Sendable {
         case steps
         case resolutionOrFrames = "resolution_or_frames"
         case persistHuggingFaceCache = "persist_hf_cache"
+        case autoStopOnComplete = "auto_stop_on_complete"
+        case postCompleteGraceMinutes = "post_complete_grace_minutes"
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -230,6 +238,8 @@ public struct TrainingJobParams: Codable, Equatable, Sendable {
         try container.encode(steps, forKey: .steps)
         try container.encode(resolutionOrFrames, forKey: .resolutionOrFrames)
         try container.encode(persistHuggingFaceCache, forKey: .persistHuggingFaceCache)
+        try container.encode(autoStopOnComplete, forKey: .autoStopOnComplete)
+        try container.encode(postCompleteGraceMinutes, forKey: .postCompleteGraceMinutes)
     }
 
     public init(from decoder: Decoder) throws {
@@ -247,7 +257,9 @@ public struct TrainingJobParams: Codable, Equatable, Sendable {
             learningRate: try container.decode(String.self, forKey: .learningRate),
             steps: try container.decode(Int.self, forKey: .steps),
             resolutionOrFrames: try container.decode(String.self, forKey: .resolutionOrFrames),
-            persistHuggingFaceCache: try container.decode(Bool.self, forKey: .persistHuggingFaceCache)
+            persistHuggingFaceCache: try container.decode(Bool.self, forKey: .persistHuggingFaceCache),
+            autoStopOnComplete: try container.decodeIfPresent(Bool.self, forKey: .autoStopOnComplete) ?? true,
+            postCompleteGraceMinutes: try container.decodeIfPresent(Int.self, forKey: .postCompleteGraceMinutes) ?? 5
         )
     }
 
@@ -265,6 +277,8 @@ public struct TrainingJobParams: Codable, Equatable, Sendable {
             "steps": steps,
             "resolution_or_frames": resolutionOrFrames,
             "persist_hf_cache": persistHuggingFaceCache,
+            "auto_stop_on_complete": autoStopOnComplete,
+            "post_complete_grace_minutes": postCompleteGraceMinutes,
         ]
     }
 }
@@ -372,8 +386,8 @@ public struct TrainingJobDraft: Equatable, Sendable {
     public var postCompleteGraceMinutes: Int
     public var persistHuggingFaceCache: Bool
 
-    public let datasetsRoot: String
-    public let datasets: [TrainingSetupReport.DatasetEntry]
+    public var datasetsRoot: String
+    public var datasets: [TrainingSetupReport.DatasetEntry]
 
     public init(config: LoRATrainingConfig, report: TrainingSetupReport) {
         let derivedRoot = report.dirs.first { $0.path.hasSuffix("datasets") }?.path
@@ -388,7 +402,7 @@ public struct TrainingJobDraft: Equatable, Sendable {
         self.alpha = 16
         self.learningRate = "1e-4"
         self.steps = 1200
-        self.resolutionOrFrames = config.modelFamily.modality == .video ? "24fps · 49 frames" : "1024"
+        self.resolutionOrFrames = Self.defaultResolutionOrFrames(for: config.modelFamily.modality)
         self.autoStopOnComplete = config.autoStopOnComplete
         self.postCompleteGraceMinutes = config.postCompleteGraceMinutes
         self.persistHuggingFaceCache = config.persistHuggingFaceCache
@@ -397,6 +411,15 @@ public struct TrainingJobDraft: Equatable, Sendable {
 
     public mutating func selectDataset(_ path: String) {
         datasetPath = path
+    }
+
+    public mutating func updateReport(_ report: TrainingSetupReport) {
+        let derivedRoot = report.dirs.first { $0.path.hasSuffix("datasets") }?.path
+        datasetsRoot = derivedRoot ?? LoRATrainingConfig.defaultDatasetRelativePath
+        datasets = report.datasets
+        if !report.datasets.contains(where: { $0.path == datasetPath }) {
+            datasetPath = Self.preferredDataset(from: report.datasets, configured: datasetPath)
+        }
     }
 
     public var selectedDataset: TrainingSetupReport.DatasetEntry? {
@@ -414,10 +437,12 @@ public struct TrainingJobDraft: Equatable, Sendable {
         guard steps > 0 else {
             return .invalid(.invalidSteps)
         }
-        guard rank > 0, alpha > 0, (Double(learningRate) ?? 0) > 0 else {
+        guard rank > 0, alpha > 0, (Double(learningRate) ?? 0) > 0,
+              (!autoStopOnComplete || postCompleteGraceMinutes > 0) else {
             return .invalid(.invalidNumbers)
         }
 
+        let clampedGrace = max(1, min(60, postCompleteGraceMinutes))
         return .valid(TrainingJobParams(
             modelFamily: modelFamily,
             objective: objective,
@@ -429,7 +454,9 @@ public struct TrainingJobDraft: Equatable, Sendable {
             learningRate: learningRate.trimmingCharacters(in: .whitespacesAndNewlines),
             steps: steps,
             resolutionOrFrames: resolutionOrFrames.trimmingCharacters(in: .whitespacesAndNewlines),
-            persistHuggingFaceCache: persistHuggingFaceCache
+            persistHuggingFaceCache: persistHuggingFaceCache,
+            autoStopOnComplete: autoStopOnComplete,
+            postCompleteGraceMinutes: clampedGrace
         ))
     }
 
@@ -448,9 +475,20 @@ public struct TrainingJobDraft: Equatable, Sendable {
         alpha = preset.alpha
         steps = preset.steps
         learningRate = preset.learningRate
-        resolutionOrFrames = preset.modelFamily.modality == .video ? "24fps · 49 frames" : "1024"
+        resolutionOrFrames = Self.defaultResolutionOrFrames(for: preset.modelFamily.modality)
         if runName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             runName = datasetPath
+        }
+    }
+
+    public static func defaultResolutionOrFrames(for modality: LoRAModality) -> String {
+        switch modality {
+        case .video:
+            return "24fps · 49 frames"
+        case .audioMusic:
+            return "48000Hz"
+        case .image:
+            return "1024"
         }
     }
 

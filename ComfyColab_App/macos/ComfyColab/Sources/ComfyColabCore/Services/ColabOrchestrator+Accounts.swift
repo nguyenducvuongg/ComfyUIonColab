@@ -10,12 +10,12 @@ extension ColabOrchestrator {
             return
         }
         authStatus = .checking
-        let resolvedStatus = await authService.checkAuthStatus(colabBinaryURL: colabURL)
+        let (resolvedStatus, preloadedUsage) = await authService.checkAuthStatusWithUsage(colabBinaryURL: colabURL)
         authStatus = resolvedStatus
 
         switch resolvedStatus {
         case .signedIn(let email, let provider, _, _):
-            await finalizeSignedInStatus(email: email, provider: provider, colabURL: colabURL)
+            await finalizeSignedInStatus(email: email, provider: provider, colabURL: colabURL, preloadedUsage: preloadedUsage)
         case .signedOut:
             computeUsage = nil
         case .error, .unknown, .checking:
@@ -72,7 +72,8 @@ extension ColabOrchestrator {
         isSwitchingAccount = true
         defer { isSwitchingAccount = false }
 
-        if let currentEmail = authStatus.email {
+        let previousEmail = authStatus.email
+        if let currentEmail = previousEmail {
             do {
                 try await accountVault.saveActiveToken(forEmail: currentEmail, colabBinaryURL: colabURL)
                 try accountVault.stashActiveSessionsFile(forEmail: currentEmail)
@@ -81,10 +82,15 @@ extension ColabOrchestrator {
             }
         }
 
+        var tokenRestored = false
         do {
             try await accountVault.restoreToken(forEmail: account.email, colabBinaryURL: colabURL)
+            tokenRestored = true
             try accountVault.restoreSessionsFile(forEmail: account.email)
         } catch {
+            if tokenRestored, let previousEmail {
+                try? await accountVault.restoreToken(forEmail: previousEmail, colabBinaryURL: colabURL)
+            }
             accountActionError = error.localizedDescription
             appendLog("[ColabOrchestrator] Account swap to '\(account.email)' failed: \(error.localizedDescription)")
             return
@@ -384,15 +390,19 @@ extension ColabOrchestrator {
         }
     }
 
-    private func finalizeSignedInStatus(email: String, provider: String, colabURL: URL) async {
-        let structuredUsage = await authService.fetchComputeUsage(colabBinaryURL: colabURL)
-        computeUsage = structuredUsage
+    private func finalizeSignedInStatus(
+        email: String,
+        provider: String,
+        colabURL: URL,
+        preloadedUsage: ColabComputeUsage? = nil
+    ) async {
+        computeUsage = preloadedUsage
         do {
             try await accountVault.saveActiveToken(forEmail: email, colabBinaryURL: colabURL)
         } catch {
             appendLog("[ColabOrchestrator] Could not save token snapshot for '\(email)': \(error.localizedDescription)")
         }
-        upsertSavedAccount(email: email, provider: provider, usage: structuredUsage)
+        upsertSavedAccount(email: email, provider: provider, usage: preloadedUsage)
     }
 
     private func restoreRollbackAccount(email: String, colabURL: URL) async {

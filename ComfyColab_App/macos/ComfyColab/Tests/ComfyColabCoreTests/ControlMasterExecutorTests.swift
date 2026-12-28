@@ -127,6 +127,81 @@ final class ControlMasterExecutorTests: XCTestCase {
             XCTFail("Unexpected error: \(error)")
         }
     }
+
+    func testRunEscalatesToSIGKILLWhenProcessIgnoresSIGTERM() async {
+        let executor = SystemControlMasterExecutor(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            validateControlSocketExists: false,
+            sigkillGraceSeconds: 0.15,
+            argumentBuilder: { _, remoteCommand in
+                ["-c", remoteCommand]
+            }
+        )
+
+        let startedAt = Date()
+        do {
+            _ = try await executor.run(
+                controlPath: "/tmp/mock.sock",
+                remoteCommand: "trap '' TERM; exec sleep 10",
+                stdinData: nil,
+                timeoutSeconds: 0.15
+            )
+            XCTFail("Expected timedOut")
+        } catch let error as ControlMasterError {
+            if case .timedOut = error {
+                XCTAssertLessThan(Date().timeIntervalSince(startedAt), 2.0)
+            } else {
+                XCTFail("Unexpected ControlMasterError: \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testStreamStdinCleansUpSSHProcessWhenSourceExecutableFailsToSpawn() async {
+        let executor = SystemControlMasterExecutor(
+            executableURL: URL(fileURLWithPath: "/bin/cat"),
+            validateControlSocketExists: false,
+            sigkillGraceSeconds: 0.15,
+            argumentBuilder: { _, _ in [] }
+        )
+
+        let startedAt = Date()
+        do {
+            _ = try await executor.streamStdin(
+                controlPath: "/tmp/mock.sock",
+                remoteCommand: "ignored",
+                sourceProcessExecutable: URL(fileURLWithPath: "/nonexistent/tar-binary-\(UUID().uuidString)"),
+                sourceArguments: [],
+                onBytesRead: nil
+            )
+            XCTFail("Expected spawnFailed")
+        } catch let error as ControlMasterError {
+            if case .spawnFailed = error {
+                XCTAssertLessThan(Date().timeIntervalSince(startedAt), 2.0)
+            } else {
+                XCTFail("Unexpected ControlMasterError: \(error)")
+            }
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testSystemPreFlightCommandRunnerKillsHungProcessOnTimeout() {
+        let runner = SystemPreFlightCommandRunner(sigkillGraceSeconds: 0.15)
+        let startedAt = Date()
+        XCTAssertThrowsError(
+            try runner.run(
+                executableURL: URL(fileURLWithPath: "/bin/sh"),
+                arguments: ["-c", "trap '' TERM; exec sleep 10"],
+                environment: nil,
+                timeoutSeconds: 0.15
+            )
+        ) { error in
+            XCTAssertEqual(error as? CommandTimeoutError, .timedOut(0.15))
+            XCTAssertLessThan(Date().timeIntervalSince(startedAt), 2.0)
+        }
+    }
 }
 
 private final class LockedBytesRecorder: @unchecked Sendable {

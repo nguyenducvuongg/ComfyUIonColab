@@ -70,56 +70,73 @@ def stop_sync_daemons(join_timeout=1.0):
             t.join(timeout=join_timeout)
         globals()[attr_name] = None
 
-def start_output_to_input_sync_daemon(out_dir, in_dir):
+def start_output_to_input_sync_daemon(out_dir, in_dir, poll_interval=3.0):
     """
     Kích hoạt tiến trình đồng bộ 1 chiều hướng sự kiện từ Output sang Input thời gian thực.
-    Tiết kiệm dung lượng và CPU bằng cách dùng os.scandir và kiểm tra kích thước ổn định trước khi copy.
+    Tiết kiệm dung lượng, CPU và RPC Drive FUSE bằng stat(mtime_ns) + os.scandir.
     """
     global _SYNC_STOP_EVENT, _SYNC_THREAD
     _stop_existing_event(_SYNC_STOP_EVENT)
     stop_event = threading.Event()
     _SYNC_STOP_EVENT = stop_event
+    wait_seconds = max(0.05, float(poll_interval))
+
+    try:
+        synced_files = {
+            entry.name for entry in os.scandir(out_dir)
+            if not entry.name.startswith('.') and entry.is_file()
+        } if os.path.exists(out_dir) else set()
+    except OSError:
+        synced_files = set()
 
     def _sync_worker():
-        try:
-            synced_files = {
-                entry.name for entry in os.scandir(out_dir)
-                if not entry.name.startswith('.') and entry.is_file()
-            } if os.path.exists(out_dir) else set()
-        except OSError:
-            synced_files = set()
-
         pending_sizes = {}
+        last_dir_mtime_ns = None
         while not stop_event.is_set():
             try:
                 if os.path.exists(out_dir):
-                    with os.scandir(out_dir) as it:
-                        for entry in it:
-                            f = entry.name
-                            if f.startswith('.') or f in synced_files:
-                                continue
-                            try:
-                                if not entry.is_file():
+                    dir_mtime_ns = None
+                    try:
+                        dir_mtime_ns = os.stat(out_dir).st_mtime_ns
+                    except OSError:
+                        dir_mtime_ns = None
+
+                    if pending_sizes or dir_mtime_ns is None or dir_mtime_ns != last_dir_mtime_ns:
+                        last_dir_mtime_ns = dir_mtime_ns
+                        current_names = set()
+                        with os.scandir(out_dir) as it:
+                            for entry in it:
+                                f = entry.name
+                                if f.startswith('.'):
                                     continue
-                                size_now = entry.stat().st_size
-                                if size_now <= 0:
+                                current_names.add(f)
+                                if f in synced_files:
                                     continue
-                                prev_size = pending_sizes.get(f)
-                                if prev_size is None or prev_size != size_now:
-                                    pending_sizes[f] = size_now
-                                    continue
-                                # Kích thước ổn định qua 2 chu kỳ -> copy an toàn
-                                pending_sizes.pop(f, None)
-                                dst_file = os.path.join(in_dir, f)
-                                if not os.path.exists(dst_file):
-                                    shutil.copy2(entry.path, dst_file)
-                                    print(f"\n\033[96m⚡️ [Live Sync] Đã tự động đồng bộ kết quả sang Input: {f}\033[0m")
-                                synced_files.add(f)
-                            except OSError:
-                                pass
+                                try:
+                                    if not entry.is_file():
+                                        continue
+                                    size_now = entry.stat().st_size
+                                    if size_now <= 0:
+                                        continue
+                                    prev_size = pending_sizes.get(f)
+                                    if prev_size is None or prev_size != size_now:
+                                        pending_sizes[f] = size_now
+                                        continue
+                                    # Kích thước ổn định qua 2 chu kỳ -> copy an toàn
+                                    pending_sizes.pop(f, None)
+                                    dst_file = os.path.join(in_dir, f)
+                                    if not os.path.exists(dst_file):
+                                        shutil.copy2(entry.path, dst_file)
+                                        print(f"\n\033[96m⚡️ [Live Sync] Đã tự động đồng bộ kết quả sang Input: {f}\033[0m")
+                                    synced_files.add(f)
+                                except OSError:
+                                    pass
+                        synced_files.intersection_update(current_names)
+                        for stale in [k for k in pending_sizes if k not in current_names]:
+                            pending_sizes.pop(stale, None)
             except Exception:
                 pass
-            stop_event.wait(1.0)
+            stop_event.wait(wait_seconds)
 
     t = threading.Thread(target=_sync_worker, daemon=True)
     _SYNC_THREAD = t
@@ -237,6 +254,21 @@ def sync_comfyreel_sqlite_once(local_db_path, drive_db_path):
         shutil.rmtree(stage_dir, ignore_errors=True)
 
 
+def _sqlite_files_signature(local_db_path):
+    """Theo dõi cả data.db, data.db-wal và data.db-shm để không bỏ sót ghi WAL."""
+    sig = []
+    for path in (local_db_path, local_db_path + "-wal", local_db_path + "-shm"):
+        if path and os.path.isfile(path):
+            try:
+                st = os.stat(path)
+                sig.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                sig.append(None)
+        else:
+            sig.append(None)
+    return tuple(sig)
+
+
 def start_comfyreel_sqlite_sync_daemon(
     local_db_path=DEFAULT_COMFYREEL_LOCAL_DB_PATH,
     drive_db_path=os.path.join(DEFAULT_DRIVE_DATA_DIR, "comfyreel", "data.db"),
@@ -249,25 +281,23 @@ def start_comfyreel_sqlite_sync_daemon(
     _COMFYREEL_STOP_EVENT = stop_event
 
     def _sync_worker():
-        last_mtime = None
+        last_sig = None
         wait_interval = max(0.05, float(interval))
         try:
             while not stop_event.is_set():
                 try:
                     if os.path.isfile(local_db_path):
-                        cur_mtime = os.path.getmtime(local_db_path)
-                        if cur_mtime != last_mtime:
+                        cur_sig = _sqlite_files_signature(local_db_path)
+                        if cur_sig != last_sig:
                             if sync_comfyreel_sqlite_once(local_db_path, drive_db_path):
-                                last_mtime = cur_mtime
+                                last_sig = cur_sig
                 except Exception:
                     pass
                 stop_event.wait(wait_interval)
         finally:
             try:
                 if os.path.isfile(local_db_path):
-                    cur_mtime = os.path.getmtime(local_db_path)
-                    if cur_mtime != last_mtime:
-                        sync_comfyreel_sqlite_once(local_db_path, drive_db_path)
+                    sync_comfyreel_sqlite_once(local_db_path, drive_db_path)
             except Exception:
                 pass
 
@@ -372,13 +402,6 @@ def run_sync_daemons(
         return 0
 
     my_pid = os.getpid()
-    if sync_pid_file:
-        sync_parent = os.path.dirname(os.path.abspath(sync_pid_file))
-        if sync_parent:
-            os.makedirs(sync_parent, exist_ok=True)
-        with open(sync_pid_file, "w", encoding="utf-8") as f:
-            f.write(f"{my_pid}\n")
-
     loop_stop = threading.Event()
     prev_handlers = {}
     if threading.current_thread() is threading.main_thread():
@@ -398,7 +421,8 @@ def run_sync_daemons(
             drive_out = os.path.join(drive_path, "output")
             os.makedirs(drive_in, exist_ok=True)
             os.makedirs(drive_out, exist_ok=True)
-            start_output_to_input_sync_daemon(drive_out, drive_in)
+            sync_interval = min(3.0, max(0.05, float(poll_interval))) if poll_interval else 3.0
+            start_output_to_input_sync_daemon(drive_out, drive_in, poll_interval=sync_interval)
 
         if use_backup:
             custom_nodes_dir = os.path.join(comfyui_dir, "custom_nodes")
@@ -412,6 +436,16 @@ def run_sync_daemons(
                 drive_db_path=drive_comfyreel_db,
                 interval=comfyreel_sync_interval,
             )
+
+        if sync_pid_file:
+            sync_parent = os.path.dirname(os.path.abspath(sync_pid_file))
+            if sync_parent:
+                os.makedirs(sync_parent, exist_ok=True)
+            tmp_sync_pid = f"{sync_pid_file}.tmp.{my_pid}"
+            with open(tmp_sync_pid, "w", encoding="utf-8") as f:
+                f.write(f"{my_pid}\n")
+                f.flush()
+            os.replace(tmp_sync_pid, sync_pid_file)
 
         wait_step = max(0.05, float(poll_interval))
         while not loop_stop.is_set():

@@ -181,6 +181,7 @@ def start_comfyui_and_tunnel(
     detach=False,
     pid_file=DEFAULT_SERVER_PID_FILE,
     log_file="/tmp/comfyui.log",
+    sync_pixaroma=True,
 ):
     """
     Kích hoạt TCMalloc, khởi chạy đường truyền Tunnel (Colab-Proxy, SSH-Tailscale, Cloudflare, hoặc None) và ComfyUI Server.
@@ -209,6 +210,7 @@ def start_comfyui_and_tunnel(
         detach=detach,
         pid_file=pid_file,
         log_file=log_file,
+        sync_pixaroma=sync_pixaroma,
     )
 
 
@@ -251,6 +253,7 @@ def launch_and_run(
         local_only_bind=local_only_bind,
         extra_args=extra_args,
         comfyui_dir=comfyui_dir,
+        sync_pixaroma=False,
     )
 
 
@@ -310,6 +313,7 @@ def launch_headless(
         detach=detach,
         pid_file=pid_file,
         log_file=log_file,
+        sync_pixaroma=False,
     )
     code = 0 if rc is None else int(rc)
     if code == 0 and (sync_output_input or use_backup or install_comfyreel or enable_tailscale):

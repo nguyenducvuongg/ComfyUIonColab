@@ -89,6 +89,13 @@ struct TrainingTemplateGallery: View {
             }
         }
         .flxCardStyle(FLXComfyCardStyle(tint: LiquidGlassPalette.indigoAccent, padding: 16))
+        .onChange(of: report.datasets) { _, nextDatasets in
+            if !nextDatasets.contains(where: { $0.path == selectedDataset }) {
+                selectedDataset = nextDatasets.first(where: { $0.imageCount > 0 })?.path
+                    ?? nextDatasets.first?.path
+                    ?? ""
+            }
+        }
     }
 
     private func templateCard(_ item: TrainingTemplatePreset) -> some View {

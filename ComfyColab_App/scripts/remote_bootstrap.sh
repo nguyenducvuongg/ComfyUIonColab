@@ -4,6 +4,7 @@ set -euo pipefail
 REPO_URL="${COMFYCOLAB_REPO_URL:-https://github.com/nguyenducvuongg/ComfyUIonColab.git}"
 REPO_DIR="${COMFYCOLAB_REPO_DIR:-/content/ComfyUIonColab}"
 PID_FILE="${COMFYCOLAB_PID_FILE:-/tmp/comfycolab_server.pid}"
+TRAINING_PID_FILE="${COMFYCOLAB_TRAINING_PID_FILE:-/tmp/comfycolab_trainer.pid}"
 LOG_FILE="${COMFYCOLAB_LOG_FILE:-/tmp/comfyui.log}"
 TRAINING_LOG_FILE="${COMFYCOLAB_TRAINING_LOG_FILE:-/tmp/comfycolab_training.log}"
 SESSION_META_FILE="${COMFYCOLAB_SESSION_META_FILE:-/tmp/comfycolab_session.json}"
@@ -271,6 +272,12 @@ SERVER_PID=""
 if [ -f "${PID_FILE}" ]; then
   SERVER_PID="$(tr -d '[:space:]' < "${PID_FILE}" || true)"
   if [ -n "${SERVER_PID}" ] && kill -0 "${SERVER_PID}" 2>/dev/null && server_healthy "${ACTIVE_MODE}"; then
+    REATTACH_OK=1
+  fi
+fi
+if [ "${ACTIVE_MODE}" = "lora_training" ] && [ -f "${TRAINING_PID_FILE}" ]; then
+  TRAINER_PID="$(tr -d '[:space:]' < "${TRAINING_PID_FILE}" || true)"
+  if [ -n "${TRAINER_PID}" ] && kill -0 "${TRAINER_PID}" 2>/dev/null; then
     REATTACH_OK=1
   fi
 fi

@@ -570,4 +570,42 @@ final class PTYOutputParserTests: XCTestCase {
         XCTAssertEqual(parsed[2].status, "IDLE")
         XCTAssertFalse(parsed[2].isOrphaned)
     }
+
+    func testProvisioningErrorsForHighTierGPUs() {
+        var readTimeoutParser = PTYOutputParser(gpuType: .a100)
+        XCTAssertEqual(
+            readTimeoutParser.feed("requests.exceptions.ReadTimeout: POST /tun/m/assign\n", phase: .provisioning),
+            [.errorDetected(.gpuUnavailable(gpu: .a100, detail: "requests.exceptions.ReadTimeout: POST /tun/m/assign"))]
+        )
+
+        var disconnectedParser = PTYOutputParser(gpuType: .l4)
+        XCTAssertEqual(
+            disconnectedParser.feed("http.client.RemoteDisconnected: Remote end closed connection\n", phase: .provisioning),
+            [.errorDetected(.gpuUnavailable(gpu: .l4, detail: "http.client.RemoteDisconnected: Remote end closed connection"))]
+        )
+
+        var http412Parser = PTYOutputParser(gpuType: .a100)
+        XCTAssertEqual(
+            http412Parser.feed("HTTP 412 Precondition Failed\n", phase: .provisioning),
+            [.errorDetected(.gpuUnavailable(gpu: .a100, detail: "HTTP 412 Precondition Failed"))]
+        )
+
+        var outcome5Parser = PTYOutputParser(gpuType: .h100)
+        XCTAssertEqual(
+            outcome5Parser.feed("Allocation failed (outcome: 5)\n", phase: .provisioning),
+            [.errorDetected(.gpuUnavailable(gpu: .h100, detail: "Allocation failed (outcome: 5)"))]
+        )
+
+        var busyPoolParser = PTYOutputParser(gpuType: .a100)
+        XCTAssertEqual(
+            busyPoolParser.feed("Backend rejected accelerator A100: pool busy\n", phase: .provisioning),
+            [.errorDetected(.gpuUnavailable(gpu: .a100, detail: "Backend rejected accelerator A100: pool busy"))]
+        )
+
+        var freeTierParser = PTYOutputParser(gpuType: .a100)
+        XCTAssertEqual(
+            freeTierParser.feed("Backend rejected accelerator A100 for free tier\n", phase: .provisioning),
+            [.errorDetected(.freeTierRestricted(detail: "Backend rejected accelerator A100 for free tier"))]
+        )
+    }
 }

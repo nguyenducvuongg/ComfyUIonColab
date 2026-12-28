@@ -852,4 +852,168 @@ final class LoRATrainingTests: XCTestCase {
         XCTAssertEqual(failing.autoCaptionError, "Thư mục dataset chưa có ảnh.")
         XCTAssertFalse(failing.isAutoCaptionRunning)
     }
+
+    func testTrainingJobDraftUpdateReportPreservesManualEditsAndUnlocksValidation() {
+        let initial = TrainingSetupReport.fixture(datasets: [
+            .init(path: "empty_set", imageCount: 0, captionCount: 0),
+        ])
+        var draft = TrainingJobDraft(config: LoRATrainingConfig(), report: initial)
+        draft.runName = "custom_run"
+        draft.rank = 64
+        draft.alpha = 32
+        draft.steps = 2000
+        draft.triggerWord = "sks_custom"
+        draft.autoStopOnComplete = false
+        draft.postCompleteGraceMinutes = 15
+
+        guard case .invalid(.emptyDataset) = draft.validation else {
+            return XCTFail("expected emptyDataset before upload")
+        }
+
+        let refreshed = TrainingSetupReport.fixture(datasets: [
+            .init(path: "empty_set", imageCount: 6, captionCount: 6),
+        ])
+        draft.updateReport(refreshed)
+
+        XCTAssertEqual(draft.runName, "custom_run")
+        XCTAssertEqual(draft.rank, 64)
+        XCTAssertEqual(draft.alpha, 32)
+        XCTAssertEqual(draft.steps, 2000)
+        XCTAssertEqual(draft.triggerWord, "sks_custom")
+        XCTAssertFalse(draft.autoStopOnComplete)
+        XCTAssertEqual(draft.postCompleteGraceMinutes, 15)
+
+        guard case .valid(let params) = draft.validation else {
+            return XCTFail("expected valid after dataset populated")
+        }
+        XCTAssertFalse(params.autoStopOnComplete)
+        XCTAssertEqual(params.postCompleteGraceMinutes, 15)
+    }
+
+    func testTrainingJobDraftValidatesAutoStopGraceMinutesAndEncodesParams() {
+        let report = TrainingSetupReport.fixture(datasets: [
+            .init(path: "portrait_hd", imageCount: 8, captionCount: 8),
+        ])
+        var draft = TrainingJobDraft(config: LoRATrainingConfig(), report: report)
+        draft.runName = "grace_test"
+        draft.autoStopOnComplete = true
+        draft.postCompleteGraceMinutes = 0
+        guard case .invalid(.invalidNumbers) = draft.validation else {
+            return XCTFail("expected invalidNumbers when grace <= 0 and autoStop enabled")
+        }
+
+        draft.postCompleteGraceMinutes = 12
+        guard case .valid(let params) = draft.validation else {
+            return XCTFail("expected valid params")
+        }
+        let jsonObj = params.jsonObject()
+        XCTAssertEqual(jsonObj["auto_stop_on_complete"] as? Bool, true)
+        XCTAssertEqual(jsonObj["post_complete_grace_minutes"] as? Int, 12)
+    }
+
+    @MainActor
+    func testStartTrainingJobPropagatesAutoStopAndGraceToActiveSessionMode() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let report = TrainingSetupReport.fixture(engine: .aiToolkit)
+        let executor = StubTrainingControlMaster(outputJSON: #"{"ok":true,"run_name":"manual_auto","pid":5151}"#)
+        let orchestrator = ColabOrchestrator(
+            preFlightService: fixture.preFlight,
+            ptyRunner: TrainingMockPTYRunner { _ in },
+            commandRunner: TrainingMockCommandRunner(),
+            portProbe: TrainingMockPortProber(availablePorts: [8188, 8199]),
+            sessionDiscovery: TrainingMockSessionDiscovery(sessions: []),
+            healthProbe: TrainingMockHealthProbe(comfyReady: false, webReady: true),
+            browserOpener: TrainingMockBrowserOpener(),
+            readinessPollIntervalSeconds: 0.01,
+            autoOpenBrowserOnReady: false,
+            controlMasterExecutor: executor
+        )
+
+        orchestrator.seedReadyStateForTesting(
+            localPort: 8188,
+            sessionMode: .loraTraining(LoRATrainingConfig(engine: .aiToolkit, autoStopOnComplete: true, postCompleteGraceMinutes: 5))
+        )
+        orchestrator.setTrainingStudioPhaseForTesting(.awaitingConfiguration(report))
+
+        await orchestrator.startTrainingJob(TrainingJobRequest(
+            mode: "manual",
+            templateID: nil,
+            engine: .kohyaSS,
+            params: .init(
+                modelFamily: .sdxl,
+                objective: .characterConsistency,
+                datasetRelativePath: "training/datasets/portrait_hd",
+                triggerWord: "sks_hero",
+                runName: "manual_auto",
+                rank: 16,
+                alpha: 8,
+                learningRate: "1e-4",
+                steps: 600,
+                resolutionOrFrames: "1024",
+                persistHuggingFaceCache: true,
+                autoStopOnComplete: false,
+                postCompleteGraceMinutes: 18
+            )
+        ))
+
+        let cfg = orchestrator.activeSessionMode.trainingConfig
+        XCTAssertEqual(cfg?.engine, .kohyaSS)
+        XCTAssertEqual(cfg?.modelFamily, .sdxl)
+        XCTAssertEqual(cfg?.autoStopOnComplete, false)
+        XCTAssertEqual(cfg?.postCompleteGraceMinutes, 18)
+    }
+
+    @MainActor
+    func testProcessTrainingGuardTelemetryPreservesPartialCaptionError() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let report = TrainingSetupReport.fixture(engine: .aiToolkit)
+        let executor = StubTrainingControlMaster(outputJSON: #"{"ok":true,"pid":4242,"model":"florence2","dataset_rel_path":"training/datasets/portrait_hd","total":2,"pending":2,"skipped":0}"#)
+        let orchestrator = ColabOrchestrator(
+            preFlightService: fixture.preFlight,
+            ptyRunner: TrainingMockPTYRunner { _ in },
+            commandRunner: TrainingMockCommandRunner(),
+            portProbe: TrainingMockPortProber(availablePorts: [8188, 8199]),
+            sessionDiscovery: TrainingMockSessionDiscovery(sessions: []),
+            healthProbe: TrainingMockHealthProbe(comfyReady: false, webReady: true),
+            browserOpener: TrainingMockBrowserOpener(),
+            readinessPollIntervalSeconds: 0.01,
+            autoOpenBrowserOnReady: false,
+            controlMasterExecutor: executor
+        )
+        orchestrator.seedReadyStateForTesting(
+            localPort: 8188,
+            sessionMode: .loraTraining(LoRATrainingConfig(engine: .aiToolkit))
+        )
+        orchestrator.setTrainingStudioPhaseForTesting(.awaitingConfiguration(report))
+        await orchestrator.startAutoCaption(
+            AutoCaptionRequest(datasetRelPath: "training/datasets/portrait_hd", triggerWord: "sks", model: .florence2)
+        )
+
+        let partial = TelemetrySnapshot(
+            gpuName: "NVIDIA L4",
+            vramUsedBytes: 1_000,
+            vramTotalBytes: 24_000,
+            ramUsedBytes: 8_000,
+            ramTotalBytes: 32_000,
+            queueRunningCount: 0,
+            queuePendingCount: 0,
+            idleSeconds: 5,
+            captionStatus: CaptionStatusSnapshot(
+                state: .completed,
+                model: "florence2",
+                datasetRelPath: "training/datasets/portrait_hd",
+                total: 2,
+                done: 1,
+                skipped: 0,
+                failed: 1,
+                error: "bad.png: corrupt image"
+            )
+        )
+        orchestrator.applyTelemetrySnapshot(partial)
+        XCTAssertEqual(orchestrator.autoCaptionError, "bad.png: corrupt image")
+    }
 }

@@ -16,12 +16,30 @@ public protocol TelemetryHTTPFetching: Sendable {
     func fetch(url: URL) async throws -> TelemetryHTTPResponse
 }
 
-/// Default `URLSession`-backed fetcher using an ephemeral configuration per request.
+private final class SharedEphemeralTelemetrySession: @unchecked Sendable {
+    let session: URLSession
+
+    init(timeoutSeconds: TimeInterval) {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = timeoutSeconds
+        config.timeoutIntervalForResource = timeoutSeconds
+        self.session = URLSession(configuration: config)
+    }
+
+    deinit {
+        session.invalidateAndCancel()
+    }
+}
+
+/// Default `URLSession`-backed fetcher reusing one ephemeral session across telemetry polls.
 public struct URLSessionTelemetryFetcher: TelemetryHTTPFetching, Sendable {
     public let timeoutSeconds: TimeInterval
+    private let sharedSession: SharedEphemeralTelemetrySession
 
     public init(timeoutSeconds: TimeInterval = 4.0) {
-        self.timeoutSeconds = max(0.2, timeoutSeconds)
+        let clamped = max(0.2, timeoutSeconds)
+        self.timeoutSeconds = clamped
+        self.sharedSession = SharedEphemeralTelemetrySession(timeoutSeconds: clamped)
     }
 
     public func fetch(url: URL) async throws -> TelemetryHTTPResponse {
@@ -29,13 +47,7 @@ public struct URLSessionTelemetryFetcher: TelemetryHTTPFetching, Sendable {
         request.httpMethod = "GET"
         request.timeoutInterval = timeoutSeconds
 
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = timeoutSeconds
-        config.timeoutIntervalForResource = timeoutSeconds
-        let session = URLSession(configuration: config)
-        defer { session.invalidateAndCancel() }
-
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await sharedSession.session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw TelemetryServiceError.invalidHTTPResponse
         }

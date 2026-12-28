@@ -272,6 +272,15 @@ extension ColabOrchestrator {
         lastStopVerification = nil
     }
 
+    /// Stops any orphaned/hung Colab sessions and immediately retries provisioning with the given GPU/mode.
+    public func cleanupOrphanedSessionsAndRetry(gpu config: GPUConfig, mode: SessionMode? = nil) async {
+        await stopAllSessions()
+        guard case .idle = state else {
+            return
+        }
+        await startSession(gpu: config, mode: mode)
+    }
+
     func stopActiveRuntimeForRestart() async {
         if let existingStopTask = activeStopTask {
             await existingStopTask.value

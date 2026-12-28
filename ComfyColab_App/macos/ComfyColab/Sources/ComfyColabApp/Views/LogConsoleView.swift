@@ -34,27 +34,28 @@ struct LogConsoleView: View {
         orchestrator.settings.language
     }
 
-    private var filteredEntries: [(offset: Int, line: String)] {
+    private var filteredEntries: [ColabOrchestrator.LogEntry] {
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        return orchestrator.logs.enumerated().compactMap { offset, line in
-            guard matchesFilter(line) else { return nil }
+        return orchestrator.logEntries.filter { entry in
+            guard matchesFilter(entry.text) else { return false }
             if !trimmedQuery.isEmpty,
-               line.range(of: trimmedQuery, options: [.caseInsensitive, .diacriticInsensitive]) == nil {
-                return nil
+               entry.text.range(of: trimmedQuery, options: [.caseInsensitive, .diacriticInsensitive]) == nil {
+                return false
             }
-            return (offset, line)
+            return true
         }
     }
 
     var body: some View {
-        VStack(spacing: 10) {
-            toolbarHeader
-            logBodyContainer
+        let entries = filteredEntries
+        return VStack(spacing: 10) {
+            toolbarHeader(entries: entries)
+            logBodyContainer(entries: entries)
         }
         .preferredColorScheme(.dark)
     }
 
-    private var toolbarHeader: some View {
+    private func toolbarHeader(entries: [ColabOrchestrator.LogEntry]) -> some View {
         FLXCard {
             VStack(spacing: FLXSpacing.sm) {
                 HStack(spacing: 10) {
@@ -65,7 +66,7 @@ struct LogConsoleView: View {
                     .flxFont(compact ? .subheadline : .headline, weight: .semibold)
                     .foregroundStyle(LiquidGlassPalette.textPrimary)
 
-                    FLXBadge("\(filteredEntries.count)", variant: .secondary)
+                    FLXBadge("\(entries.count)", variant: .secondary)
                         .monospacedDigit()
 
                     Spacer()
@@ -80,10 +81,10 @@ struct LogConsoleView: View {
                                 systemImage: didCopyRecently ? "checkmark" : "doc.on.doc",
                                 variant: .secondary
                             ) {
-                                copyVisibleLogs()
+                                copyVisibleLogs(entries)
                             }
                             .controlSize(.small)
-                            .disabled(filteredEntries.isEmpty)
+                            .disabled(entries.isEmpty)
 
                             FLXButton(
                                 AppStrings.text(.logConsoleClear, language: language),
@@ -137,7 +138,7 @@ struct LogConsoleView: View {
         .flxCardStyle(FLXComfyCardStyle(padding: 12, spacing: 10))
     }
 
-    private var logBodyContainer: some View {
+    private func logBodyContainer(entries: [ColabOrchestrator.LogEntry]) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(LiquidGlassPalette.consoleBackground)
@@ -146,7 +147,7 @@ struct LogConsoleView: View {
                         .strokeBorder(LiquidGlassPalette.hairline, lineWidth: 1)
                 )
 
-            if filteredEntries.isEmpty {
+            if entries.isEmpty {
                 FLXEmpty {
                     FLXEmptyHeader {
                         FLXEmptyMedia(variant: .icon) {
@@ -159,14 +160,14 @@ struct LogConsoleView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 3) {
-                            ForEach(filteredEntries, id: \.offset) { entry in
-                                Text(entry.line)
+                            ForEach(entries) { entry in
+                                Text(entry.text)
                                     .font(.system(size: 11.5, design: .monospaced))
-                                    .foregroundStyle(colorForLogLine(entry.line))
+                                    .foregroundStyle(colorForLogLine(entry.text))
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .textSelection(.enabled)
-                                    .id(entry.offset)
+                                    .id(entry.id)
                             }
 
                             Color.clear
@@ -175,7 +176,7 @@ struct LogConsoleView: View {
                         }
                         .padding(12)
                     }
-                    .onChange(of: orchestrator.logs) { _, _ in
+                    .onChange(of: orchestrator.logEntries.last?.id) { _, _ in
                         guard autoScroll else { return }
                         proxy.scrollTo("log-console-bottom", anchor: .bottom)
                     }
@@ -233,8 +234,8 @@ struct LogConsoleView: View {
         return Color.white.opacity(0.86)
     }
 
-    private func copyVisibleLogs() {
-        let payload = filteredEntries.map(\.line).joined(separator: "\n")
+    private func copyVisibleLogs(_ entries: [ColabOrchestrator.LogEntry]) {
+        let payload = entries.map(\.text).joined(separator: "\n")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(payload, forType: .string)
         didCopyRecently = true

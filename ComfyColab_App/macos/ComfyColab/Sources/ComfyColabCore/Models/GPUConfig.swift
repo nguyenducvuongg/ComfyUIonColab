@@ -35,6 +35,30 @@ public enum GPUType: String, Codable, CaseIterable, Equatable, Hashable, Sendabl
         }
     }
 
+    /// Single-shape GPUs (`L4`, `G4`, `H100`) only support a fixed RAM profile on Colab; `--high-mem` can trigger 503/412 rejections.
+    public var supportsHighMem: Bool {
+        switch self {
+        case .t4, .a100:
+            return true
+        case .l4, .g4, .h100:
+            return false
+        }
+    }
+
+    /// Next more available GPU tier to fall back to when Colab capacity for this tier is exhausted.
+    public var fallbackGPU: GPUType? {
+        switch self {
+        case .h100:
+            return .a100
+        case .a100:
+            return .l4
+        case .l4, .g4:
+            return .t4
+        case .t4:
+            return nil
+        }
+    }
+
     /// Approximate Colab Compute Units consumption rate per hour (reference estimate only).
     public func estimatedComputeUnitsPerHour(highMem: Bool) -> Double {
         let base: Double
@@ -50,7 +74,7 @@ public enum GPUType: String, Codable, CaseIterable, Equatable, Hashable, Sendabl
         case .h100:
             base = 22.00
         }
-        return highMem ? (base * 1.12) : base
+        return (highMem && supportsHighMem) ? (base * 1.12) : base
     }
 }
 
@@ -66,10 +90,15 @@ public struct GPUConfig: Codable, Equatable, Hashable, Sendable {
         self.highMem = highMem
     }
 
+    /// True only when both High-RAM is requested and the selected GPU supports multiple RAM shapes.
+    public var effectiveHighMem: Bool {
+        highMem && gpuType.supportsHighMem
+    }
+
     /// Builds arguments passed to `colab new` for creating a runtime.
     public func newCommandArguments(sessionName: String) -> [String] {
         var args = ["new", "-s", sessionName, "--gpu", gpuType.rawValue]
-        if highMem {
+        if effectiveHighMem {
             args.append("--high-mem")
         }
         return args

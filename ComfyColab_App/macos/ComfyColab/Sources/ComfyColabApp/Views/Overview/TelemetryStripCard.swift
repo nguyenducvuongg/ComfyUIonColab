@@ -11,15 +11,12 @@ struct TelemetryStripCard: View {
     let onTriggerCleanup: () -> Void
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            telemetryStripBody(at: context.date)
-        }
+        telemetryStripBody
     }
 
     @ViewBuilder
-    private func telemetryStripBody(at now: Date) -> some View {
+    private var telemetryStripBody: some View {
         let limitSeconds = TimeInterval(orchestrator.settings.idleStopMinutes * 60)
-        let uptime = controller.readySince.map { max(0, now.timeIntervalSince($0)) } ?? 0
         let idleValue: String = orchestrator.settings.idleStopMinutes == 0
             ? AppStrings.text(.idleWatchdogDisabled, language: language)
             : "\(LiquidGlassFormatters.formatDuration(controller.idleSecondsObserved)) / \(LiquidGlassFormatters.formatDuration(limitSeconds))"
@@ -60,9 +57,18 @@ struct TelemetryStripCard: View {
                     }
 
                     if canShowTelemetry {
-                        Text("\(AppStrings.text(.telemetryUptimeLabel, language: language)): \(LiquidGlassFormatters.formatDuration(uptime, includeHours: true))")
-                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+                        if let readySince = controller.readySince {
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
+                                let uptime = max(0, context.date.timeIntervalSince(readySince))
+                                Text("\(AppStrings.text(.telemetryUptimeLabel, language: language)): \(LiquidGlassFormatters.formatDuration(uptime, includeHours: true))")
+                                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(LiquidGlassPalette.textSecondary)
+                            }
+                        } else {
+                            Text("\(AppStrings.text(.telemetryUptimeLabel, language: language)): \(LiquidGlassFormatters.formatDuration(0, includeHours: true))")
+                                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                                .foregroundStyle(LiquidGlassPalette.textSecondary)
+                        }
                     }
                 }
 

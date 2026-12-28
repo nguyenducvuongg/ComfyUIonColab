@@ -22,7 +22,7 @@ jobs:
     strategy:
       matrix:
         python-version: ["3.10", "3.11", "3.12"]
-        version-dir: ["comfyColab_Notebook", "ComfyColab_App"]
+        version-dir: ["ComfyColab_App"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,7 +32,6 @@ jobs:
         working-directory: ${{ matrix.version-dir }}
         run: python -m py_compile comfycolab/*.py scripts/*.py tests/*.py
       - name: Validate shell bootstrap syntax
-        if: matrix.version-dir == 'ComfyColab_App'
         run: bash -n ComfyColab_App/scripts/remote_bootstrap.sh
       - name: Run unit tests (${{ matrix.version-dir }})
         working-directory: ${{ matrix.version-dir }}

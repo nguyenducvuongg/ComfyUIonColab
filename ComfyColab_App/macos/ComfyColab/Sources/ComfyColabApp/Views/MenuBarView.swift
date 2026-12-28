@@ -78,103 +78,109 @@ struct MenuBarView: View {
     }
 
     private var metricsCard: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let limitSeconds = TimeInterval(orchestrator.settings.idleStopMinutes * 60)
-            let uptime = controller.readySince.map { max(0, context.date.timeIntervalSince($0)) } ?? 0
+        let limitSeconds = TimeInterval(orchestrator.settings.idleStopMinutes * 60)
 
-            FLXCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let telemetry = orchestrator.telemetry {
-                        HStack {
-                            Text(AppStrings.text(.telemetryVRAMLabel, language: language))
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(LiquidGlassPalette.textSecondary)
-                            Spacer()
-                            Text(
-                                "\(LiquidGlassFormatters.formatPercent(telemetry.vramUsageRatio)) · \(LiquidGlassFormatters.formatGB(telemetry.vramUsedBytes))/\(LiquidGlassFormatters.formatGB(telemetry.vramTotalBytes))"
-                            )
-                            .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(LiquidGlassPalette.textPrimary)
-                        }
-
-                        FLXProgressView(
-                            value: telemetry.vramUsageRatio,
-                            variant: telemetry.vramUsageRatio > 0.90 ? .destructive : .primary
+        return FLXCard {
+            VStack(alignment: .leading, spacing: 8) {
+                if let telemetry = orchestrator.telemetry {
+                    HStack {
+                        Text(AppStrings.text(.telemetryVRAMLabel, language: language))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+                        Spacer()
+                        Text(
+                            "\(LiquidGlassFormatters.formatPercent(telemetry.vramUsageRatio)) · \(LiquidGlassFormatters.formatGB(telemetry.vramUsedBytes))/\(LiquidGlassFormatters.formatGB(telemetry.vramTotalBytes))"
                         )
+                        .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(LiquidGlassPalette.textPrimary)
+                    }
 
-                        HStack {
-                            Text(AppStrings.text(.telemetryQueueLabel, language: language))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(LiquidGlassPalette.textSecondary)
-                            Spacer()
-                            Text(
-                                telemetry.hasActiveQueueWork
-                                    ? "\(telemetry.queueRunningCount) \(AppStrings.text(.telemetryQueueRunning, language: language)) · \(telemetry.queuePendingCount) \(AppStrings.text(.telemetryQueuePending, language: language))"
-                                    : AppStrings.text(.telemetryQueueIdle, language: language)
-                            )
-                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                    FLXProgressView(
+                        value: telemetry.vramUsageRatio,
+                        variant: telemetry.vramUsageRatio > 0.90 ? .destructive : .primary
+                    )
+
+                    HStack {
+                        Text(AppStrings.text(.telemetryQueueLabel, language: language))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+                        Spacer()
+                        Text(
+                            telemetry.hasActiveQueueWork
+                                ? "\(telemetry.queueRunningCount) \(AppStrings.text(.telemetryQueueRunning, language: language)) · \(telemetry.queuePendingCount) \(AppStrings.text(.telemetryQueuePending, language: language))"
+                                : AppStrings.text(.telemetryQueueIdle, language: language)
+                        )
+                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(
+                            telemetry.hasActiveQueueWork
+                                ? LiquidGlassPalette.amberAccent
+                                : LiquidGlassPalette.textPrimary
+                        )
+                    }
+                }
+
+                if let usage = orchestrator.computeUsage {
+                    HStack {
+                        Text(AppStrings.text(.telemetryComputeUnitsLabel, language: language))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+                        Spacer()
+                        Text(usage.formattedCompactSummary)
+                            .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                             .foregroundStyle(
-                                telemetry.hasActiveQueueWork
+                                usage.balance < 10.0
                                     ? LiquidGlassPalette.amberAccent
-                                    : LiquidGlassPalette.textPrimary
+                                    : LiquidGlassPalette.cyanAccent
                             )
-                        }
                     }
+                }
 
-                    if let usage = orchestrator.computeUsage {
-                        HStack {
-                            Text(AppStrings.text(.telemetryComputeUnitsLabel, language: language))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(LiquidGlassPalette.textSecondary)
-                            Spacer()
-                            Text(usage.formattedCompactSummary)
-                                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(
-                                    usage.balance < 10.0
-                                        ? LiquidGlassPalette.amberAccent
-                                        : LiquidGlassPalette.cyanAccent
-                                )
-                        }
-                    }
-
-                    if orchestrator.telemetry != nil || orchestrator.canForceStopRemoteRuntime {
-                        HStack {
-                            Text(AppStrings.text(.telemetryIdleLabel, language: language))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(LiquidGlassPalette.textSecondary)
-                            Spacer()
-                            if orchestrator.settings.idleStopMinutes == 0 {
-                                Text(AppStrings.text(.idleWatchdogDisabled, language: language))
-                                    .font(.system(size: 11.5).monospacedDigit())
-                                    .foregroundStyle(LiquidGlassPalette.textTertiary)
-                            } else {
-                                HStack(spacing: 5) {
-                                    if controller.isIdlePaused {
-                                        FLXBadge(AppStrings.text(.telemetryPausedBadge, language: language), variant: .secondary)
-                                    }
-                                    Text(
-                                        "\(LiquidGlassFormatters.formatDuration(controller.idleSecondsObserved)) / \(LiquidGlassFormatters.formatDuration(limitSeconds))"
-                                    )
-                                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+                if orchestrator.telemetry != nil || orchestrator.canForceStopRemoteRuntime {
+                    HStack {
+                        Text(AppStrings.text(.telemetryIdleLabel, language: language))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+                        Spacer()
+                        if orchestrator.settings.idleStopMinutes == 0 {
+                            Text(AppStrings.text(.idleWatchdogDisabled, language: language))
+                                .font(.system(size: 11.5).monospacedDigit())
+                                .foregroundStyle(LiquidGlassPalette.textTertiary)
+                        } else {
+                            HStack(spacing: 5) {
+                                if controller.isIdlePaused {
+                                    FLXBadge(AppStrings.text(.telemetryPausedBadge, language: language), variant: .secondary)
                                 }
+                                Text(
+                                    "\(LiquidGlassFormatters.formatDuration(controller.idleSecondsObserved)) / \(LiquidGlassFormatters.formatDuration(limitSeconds))"
+                                )
+                                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                                .foregroundStyle(LiquidGlassPalette.textPrimary)
                             }
                         }
+                    }
 
-                        HStack {
-                            Text(AppStrings.text(.telemetryUptimeLabel, language: language))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(LiquidGlassPalette.textSecondary)
-                            Spacer()
-                            Text(LiquidGlassFormatters.formatDuration(uptime, includeHours: true))
+                    HStack {
+                        Text(AppStrings.text(.telemetryUptimeLabel, language: language))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(LiquidGlassPalette.textSecondary)
+                        Spacer()
+                        if let readySince = controller.readySince {
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
+                                let uptime = max(0, context.date.timeIntervalSince(readySince))
+                                Text(LiquidGlassFormatters.formatDuration(uptime, includeHours: true))
+                                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(LiquidGlassPalette.textPrimary)
+                            }
+                        } else {
+                            Text(LiquidGlassFormatters.formatDuration(0, includeHours: true))
                                 .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                                 .foregroundStyle(LiquidGlassPalette.textPrimary)
                         }
                     }
                 }
             }
-            .flxCardStyle(FLXComfyCardStyle(padding: 12, spacing: 8))
         }
+        .flxCardStyle(FLXComfyCardStyle(padding: 12, spacing: 8))
     }
 
     private var actionsSection: some View {

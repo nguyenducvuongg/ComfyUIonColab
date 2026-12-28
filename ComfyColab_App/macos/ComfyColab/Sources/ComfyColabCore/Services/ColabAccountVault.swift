@@ -137,6 +137,7 @@ public struct KeychainColabAccountVault: ColabAccountVaulting, Sendable {
 
     /// Reads line 1 shebang of `colab` CLI so Keychain calls share the exact same signed Python executable.
     public static func resolvePythonExecutable(fromColabURL colabURL: URL) -> URL {
+        let shellNames: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "env"]
         if let handle = try? FileHandle(forReadingFrom: colabURL),
            let chunk = try? handle.read(upToCount: 512) {
             try? handle.close()
@@ -145,11 +146,20 @@ public struct KeychainColabAccountVault: ColabAccountVaulting, Sendable {
                 let line = String(firstLine).trimmingCharacters(in: .whitespacesAndNewlines)
                 if line.hasPrefix("#!") {
                     let rawShebang = String(line.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !rawShebang.isEmpty,
+                       URL(fileURLWithPath: rawShebang).lastPathComponent.lowercased().contains("python"),
+                       FileManager.default.isExecutableFile(atPath: rawShebang) {
+                        return URL(fileURLWithPath: rawShebang)
+                    }
                     let parts = rawShebang.split(whereSeparator: \.isWhitespace).map(String.init)
                     if let firstToken = parts.first,
-                       !firstToken.isEmpty,
-                       FileManager.default.isExecutableFile(atPath: firstToken) {
-                        return URL(fileURLWithPath: firstToken)
+                       !firstToken.isEmpty {
+                        let toolName = URL(fileURLWithPath: firstToken).lastPathComponent.lowercased()
+                        if !shellNames.contains(toolName),
+                           toolName.contains("python"),
+                           FileManager.default.isExecutableFile(atPath: firstToken) {
+                            return URL(fileURLWithPath: firstToken)
+                        }
                     }
                 }
             }

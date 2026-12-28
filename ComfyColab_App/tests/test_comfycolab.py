@@ -95,19 +95,27 @@ class TestConfigAndNotebooks(unittest.TestCase):
             "ComfyUI_Colab_Ultra.ipynb": 2,
             "ComfyUI_Model_Downloader.ipynb": 3,
         }
-        for nb_name, count in expected_cells.items():
-            nb_path = os.path.join(REPO_ROOT, nb_name)
-            with open(nb_path, "r", encoding="utf-8") as f:
-                raw_text = f.read()
-                nb = json.loads(raw_text)
-            self.assertEqual(len(nb.get("cells", [])), count)
-            self.assertNotIn("pinggy", raw_text.lower())
-            for cell in nb["cells"]:
-                if cell.get("cell_type") == "code":
-                    src = "".join(cell.get("source", []))
-                    ast.parse(src, filename=nb_name)
-                    if cell.get("metadata", {}).get("id") == "download-cell":
-                        self.assertIn("sys.path.insert", src)
+        monorepo_root = os.path.dirname(REPO_ROOT)
+        nb_roots = [
+            (REPO_ROOT, None),
+            (os.path.join(monorepo_root, "comfyColab_Notebook"), "ComfyColab_App"),
+        ]
+        for root_dir, expected_engine_dir in nb_roots:
+            for nb_name, count in expected_cells.items():
+                nb_path = os.path.join(root_dir, nb_name)
+                with open(nb_path, "r", encoding="utf-8") as f:
+                    raw_text = f.read()
+                    nb = json.loads(raw_text)
+                self.assertEqual(len(nb.get("cells", [])), count)
+                self.assertNotIn("pinggy", raw_text.lower())
+                if expected_engine_dir:
+                    self.assertIn(expected_engine_dir, raw_text)
+                for cell in nb["cells"]:
+                    if cell.get("cell_type") == "code":
+                        src = "".join(cell.get("source", []))
+                        ast.parse(src, filename=nb_name)
+                        if cell.get("metadata", {}).get("id") == "download-cell":
+                            self.assertIn("sys.path.insert", src)
         with open(os.path.join(REPO_ROOT, "ComfyUI_Colab_Ultra.ipynb"), "r", encoding="utf-8") as f:
             ultra_raw = f.read()
             self.assertIn("launch_and_run", ultra_raw)
@@ -195,6 +203,9 @@ class TestRequirementFiltersPixaromaAndBackup(unittest.TestCase):
     def test_filter_safe_requirements_protects_packages(self):
         lines = [
             "torch==2.5.1\n",
+            "torch!=2.0\n",
+            "torch; sys_platform == 'linux'\n",
+            "torchvision @ https://evil.example/tv.whl\n",
             "transformers>=4.40\n",
             "nvidia-cublas-cu12\n",
             "transparent-background>=1.3.0\n",
@@ -403,6 +414,9 @@ class TestDownloaderAndCuda(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(mock_dl.call_args.kwargs["civitai_key"], "fresh_civ")
             self.assertEqual(mock_dl.call_args.kwargs["hf_token"], "fresh_hf")
+            with open(os.path.join(cfg_dir, "tokens.json"), "r", encoding="utf-8") as f:
+                persisted_tokens = json.load(f)
+            self.assertEqual(persisted_tokens, {"civitai": "stale_civ", "hf": "stale_hf"})
 
             # Explicit widget tokens still take priority over env vars and tokens.json
             with patch.dict(os.environ, {"CIVITAI_API_KEY": "env_civ", "HF_TOKEN": "env_hf"}, clear=False):
@@ -1916,9 +1930,14 @@ def get_annotated_filepath(name, default_dir=None):
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def test_install_comfyui_requirements_sha256_stamp_cache(self):
+        import hashlib
         from comfycolab.environment import install_comfyui_requirements
 
         tmp_dir = tempfile.mkdtemp(prefix="reqs_stamp_")
+        stamp_key = hashlib.sha1(os.path.abspath(tmp_dir).encode("utf-8")).hexdigest()[:12]
+        stamp_path = os.path.join(tempfile.gettempdir(), f"comfycolab_core_reqs_{stamp_key}.sha256")
+        if os.path.exists(stamp_path):
+            os.remove(stamp_path)
         try:
             req_path = os.path.join(tmp_dir, "requirements.txt")
             with open(req_path, "w", encoding="utf-8") as f:
@@ -1935,7 +1954,8 @@ def get_annotated_filepath(name, default_dir=None):
                  patch("comfycolab.environment.subprocess.run", side_effect=fake_run):
                 install_comfyui_requirements(tmp_dir)
                 self.assertEqual(len(pip_calls), 1)
-                self.assertTrue(os.path.isfile(os.path.join(tmp_dir, ".comfycolab_core_reqs.sha256")))
+                self.assertTrue(os.path.isfile(stamp_path))
+                self.assertFalse(os.path.exists(os.path.join(tmp_dir, ".comfycolab_core_reqs.sha256")))
 
                 # Second call skips unchanged requirements.txt
                 install_comfyui_requirements(tmp_dir)
@@ -1947,6 +1967,8 @@ def get_annotated_filepath(name, default_dir=None):
                 install_comfyui_requirements(tmp_dir)
                 self.assertEqual(len(pip_calls), 2)
         finally:
+            if os.path.exists(stamp_path):
+                os.remove(stamp_path)
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def test_ultra_notebook_exposes_comfyreel_toggle(self):
@@ -2086,6 +2108,302 @@ def get_annotated_filepath(name, default_dir=None):
                 install_comfyui_requirements(reqs_dir, enable_sageattention=False)
             self.assertFalse(any("sageattention" in c for c in calls))
         finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+class TestPhase2SecurityHardening(unittest.TestCase):
+    def test_downloader_blocks_spoofed_hosts_and_path_traversal(self):
+        from comfycolab import downloader
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_dl_sec_")
+        try:
+            self.assertTrue(downloader._is_host_in_domain("https://huggingface.co/a/b", "huggingface.co"))
+            self.assertTrue(downloader._is_host_in_domain("https://cdn.civitai.com/file", "civitai.com"))
+            self.assertFalse(downloader._is_host_in_domain("https://evil.example/huggingface.co/model.safetensors", "huggingface.co"))
+            self.assertFalse(downloader._is_host_in_domain("https://notcivitai.com/api/download/models/1", "civitai.com"))
+
+            outside_dir = os.path.join(tmp_dir, "outside_escape")
+            drive_dir = os.path.join(tmp_dir, "drive")
+            os.makedirs(drive_dir, exist_ok=True)
+            self.assertFalse(downloader.download_model_file("https://example.com/a.safetensors", "../../outside_escape", base_dir=drive_dir))
+            self.assertFalse(os.path.exists(outside_dir))
+            self.assertFalse(downloader.download_model_file("https://example.com/a.safetensors", "checkpoints", custom_name="../evil.safetensors", base_dir=drive_dir))
+
+            captured_cmds = []
+            captured_reqs = []
+
+            class _FakeResp:
+                headers = {}
+                def __enter__(self): return self
+                def __exit__(self, *args): return False
+
+            def fake_urlopen(req, timeout=15):
+                captured_reqs.append(req)
+                return _FakeResp()
+
+            import io as _io
+
+            class _FakePopen:
+                returncode = 0
+                def __init__(self, cmd, **kwargs):
+                    self.stdout = _io.StringIO("")
+                    captured_cmds.append(list(cmd))
+                def wait(self):
+                    return 0
+
+            with patch("comfycolab.downloader.urlopen", side_effect=fake_urlopen), \
+                 patch("comfycolab.downloader.subprocess.Popen", side_effect=lambda cmd, **kw: _FakePopen(cmd, **kw)):
+                downloader._resolve_remote_filename("https://evil.example/huggingface.co/x", hf_token="mock_hf_val")
+                ok_hf = downloader.download_model_file(
+                    "https://evil.example/huggingface.co/model",
+                    "checkpoints",
+                    custom_name="spoof_hf.safetensors",
+                    base_dir=drive_dir,
+                    hf_token="mock_hf_val",
+                )
+                ok_civ = downloader.download_model_file(
+                    "https://evil.example/civitai.com/api/download/models/42",
+                    "checkpoints",
+                    custom_name="spoof_civ.safetensors",
+                    base_dir=drive_dir,
+                    civitai_key="mock_civ_val",
+                )
+            self.assertTrue(ok_hf)
+            self.assertTrue(ok_civ)
+            for req in captured_reqs:
+                self.assertNotIn("mock_hf_val", str(req.headers))
+            flat_cmds = " ".join(" ".join(c) for c in captured_cmds)
+            self.assertNotIn("mock_hf_val", flat_cmds)
+            self.assertNotIn("mock_civ_val", flat_cmds)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_safe_extract_tar_and_zip_block_traversal_and_symlinks(self):
+        import io
+        import tarfile
+        import zipfile
+        from comfycolab import custom_nodes
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_arc_")
+        try:
+            dest = os.path.join(tmp_dir, "dest")
+            os.makedirs(dest, exist_ok=True)
+            outside = os.path.join(tmp_dir, "outside.txt")
+
+            tar_slip = io.BytesIO()
+            with tarfile.open(fileobj=tar_slip, mode="w") as tf:
+                ti = tarfile.TarInfo(name="../outside.txt")
+                data = b"slip"
+                ti.size = len(data)
+                tf.addfile(ti, io.BytesIO(data))
+            with self.assertRaises(Exception):
+                custom_nodes._safe_extract_tar_stream(io.BytesIO(tar_slip.getvalue()), dest)
+            self.assertFalse(os.path.exists(outside))
+
+            tar_sym = io.BytesIO()
+            with tarfile.open(fileobj=tar_sym, mode="w") as tf:
+                ti = tarfile.TarInfo(name="evil_link")
+                ti.type = tarfile.SYMTYPE
+                ti.linkname = outside
+                tf.addfile(ti)
+            with self.assertRaises(Exception):
+                custom_nodes._safe_extract_tar_stream(io.BytesIO(tar_sym.getvalue()), dest)
+            self.assertFalse(os.path.lexists(os.path.join(dest, "evil_link")))
+
+            zip_slip_path = os.path.join(tmp_dir, "slip.zip")
+            with zipfile.ZipFile(zip_slip_path, "w") as zf:
+                zf.writestr("../outside.txt", "zipslip")
+            with self.assertRaises(Exception):
+                custom_nodes._safe_extract_zip(zip_slip_path, dest)
+            self.assertFalse(os.path.exists(outside))
+
+            zip_sym_path = os.path.join(tmp_dir, "sym.zip")
+            with zipfile.ZipFile(zip_sym_path, "w") as zf:
+                zi = zipfile.ZipInfo("sym_link")
+                zi.external_attr = (0o120777 << 16)
+                zf.writestr(zi, outside)
+            with self.assertRaises(Exception):
+                custom_nodes._safe_extract_zip(zip_sym_path, dest)
+            self.assertFalse(os.path.lexists(os.path.join(dest, "sym_link")))
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_install_custom_nodes_requirements_does_not_write_stamp_on_failure(self):
+        import hashlib
+        from comfycolab import custom_nodes
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_stamp_")
+        cn_dir = os.path.join(tmp_dir, "custom_nodes")
+        node_dir = os.path.join(cn_dir, "broken_node")
+        os.makedirs(node_dir, exist_ok=True)
+        with open(os.path.join(node_dir, "requirements.txt"), "w", encoding="utf-8") as f:
+            f.write("nonexistent-pkg-xyz\n")
+        stamp_key = hashlib.sha1(os.path.abspath(cn_dir).encode("utf-8")).hexdigest()[:12]
+        stamp_file = os.path.join(tempfile.gettempdir(), f"comfycolab_reqs_stamp_{stamp_key}.json")
+        if os.path.exists(stamp_file):
+            os.remove(stamp_file)
+        try:
+            from unittest.mock import MagicMock
+            with patch("comfycolab.custom_nodes.get_pytorch_cuda_index_url", return_value="https://download.pytorch.org/whl/cu124"), \
+                 patch("comfycolab.custom_nodes.importlib.util.find_spec", return_value=object()), \
+                 patch("comfycolab.custom_nodes.subprocess.run", return_value=MagicMock(returncode=1)) as mock_run:
+                custom_nodes.install_custom_nodes_requirements(cn_dir)
+                self.assertFalse(os.path.exists(stamp_file))
+                custom_nodes.install_custom_nodes_requirements(cn_dir)
+                self.assertGreaterEqual(mock_run.call_count, 2)
+        finally:
+            if os.path.exists(stamp_file):
+                os.remove(stamp_file)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_universal_multimedia_hook_blocks_annotated_traversal(self):
+        from comfycolab.patches import patch_universal_multimedia_hook
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_hook_sec_")
+        try:
+            in_dir = os.path.join(tmp_dir, "input")
+            out_dir = os.path.join(tmp_dir, "output")
+            comfy_dir = os.path.join(tmp_dir, "ComfyUI")
+            os.makedirs(in_dir, exist_ok=True)
+            os.makedirs(out_dir, exist_ok=True)
+            os.makedirs(comfy_dir, exist_ok=True)
+            outside_secret = os.path.join(tmp_dir, "secret.png")
+            with open(outside_secret, "wb") as f:
+                f.write(b"secret")
+
+            fp_path = os.path.join(comfy_dir, "folder_paths.py")
+            with open(fp_path, "w", encoding="utf-8") as f:
+                f.write(
+                    "import os\n"
+                    f"def get_input_directory(): return {in_dir!r}\n"
+                    f"def get_output_directory(): return {out_dir!r}\n"
+                    "def get_filename_list(folder_name): return []\n"
+                    "def get_annotated_filepath(name, default_dir=None): return os.path.join(get_input_directory(), name)\n"
+                )
+            with open(os.path.join(comfy_dir, "nodes.py"), "w", encoding="utf-8") as f:
+                f.write("class LoadImage:\n    @classmethod\n    def INPUT_TYPES(cls): return {'required': {}}\n")
+
+            patch_universal_multimedia_hook(comfy_dir)
+            ns = {}
+            with open(fp_path, "r", encoding="utf-8") as f:
+                exec(compile(f.read(), fp_path, "exec"), ns)
+
+            os.symlink(outside_secret, os.path.join(in_dir, "sym_secret.png"))
+
+            with self.assertRaises(ValueError):
+                ns["get_annotated_filepath"]("../secret.png")
+            with self.assertRaises(ValueError):
+                ns["get_annotated_filepath"]("../secret.png [output]")
+            with self.assertRaises(ValueError):
+                ns["get_annotated_filepath"]("sym_secret.png")
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_comfyreel_sqlite_wal_sync_detects_wal_updates(self):
+        import sqlite3
+        from contextlib import closing
+        from comfycolab.sync_daemon import (
+            start_comfyreel_sqlite_sync_daemon,
+            stop_sync_daemons,
+            sync_comfyreel_sqlite_once,
+        )
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_wal_sync_")
+        try:
+            local_db = os.path.join(tmp_dir, "local", "data.db")
+            drive_db = os.path.join(tmp_dir, "drive", "data.db")
+            os.makedirs(os.path.dirname(local_db), exist_ok=True)
+            with closing(sqlite3.connect(local_db)) as conn:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT)")
+                conn.execute("INSERT INTO projects (name) VALUES ('init')")
+                conn.commit()
+            self.assertTrue(sync_comfyreel_sqlite_once(local_db, drive_db))
+
+            st_before = os.stat(local_db)
+            with closing(sqlite3.connect(local_db)) as conn:
+                conn.execute("PRAGMA wal_autocheckpoint=0")
+                conn.execute("INSERT INTO projects (name) VALUES ('wal_only')")
+                conn.commit()
+            os.utime(local_db, ns=(st_before.st_atime_ns, st_before.st_mtime_ns))
+
+            start_comfyreel_sqlite_sync_daemon(local_db, drive_db, interval=0.05)
+            time.sleep(0.15)
+            stop_sync_daemons(join_timeout=1.0)
+
+            with closing(sqlite3.connect(drive_db)) as check_conn:
+                rows = check_conn.execute("SELECT name FROM projects ORDER BY id").fetchall()
+            self.assertEqual(rows, [("init",), ("wal_only",)])
+        finally:
+            stop_sync_daemons(join_timeout=1.0)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+class TestPhase4OptimizationAndDebtReduction(unittest.TestCase):
+    def test_kill_existing_processes_stops_pid_file_and_checks_relative_main_py(self):
+        from comfycolab.tunnel import kill_existing_processes
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_kill_")
+        sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        pid_file = os.path.join(tmp_dir, "server.pid")
+        sync_pid_file = os.path.join(tmp_dir, "sync.pid")
+        with open(pid_file, "w", encoding="utf-8") as f:
+            f.write(f"{sleeper.pid}\n")
+
+        pgrep_patterns = []
+
+        def fake_run(cmd, **kwargs):
+            if cmd and cmd[0] == "pgrep":
+                pgrep_patterns.append(cmd[-1])
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
+
+        try:
+            with patch("comfycolab.tunnel.stop_ssh_tunnel_processes"), \
+                 patch("comfycolab.tunnel.subprocess.run", side_effect=fake_run):
+                kill_existing_processes(comfyui_dir=tmp_dir, sync_pid_file=sync_pid_file, pid_file=pid_file)
+            self.assertIsNotNone(sleeper.wait(timeout=5))
+            self.assertFalse(os.path.exists(pid_file))
+            self.assertIn(r"main\.py.*--port", pgrep_patterns)
+        finally:
+            if sleeper.poll() is None:
+                sleeper.kill()
+                sleeper.wait(timeout=2)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_verify_pytorch_cuda_skips_reinstall_on_cpu_runtime(self):
+        from comfycolab.environment import verify_pytorch_cuda
+
+        with patch("comfycolab.environment._probe_pytorch_cuda_subprocess", return_value={"ok": False}), \
+             patch("comfycolab.environment._has_nvidia_gpu", return_value=False), \
+             patch("comfycolab.environment.subprocess.run") as mock_run, \
+             redirect_stdout(io.StringIO()) as out:
+            verify_pytorch_cuda()
+        mock_run.assert_not_called()
+        self.assertIn("CPU", out.getvalue())
+
+    def test_collect_system_stats_caches_storage_health_within_ttl(self):
+        from comfycolab import telemetry_agent
+
+        tmp_dir = tempfile.mkdtemp(prefix="comfycolab_stats_cache_")
+        telemetry_agent._STORAGE_HEALTH_CACHE.clear()
+        try:
+            gpu = {"name": "L4", "type": "cuda", "vram_total": 100, "vram_free": 50, "gpu_util_percent": 0.0}
+            fake_storage = {"drive_free_bytes": 1234, "drive_total_bytes": 5678}
+            with patch("comfycolab.storage.inspect_storage_health", return_value=fake_storage) as mock_inspect:
+                s1 = telemetry_agent.collect_system_stats(data_dir=tmp_dir, gpu_info_override=gpu)
+                s2 = telemetry_agent.collect_system_stats(data_dir=tmp_dir, gpu_info_override=gpu)
+                self.assertEqual(mock_inspect.call_count, 1)
+                self.assertEqual(s1["storage"]["drive_free_bytes"], 1234)
+                self.assertEqual(s2["storage"]["drive_free_bytes"], 1234)
+
+                telemetry_agent.collect_system_stats(
+                    data_dir=tmp_dir,
+                    gpu_info_override=gpu,
+                    force_refresh_storage=True,
+                )
+                self.assertEqual(mock_inspect.call_count, 2)
+        finally:
+            telemetry_agent._STORAGE_HEALTH_CACHE.clear()
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
 

@@ -156,11 +156,16 @@ class TestLoRATraining(unittest.TestCase):
                 )
             with open(result["config_path"], encoding="utf-8") as cf:
                 config_text = cf.read()
-            self.assertIn("rank: 16", config_text)
-            self.assertIn("alpha: 8", config_text)
+            self.assertIn("linear: 16", config_text)
+            self.assertIn("linear_alpha: 8", config_text)
+            self.assertIn('trigger_word: "sks hero"', config_text)
+            self.assertIn('default_caption: "sks hero"', config_text)
             self.assertIn("lr: 5e-5", config_text)
             self.assertIn("steps: 800", config_text)
             self.assertIn("portrait_hd", config_text)
+            launched_cmd = popen.call_args[0][0]
+            self.assertEqual(launched_cmd[:3], ["/venv/ai-toolkit/bin/python", "-u", "run.py"])
+            self.assertEqual(launched_cmd[3], result["config_path"])
             with self.assertRaises(TrainingJobError) as ctx:
                 launch_training_job(
                     {"mode": "manual", "params": base}, drive_data_dir=self.drive_dir,
@@ -642,6 +647,225 @@ class TestLoRATraining(unittest.TestCase):
         self.assertEqual(sdxl_cfg["network_dim"], 24)
         self.assertFalse(sdxl_cfg["flip_aug"])
         self.assertTrue(sdxl_cfg["enable_bucket"])
+
+    def test_dataset_rel_path_rejects_traversal_and_outside_symlink(self):
+        from comfycolab import training
+
+        outside_dir = os.path.join(self.tmp_root, "outside_escape")
+        with self.assertRaises(ValueError):
+            training.generate_training_preset(self.drive_dir, dataset_rel_path="../../outside_escape")
+        self.assertFalse(os.path.exists(outside_dir))
+
+        for bad_rel in ("../../outside_escape", "/etc/passwd", "a/../outside_escape", "bad\x00path"):
+            with self.assertRaises(training.TrainingJobError) as ctx_render:
+                training.render_training_job_config(
+                    "ai_toolkit",
+                    {"model_family": "flux", "dataset_rel_path": bad_rel},
+                    self.drive_dir,
+                )
+            self.assertEqual(ctx_render.exception.code, "invalid_config")
+
+            with self.assertRaises(training.TrainingJobError) as ctx_launch:
+                training.launch_training_job(
+                    {"params": {"model_family": "flux", "dataset_rel_path": bad_rel}},
+                    drive_data_dir=self.drive_dir,
+                )
+            self.assertEqual(ctx_launch.exception.code, "invalid_config")
+
+        os.makedirs(outside_dir, exist_ok=True)
+        os.makedirs(os.path.join(self.drive_dir, "training", "datasets"), exist_ok=True)
+        os.symlink(outside_dir, os.path.join(self.drive_dir, "training", "datasets", "sym_escape"))
+        with self.assertRaises(training.TrainingJobError) as ctx_sym:
+            training.launch_training_job(
+                {"params": {"model_family": "flux", "dataset_rel_path": "training/datasets/sym_escape"}},
+                drive_data_dir=self.drive_dir,
+            )
+        self.assertEqual(ctx_sym.exception.code, "invalid_config")
+
+    def test_build_training_job_command_uses_cli_for_ai_toolkit_and_kohya(self):
+        from comfycolab.training import build_training_job_command
+
+        cmd_ai, cwd_ai, env_ai = build_training_job_command(
+            engine="ai_toolkit",
+            config_path="/tmp/run.yaml",
+            install_dir="/opt/ai-toolkit",
+            venv_python="/venv/ai/bin/python",
+            drive_data_dir=self.drive_dir,
+            local_output_dir="/tmp/out/ai",
+        )
+        self.assertEqual(cmd_ai, ["/venv/ai/bin/python", "-u", "run.py", "/tmp/run.yaml"])
+        self.assertEqual(cwd_ai, "/opt/ai-toolkit")
+        self.assertEqual(env_ai["AI_TOOLKIT_DATA_DIR"], "/tmp/out/ai")
+
+        for fam, expected_script in (
+            ("sdxl", "sd-scripts/sdxl_train_network.py"),
+            ("flux", "sd-scripts/flux_train_network.py"),
+            ("sd15", "sd-scripts/train_network.py"),
+        ):
+            cmd_k, cwd_k, _ = build_training_job_command(
+                engine="kohya_ss",
+                config_path="/tmp/run.json",
+                install_dir="/opt/kohya_ss",
+                venv_python="/venv/kohya/bin/python",
+                drive_data_dir=self.drive_dir,
+                model_family=fam,
+            )
+            self.assertEqual(cwd_k, "/opt/kohya_ss")
+            self.assertEqual(
+                cmd_k,
+                [
+                    "/venv/kohya/bin/python",
+                    "-m",
+                    "accelerate.commands.launch",
+                    "--num_cpu_threads_per_process=2",
+                    expected_script,
+                    "--config_file",
+                    "/tmp/run.json",
+                ],
+            )
+
+    def test_render_training_job_config_video_and_audio_music(self):
+        from comfycolab.training import render_training_job_config
+
+        vid_cfg = render_training_job_config(
+            "ai_toolkit",
+            {
+                "model_family": "wan_video",
+                "objective": "video_motion",
+                "dataset_rel_path": "training/datasets/clips",
+                "trigger_word": "vfx_pan",
+                "run_name": "wan_test",
+                "rank": 16,
+                "alpha": 16,
+                "learning_rate": "1e-4",
+                "steps": 500,
+                "resolution_or_frames": "24fps · 49 frames",
+            },
+            drive_data_dir=self.drive_dir,
+            local_output_dir=os.path.join(self.tmp_root, "out_vid"),
+        )
+        with open(vid_cfg, "r", encoding="utf-8") as f:
+            vid_text = f.read()
+        self.assertIn("resolution: [512, 768]", vid_text)
+        self.assertIn("num_frames: 49", vid_text)
+        self.assertIn("fps: 24", vid_text)
+        self.assertIn('trigger_word: "vfx_pan"', vid_text)
+
+        aud_cfg = render_training_job_config(
+            "ai_toolkit",
+            {
+                "model_family": "ace_step_15",
+                "objective": "music_vocal_style",
+                "dataset_rel_path": "training/datasets/songs",
+                "trigger_word": "indie_pop",
+                "run_name": "music_test",
+                "rank": 16,
+                "alpha": 8,
+                "learning_rate": "1e-4",
+                "steps": 600,
+                "resolution_or_frames": "44100Hz",
+            },
+            drive_data_dir=self.drive_dir,
+            local_output_dir=os.path.join(self.tmp_root, "out_aud"),
+        )
+        with open(aud_cfg, "r", encoding="utf-8") as f:
+            aud_text = f.read()
+        self.assertIn("modality: audio_music", aud_text)
+        self.assertIn("sample_rate: 44100", aud_text)
+        self.assertIn("lyrics_exts: ['.txt', '.lrc']", aud_text)
+        self.assertNotIn("resolution:", aud_text)
+
+    def test_sync_daemon_marks_completed_on_trainer_exit_and_telemetry_keeps_completed(self):
+        from comfycolab.training import run_training_sync_daemon
+
+        local_out = os.path.join(self.tmp_root, "local_sync_done")
+        os.makedirs(local_out, exist_ok=True)
+        with open(os.path.join(local_out, "done_lora.safetensors"), "wb") as f:
+            f.write(b"weights")
+        drive_runs = os.path.join(self.drive_dir, "training", "runs", "ai_toolkit")
+        drive_loras = os.path.join(self.drive_dir, "models", "loras")
+        status_file = os.path.join(self.tmp_root, "sync_done_status.json")
+        dead_proc = subprocess.Popen([os.sys.executable, "-c", "pass"])
+        dead_proc.wait(timeout=5)
+        trainer_pid_file = os.path.join(self.tmp_root, "dead_trainer.pid")
+        with open(trainer_pid_file, "w", encoding="utf-8") as f:
+            f.write(f"{dead_proc.pid}\n")
+        sync_pid_file = os.path.join(self.tmp_root, "sync_done.pid")
+
+        update_training_status(
+            state="training",
+            engine="ai_toolkit",
+            active_job="done_lora",
+            step=100,
+            total_steps=100,
+            status_file=status_file,
+        )
+        rc = run_training_sync_daemon(
+            local_output_dir=local_out,
+            drive_runs_dir=drive_runs,
+            drive_loras_dir=drive_loras,
+            status_file=status_file,
+            engine="ai_toolkit",
+            pid_file=trainer_pid_file,
+            sync_pid_file=sync_pid_file,
+            poll_interval=0.5,
+        )
+        self.assertEqual(rc, 0)
+        self.assertTrue(os.path.isfile(os.path.join(drive_loras, "done_lora.safetensors")))
+        with open(status_file, "r", encoding="utf-8") as f:
+            st = json.load(f)
+        self.assertEqual(st["state"], "completed")
+
+        q = collect_queue_payload(
+            status_file=status_file,
+            engine="ai_toolkit",
+            gpu_info_override={"gpu_util_percent": 0.0},
+            active_trainer_override="",
+            sync_pid_file=None,
+            previous_active=True,
+            persist=True,
+        )
+        self.assertEqual(q["training_status"]["state"], "completed")
+        self.assertEqual(q["queue_running"], [])
+
+    def test_remote_bootstrap_checks_training_pid_file_on_reattach(self):
+        script_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "scripts",
+            "remote_bootstrap.sh",
+        )
+        with open(script_path, "r", encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("TRAINING_PID_FILE", text)
+        self.assertIn("TRAINER_PID", text)
+
+    def test_prepare_training_print_marker_uses_fast_scan_without_reinstalling(self):
+        ds = os.path.join(self.drive_dir, "training", "datasets", "fast_set")
+        os.makedirs(ds, exist_ok=True)
+        for i in range(2):
+            with open(os.path.join(ds, f"img_{i}.png"), "wb") as f:
+                f.write(b"png")
+
+        out = io.StringIO()
+        with patch("comfycolab.training.prepare_training_session") as mock_full_prep, \
+             patch("comfycolab.training.install_system_dependencies") as mock_apt, \
+             redirect_stdout(out):
+            rc = cli.main([
+                "prepare-training",
+                "--engine",
+                "ai_toolkit",
+                "--drive-path",
+                self.drive_dir,
+                "--print-marker",
+            ])
+        self.assertEqual(rc, 0)
+        mock_full_prep.assert_not_called()
+        mock_apt.assert_not_called()
+        marker = [l for l in out.getvalue().splitlines() if l.startswith("[COMFYCOLAB_TRAINING_PREPARED:")][0]
+        payload = json.loads(base64.urlsafe_b64decode(marker.split(":", 1)[1].rstrip("]") + "=="))
+        self.assertEqual(payload["engine"], "ai_toolkit")
+        fast_entry = [d for d in payload["datasets"] if d["path"] == "fast_set"][0]
+        self.assertEqual(fast_entry["image_count"], 2)
 
 
 if __name__ == "__main__":

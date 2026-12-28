@@ -95,9 +95,10 @@ extension ColabOrchestrator {
             return
         }
 
+        let engine = activeSessionMode.trainingConfig?.engine ?? .aiToolkit
+        let resolvedEngine = request.engine ?? engine
         let controlPath = activeControlPath
             ?? SSHCommandBuilder.defaultControlPath(sessionName: validatedSessionName())
-        let engine = activeSessionMode.trainingConfig?.engine ?? .aiToolkit
         let launcher = ControlMasterTrainingLauncher(
             executor: controlMasterExecutor,
             driveDataPath: settings.driveDataPath
@@ -109,8 +110,22 @@ extension ColabOrchestrator {
         appendLog("[TrainingStudio] Khởi chạy training '\(request.params.runName)' qua ControlMaster...")
 
         do {
-            let result = try await launcher.launch(request, engine: engine, controlPath: controlPath)
+            let result = try await launcher.launch(request, engine: resolvedEngine, controlPath: controlPath)
             if result.ok {
+                let syncedConfig = LoRATrainingConfig(
+                    modelFamily: request.params.modelFamily,
+                    engine: resolvedEngine,
+                    datasetRelativePath: request.params.datasetRelativePath,
+                    autoStopOnComplete: request.params.autoStopOnComplete,
+                    postCompleteGraceMinutes: request.params.postCompleteGraceMinutes,
+                    persistHuggingFaceCache: request.params.persistHuggingFaceCache,
+                    objective: request.params.objective,
+                    triggerWord: request.params.triggerWord
+                )
+                activeSessionMode = .loraTraining(syncedConfig)
+                if case .loraTraining = selectedSessionMode {
+                    selectedSessionMode = .loraTraining(syncedConfig)
+                }
                 trainingStudioPhase = .running
                 appendLog("[TrainingStudio] Trainer đang chạy (PID \(result.pid.map(String.init) ?? "?")).")
             } else {
@@ -165,7 +180,7 @@ extension ColabOrchestrator {
             let previousCaption = previousCaptionJobState
             previousCaptionJobState = caption.state
             if caption.state == .completed, previousCaption != .completed {
-                autoCaptionError = nil
+                autoCaptionError = caption.failed > 0 ? caption.error : nil
                 if autoCaptionExpectingCompletion {
                     autoCaptionExpectingCompletion = false
                     autoCaptionNotice = String(

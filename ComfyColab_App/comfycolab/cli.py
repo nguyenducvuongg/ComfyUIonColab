@@ -112,6 +112,18 @@ def run_serve_training(parsed):
 
 def run_prepare_training_cmd(parsed):
     """Quét lại Drive + môi trường training và in marker sẵn sàng (không khởi chạy trainer)."""
+    if getattr(parsed, "print_marker", False):
+        from .training import scan_training_workspace
+
+        scan_training_workspace(
+            engine=parsed.engine,
+            drive_path=parsed.drive_path,
+            dataset_rel_path=parsed.dataset_rel_path,
+            web_port=parsed.port,
+            telemetry_port=parsed.telemetry_port,
+        )
+        return 0
+
     from .training import prepare_training_session
 
     prepare_training_session(
@@ -248,11 +260,7 @@ def run_download(parsed):
     """Tải mô hình đơn lẻ hoặc theo danh sách hàng loạt vào Drive."""
     from . import downloader
 
-    civitai_key, hf_token = downloader.load_or_save_tokens(
-        parsed.drive_path,
-        civitai_key=os.environ.get("CIVITAI_API_KEY", ""),
-        hf_token=os.environ.get("HF_TOKEN", ""),
-    )
+    civitai_key, hf_token = downloader.load_or_save_tokens(parsed.drive_path)
     if parsed.batch_file:
         if not os.path.isfile(parsed.batch_file):
             print(f"Batch file not found: {parsed.batch_file}", file=sys.stderr)

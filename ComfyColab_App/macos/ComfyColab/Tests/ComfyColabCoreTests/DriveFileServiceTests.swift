@@ -13,6 +13,7 @@ private final class MockControlMasterExecutor: ControlMasterExecuting, @unchecke
     var invocations: [RunInvocation] = []
     var streamedUploadArgs: [[String]] = []
     var downloadDataToWrite: Data = Data("raw-binary".utf8)
+    var streamStdoutDelayNanoseconds: UInt64 = 0
     var runHandler: ((String, Data?) -> ControlMasterCommandResult)?
 
     func run(
@@ -37,9 +38,12 @@ private final class MockControlMasterExecutor: ControlMasterExecuting, @unchecke
         destinationURL: URL,
         onBytesWritten: (@Sendable (Int64) -> Void)?
     ) async throws -> Int32 {
-        let data: Data = lock.withLock {
+        let (data, delayNs): (Data, UInt64) = lock.withLock {
             invocations.append(RunInvocation(controlPath: controlPath, remoteCommand: remoteCommand, stdinData: nil))
-            return downloadDataToWrite
+            return (downloadDataToWrite, streamStdoutDelayNanoseconds)
+        }
+        if delayNs > 0 {
+            try await Task.sleep(nanoseconds: delayNs)
         }
         try data.write(to: destinationURL, options: .atomic)
         onBytesWritten?(Int64(data.count))
@@ -163,5 +167,76 @@ final class DriveFileServiceTests: XCTestCase {
         service.clearConnection()
         XCTAssertFalse(service.isConnected)
         XCTAssertTrue(service.childrenByPath.isEmpty)
+    }
+
+    func testCancelActiveTransferPropagatesCancellationToExecutor() async throws {
+        let mockExecutor = MockControlMasterExecutor()
+        mockExecutor.streamStdoutDelayNanoseconds = 5_000_000_000
+
+        let service = DriveFileService(executor: mockExecutor)
+        service.bindConnection(controlPath: "/tmp/comfy_cm", driveRootPath: "/content/drive/MyDrive/ComfyUI_Data")
+
+        let destURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("comfycolab-cancel-\(UUID().uuidString).bin")
+        defer { try? FileManager.default.removeItem(at: destURL) }
+
+        let clock = ContinuousClock()
+        let start = clock.now
+        let downloadTask = Task {
+            try await service.downloadFile(relPath: "notes.txt", to: destURL)
+        }
+
+        try await Task.sleep(nanoseconds: 60_000_000)
+        service.cancelActiveTransfer()
+
+        do {
+            try await downloadTask.value
+            XCTFail("Expected DriveFileError.cancelled")
+        } catch let err as DriveFileError {
+            XCTAssertEqual(err, .cancelled)
+        }
+
+        let elapsed = start.duration(to: clock.now)
+        XCTAssertLessThan(elapsed, .seconds(2))
+    }
+
+    func testDeleteEvictsCachedNestedSubtrees() async throws {
+        let mockExecutor = MockControlMasterExecutor()
+        mockExecutor.runHandler = { remoteCommand, _ in
+            if remoteCommand.contains("'list'") && remoteCommand.contains("'dir/sub'") {
+                return ControlMasterCommandResult(
+                    exitCode: 0,
+                    stdout: Data(#"{"path":"dir/sub","parent":"dir","entries":[{"name":"leaf.txt","rel_path":"dir/sub/leaf.txt","is_dir":false,"size_bytes":5,"modified_ts":1,"kind":"text","is_protected":false}],"disk":{"drive_free_bytes":5000,"drive_total_bytes":10000,"nvme_free_bytes":20000,"nvme_total_bytes":50000}}"#.utf8),
+                    stderr: Data()
+                )
+            }
+            if remoteCommand.contains("'list'") && remoteCommand.contains("'dir'") {
+                return ControlMasterCommandResult(
+                    exitCode: 0,
+                    stdout: Data(#"{"path":"dir","parent":"","entries":[{"name":"sub","rel_path":"dir/sub","is_dir":true,"size_bytes":0,"modified_ts":1,"kind":"folder","is_protected":false}],"disk":{"drive_free_bytes":5000,"drive_total_bytes":10000,"nvme_free_bytes":20000,"nvme_total_bytes":50000}}"#.utf8),
+                    stderr: Data()
+                )
+            }
+            if remoteCommand.contains("'list'") {
+                return ControlMasterCommandResult(
+                    exitCode: 0,
+                    stdout: Data(#"{"path":"","parent":null,"entries":[],"disk":{"drive_free_bytes":5000,"drive_total_bytes":10000,"nvme_free_bytes":20000,"nvme_total_bytes":50000}}"#.utf8),
+                    stderr: Data()
+                )
+            }
+            return ControlMasterCommandResult(exitCode: 0, stdout: Data("{}".utf8), stderr: Data())
+        }
+
+        let service = DriveFileService(executor: mockExecutor)
+        service.bindConnection(controlPath: "/tmp/comfy_cm", driveRootPath: "/content/drive/MyDrive/ComfyUI_Data")
+
+        _ = try await service.listDirectory(relPath: "dir")
+        _ = try await service.listDirectory(relPath: "dir/sub")
+        XCTAssertNotNil(service.childrenByPath["dir"])
+        XCTAssertNotNil(service.childrenByPath["dir/sub"])
+
+        try await service.delete(relPath: "dir", recursive: true)
+        XCTAssertNil(service.childrenByPath["dir"])
+        XCTAssertNil(service.childrenByPath["dir/sub"])
     }
 }

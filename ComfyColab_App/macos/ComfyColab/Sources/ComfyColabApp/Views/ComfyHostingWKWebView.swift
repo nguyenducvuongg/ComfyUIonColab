@@ -308,7 +308,8 @@ struct ComfyWKWebViewRepresentable: NSViewRepresentable {
                 for: navigationAction.request.url,
                 shouldPerformDownload: navigationAction.shouldPerformDownload,
                 isMainFrame: true,
-                isLinkActivated: true
+                isLinkActivated: true,
+                allowedHost: allowedHost
             )
 
             switch decision {

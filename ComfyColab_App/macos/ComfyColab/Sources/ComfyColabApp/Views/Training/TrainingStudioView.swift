@@ -224,7 +224,6 @@ struct TrainingStudioView: View {
                     language: language
                 )
             }
-            .id(report)
 
         case .inactive, .preparing:
             statusCard(message: AppStrings.text(.trainingStudioPreparing, language: language), showsSpinner: true)

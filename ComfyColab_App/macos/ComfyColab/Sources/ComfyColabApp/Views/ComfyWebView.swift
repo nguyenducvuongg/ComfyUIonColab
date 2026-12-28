@@ -174,69 +174,8 @@ struct ComfyWebView: View {
                 .frame(minWidth: 72, idealWidth: compactActions ? 130 : 190, maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(-1)
 
-            if case .loraTraining(let trainingConfig) = sessionMode {
-                FLXBadge(trainingConfig.engine.displayName, variant: .primary)
-                    .fixedSize(horizontal: true, vertical: false)
-
-                if let onOpenDriveExplorer {
-                    if let onToggleDriveDrawer {
-                Button(action: onToggleDriveDrawer) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "sidebar.right")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(isDriveDrawerOpen ? LiquidGlassPalette.cyanAccent : LiquidGlassPalette.textSecondary)
-                        if !compactActions {
-                            Text(AppStrings.text(.driveDrawerToggleButton, language: language))
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(LiquidGlassPalette.textPrimary)
-                                .lineLimit(1)
-                        }
-                    }
-                    .frame(height: 24)
-                    .padding(.horizontal, compactActions ? 6 : 8)
-                    .background(
-                        isDriveDrawerOpen
-                            ? LiquidGlassPalette.cyanAccent.opacity(0.16)
-                            : Color.white.opacity(0.05),
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(
-                                isDriveDrawerOpen
-                                    ? LiquidGlassPalette.cyanAccent.opacity(0.45)
-                                    : Color.white.opacity(0.08),
-                                lineWidth: 1
-                            )
-                    )
-                }
-                .buttonStyle(.plain)
+            workspaceModeSwitcher
                 .fixedSize(horizontal: true, vertical: false)
-                .help(AppStrings.text(.navDrive, language: language))
-            }
-
-            if compactActions {
-                        toolbarIconButton(
-                            systemImage: "externaldrive.connected.to.line.below",
-                            help: AppStrings.text(.navDrive, language: language),
-                            disabled: false,
-                            action: onOpenDriveExplorer
-                        )
-                        .fixedSize(horizontal: true, vertical: false)
-                    } else {
-                        toolbarLabeledActionButton(
-                            title: AppStrings.text(.navDrive, language: language),
-                            systemImage: "externaldrive.connected.to.line.below",
-                            help: AppStrings.text(.navDrive, language: language),
-                            action: onOpenDriveExplorer
-                        )
-                        .fixedSize(horizontal: true, vertical: false)
-                    }
-                }
-            } else {
-                workspaceModeSwitcher
-                    .fixedSize(horizontal: true, vertical: false)
-            }
 
             if tailscaleURL != nil {
                 Button {

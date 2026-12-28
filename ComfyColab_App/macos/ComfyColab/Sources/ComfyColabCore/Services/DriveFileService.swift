@@ -14,7 +14,8 @@ public final class DriveFileService: ObservableObject {
 
     private let executor: any ControlMasterExecuting
     private var controlPath: String?
-    private var activeTransferTask: Task<Void, Never>?
+    private var activeTransferCancel: (@Sendable () -> Void)?
+    private var activeTransferID: UUID?
 
     public init(executor: any ControlMasterExecuting = SystemControlMasterExecutor()) {
         self.executor = executor
@@ -28,8 +29,7 @@ public final class DriveFileService: ObservableObject {
     }
 
     public func clearConnection() {
-        activeTransferTask?.cancel()
-        activeTransferTask = nil
+        cancelActiveTransfer()
         controlPath = nil
         isConnected = false
         isLoadingDirectory = false
@@ -167,7 +167,7 @@ public final class DriveFileService: ObservableObject {
             )
             _ = try await runCommand(controlPath: activeControl, remoteCommand: cmd, timeout: 30.0)
             deletedCount += 1
-            childrenByPath.removeValue(forKey: normalized)
+            invalidateCachedSubtree(relPath: normalized)
             let parent = normalized.split(separator: "/").dropLast().joined(separator: "/")
             affectedParents.insert(parent)
         }
@@ -198,7 +198,7 @@ public final class DriveFileService: ObservableObject {
         _ = try await runCommand(controlPath: activeControl, remoteCommand: cmd, timeout: 20.0)
 
         let parent = normalized.split(separator: "/").dropLast().joined(separator: "/")
-        childrenByPath.removeValue(forKey: normalized)
+        invalidateCachedSubtree(relPath: normalized)
         _ = try await listDirectory(relPath: parent, forceRefresh: true)
     }
 
@@ -215,7 +215,7 @@ public final class DriveFileService: ObservableObject {
         _ = try await runCommand(controlPath: activeControl, remoteCommand: cmd, timeout: 30.0)
 
         let oldParent = normalizedSrc.split(separator: "/").dropLast().joined(separator: "/")
-        childrenByPath.removeValue(forKey: normalizedSrc)
+        invalidateCachedSubtree(relPath: normalizedSrc)
         _ = try await listDirectory(relPath: oldParent, forceRefresh: true)
         if oldParent != normalizedDest {
             _ = try await listDirectory(relPath: normalizedDest, forceRefresh: true)
@@ -240,8 +240,18 @@ public final class DriveFileService: ObservableObject {
         _ = try await runCommand(controlPath: activeControl, remoteCommand: cmd, timeout: 30.0)
 
         let parent = normalized.split(separator: "/").dropLast().joined(separator: "/")
-        childrenByPath.removeValue(forKey: normalized)
+        invalidateCachedSubtree(relPath: normalized)
         _ = try await listDirectory(relPath: parent, forceRefresh: true)
+    }
+
+    private func invalidateCachedSubtree(relPath: String) {
+        let normalized = relPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        childrenByPath.removeValue(forKey: normalized)
+        guard !normalized.isEmpty else { return }
+        let prefix = normalized + "/"
+        for key in childrenByPath.keys where key.hasPrefix(prefix) {
+            childrenByPath.removeValue(forKey: key)
+        }
     }
 
     public func loadPreview(relPath: String) async throws -> DrivePreviewPayload {
@@ -288,8 +298,9 @@ public final class DriveFileService: ObservableObject {
         )
 
         transferState = .downloading(name: filename, bytes: 0)
+        let throttler = TransferProgressThrottler()
         let reportProgress: @Sendable (Int64) -> Void = { [weak self] totalBytes in
-            guard let service = self else { return }
+            guard let service = self, throttler.shouldEmit(bytes: totalBytes) else { return }
             Task { @MainActor in
                 service.transferState = .downloading(name: filename, bytes: totalBytes)
             }
@@ -350,11 +361,14 @@ public final class DriveFileService: ObservableObject {
         )
 
         transferState = .uploading(name: displayName, bytes: 0)
+        let throttler = TransferProgressThrottler()
         let makeUploadProgressHandler: (Int64) -> (@Sendable (Int64) -> Void) = { [weak self] baseOffset in
             { [weak self] batchBytes in
                 guard let service = self else { return }
+                let total = baseOffset + batchBytes
+                guard throttler.shouldEmit(bytes: total) else { return }
                 Task { @MainActor in
-                    service.transferState = .uploading(name: displayName, bytes: baseOffset + batchBytes)
+                    service.transferState = .uploading(name: displayName, bytes: total)
                 }
             }
         }
@@ -402,17 +416,27 @@ public final class DriveFileService: ObservableObject {
     }
 
     public func cancelActiveTransfer() {
-        activeTransferTask?.cancel()
-        activeTransferTask = nil
+        activeTransferCancel?()
+        activeTransferCancel = nil
+        activeTransferID = nil
     }
 
     private func awaitTransferTask(_ task: Task<Void, Error>) async throws {
-        let wrapper = Task { @MainActor in
-            _ = try? await task.value
+        cancelActiveTransfer()
+        let transferID = UUID()
+        activeTransferID = transferID
+        activeTransferCancel = { task.cancel() }
+        defer {
+            if activeTransferID == transferID {
+                activeTransferID = nil
+                activeTransferCancel = nil
+            }
         }
-        activeTransferTask = wrapper
-        defer { activeTransferTask = nil }
-        try await task.value
+        try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     private func requireControlPath() throws -> String {
@@ -470,5 +494,26 @@ public final class DriveFileService: ObservableObject {
             return stdoutTrimmed
         }
         return "Drive command failed with exit code \(result.exitCode)"
+    }
+}
+
+private final class TransferProgressThrottler: @unchecked Sendable {
+    private let lock = NSLock()
+    private let minInterval: CFAbsoluteTime
+    private var lastEmitTime: CFAbsoluteTime = 0
+
+    init(minInterval: TimeInterval = 0.1) {
+        self.minInterval = minInterval
+    }
+
+    func shouldEmit(bytes: Int64) -> Bool {
+        lock.withLock {
+            let now = CFAbsoluteTimeGetCurrent()
+            if bytes == 0 || lastEmitTime == 0 || (now - lastEmitTime) >= minInterval {
+                lastEmitTime = now
+                return true
+            }
+            return false
+        }
     }
 }

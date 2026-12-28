@@ -115,6 +115,7 @@ public struct SecurityKeychainTokenProbe: KeychainTokenProbing, Sendable {
 /// Queries authentication identity and signs out via `colab whoami`, `colab usage`, and `colab logout`.
 public protocol ColabAuthServicing: Sendable {
     func checkAuthStatus(colabBinaryURL: URL) async -> ColabAuthStatus
+    func checkAuthStatusWithUsage(colabBinaryURL: URL) async -> (status: ColabAuthStatus, usage: ColabComputeUsage?)
     func fetchComputeUsage(colabBinaryURL: URL) async -> ColabComputeUsage?
     func signOut(colabBinaryURL: URL) async throws
 }
@@ -122,6 +123,15 @@ public protocol ColabAuthServicing: Sendable {
 public extension ColabAuthServicing {
     func fetchComputeUsage(colabBinaryURL: URL) async -> ColabComputeUsage? {
         nil
+    }
+
+    func checkAuthStatusWithUsage(colabBinaryURL: URL) async -> (status: ColabAuthStatus, usage: ColabComputeUsage?) {
+        let status = await checkAuthStatus(colabBinaryURL: colabBinaryURL)
+        guard case .signedIn = status else {
+            return (status, nil)
+        }
+        let usage = await fetchComputeUsage(colabBinaryURL: colabBinaryURL)
+        return (status, usage)
     }
 }
 
@@ -147,8 +157,12 @@ public struct ColabAuthService: ColabAuthServicing, Sendable {
     }
 
     public func checkAuthStatus(colabBinaryURL: URL) async -> ColabAuthStatus {
+        await checkAuthStatusWithUsage(colabBinaryURL: colabBinaryURL).status
+    }
+
+    public func checkAuthStatusWithUsage(colabBinaryURL: URL) async -> (status: ColabAuthStatus, usage: ColabComputeUsage?) {
         guard tokenProbe.hasStoredOAuthToken() else {
-            return .signedOut
+            return (.signedOut, nil)
         }
 
         do {
@@ -163,18 +177,23 @@ public struct ColabAuthService: ColabAuthServicing, Sendable {
             let parsed = Self.parseWhoamiOutput(combined, exitCode: whoamiResult.exitCode)
 
             guard case .signedIn(let email, let provider, let expiresIn, _) = parsed else {
-                return parsed
+                return (parsed, nil)
             }
 
-            let usageSummary = await fetchUsageSummaryIfAvailable(colabBinaryURL: colabBinaryURL)
-            return .signedIn(
-                email: email,
-                provider: provider,
-                expiresIn: expiresIn,
-                usageSummary: usageSummary
+            let usageOutput = await fetchUsageOutput(colabBinaryURL: colabBinaryURL)
+            let usageSummary = usageOutput.flatMap { Self.parseUsageSummary($0.cleaned, exitCode: $0.exitCode) }
+            let structuredUsage = usageOutput.flatMap { Self.parseComputeUsage($0.cleaned, exitCode: $0.exitCode) }
+            return (
+                .signedIn(
+                    email: email,
+                    provider: provider,
+                    expiresIn: expiresIn,
+                    usageSummary: usageSummary
+                ),
+                structuredUsage
             )
         } catch {
-            return .error(error.localizedDescription)
+            return (.error(error.localizedDescription), nil)
         }
     }
 

@@ -138,6 +138,65 @@ struct OverviewHeroCard: View {
                         in: RoundedRectangle(cornerRadius: 11, style: .continuous)
                     )
                 }
+
+                if case .error(.gpuUnavailable(let failedGPU, _)) = orchestrator.state {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(LiquidGlassPalette.amberAccent)
+
+                        Text(AppStrings.text(.gpuUnavailableRecoveryHint, language: language))
+                            .font(.system(size: 12))
+                            .foregroundStyle(LiquidGlassPalette.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Spacer(minLength: 8)
+
+                        FLXButton(
+                            AppStrings.text(.gpuCleanAndRetryButton, language: language),
+                            systemImage: "arrow.clockwise.circle",
+                            variant: .outline
+                        ) {
+                            Task {
+                                await orchestrator.cleanupOrphanedSessionsAndRetry(
+                                    gpu: selectedConfig,
+                                    mode: orchestrator.selectedSessionMode
+                                )
+                            }
+                        }
+                        .controlSize(.small)
+                        .disabled(isSessionBusy || isStoppingAllSessions || orchestrator.isSigningIn)
+
+                        if let fallback = failedGPU.fallbackGPU {
+                            FLXButton(
+                                String(
+                                    format: AppStrings.text(.gpuFallbackButtonFormat, language: language),
+                                    fallback.rawValue
+                                ),
+                                systemImage: "arrow.down.circle",
+                                variant: .secondary
+                            ) {
+                                selectedConfig.gpuType = fallback
+                                if !fallback.supportsHighMem {
+                                    selectedConfig.highMem = false
+                                }
+                                Task {
+                                    await orchestrator.startSession(
+                                        gpu: selectedConfig,
+                                        mode: orchestrator.selectedSessionMode
+                                    )
+                                }
+                            }
+                            .controlSize(.small)
+                            .disabled(!isPreFlightReady || isSessionBusy || isStoppingAllSessions || orchestrator.isSigningIn)
+                        }
+                    }
+                    .padding(11)
+                    .background(
+                        LiquidGlassPalette.amberAccent.opacity(0.10),
+                        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    )
+                }
             }
         }
         .flxCardStyle(FLXComfyCardStyle(tint: orchestrator.state.accentColor, padding: 20, spacing: 14))
@@ -160,7 +219,7 @@ struct OverviewHeroCard: View {
 
         default:
             Text(
-                "\(AppStrings.text(.gpuTypeLabel, language: language)): \(selectedConfig.gpuType.displayName)\(selectedConfig.highMem ? " · High-RAM" : "")"
+                "\(AppStrings.text(.gpuTypeLabel, language: language)): \(selectedConfig.gpuType.displayName)\(selectedConfig.effectiveHighMem ? " · High-RAM" : "")"
             )
             .font(.system(size: 12.5))
             .foregroundStyle(LiquidGlassPalette.textSecondary)

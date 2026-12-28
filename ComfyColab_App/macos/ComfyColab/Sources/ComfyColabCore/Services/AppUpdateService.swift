@@ -293,6 +293,7 @@ public final class AppUpdateService: ObservableObject {
     @Published public private(set) var availableRelease: AppReleaseInfo?
 
     private let currentVersionProvider: @Sendable () -> String
+    private var checkGeneration: UInt64 = 0
     private let dataFetcher: UpdateDataFetcher
     private let fileDownloader: UpdateFileDownloader
     private let installer: UpdateInstaller
@@ -458,9 +459,30 @@ public final class AppUpdateService: ObservableObject {
         return isWritable(parentPath)
     }
 
+    private func applyNoUpdateState(userInitiated: Bool, currentVersion: SemanticVersion) {
+        if userInitiated {
+            availableRelease = nil
+            state = .upToDate(currentVersion: currentVersion.description, checkedAt: dateProvider())
+            return
+        }
+        switch state {
+        case .idle, .checking:
+            availableRelease = nil
+            state = .idle
+        case .upToDate, .failed, .available, .downloading, .installing, .openedInstaller:
+            break
+        }
+    }
+
     public func checkForUpdates(userInitiated: Bool, language: AppLanguage = .vi) async {
         if case .downloading = state { return }
         if case .installing = state { return }
+        if !userInitiated {
+            if case .checking = state { return }
+        }
+
+        checkGeneration &+= 1
+        let generation = checkGeneration
 
         if userInitiated {
             state = .checking
@@ -476,9 +498,9 @@ public final class AppUpdateService: ObservableObject {
 
         do {
             let (data, statusCode) = try await dataFetcher(Self.latestReleaseAPIURL)
+            guard generation == checkGeneration else { return }
             if statusCode == 404 {
-                availableRelease = nil
-                state = userInitiated ? .upToDate(currentVersion: currentSemVer.description, checkedAt: dateProvider()) : .idle
+                applyNoUpdateState(userInitiated: userInitiated, currentVersion: currentSemVer)
                 return
             }
             if statusCode == 403 || statusCode == 429 {
@@ -493,17 +515,18 @@ public final class AppUpdateService: ObservableObject {
                 availableRelease = release
                 state = .available(release)
             } else {
-                availableRelease = nil
-                state = userInitiated ? .upToDate(currentVersion: currentSemVer.description, checkedAt: dateProvider()) : .idle
+                applyNoUpdateState(userInitiated: userInitiated, currentVersion: currentSemVer)
             }
         } catch AppUpdateError.noPublishedRelease {
-            availableRelease = nil
-            state = userInitiated ? .upToDate(currentVersion: currentSemVer.description, checkedAt: dateProvider()) : .idle
+            guard generation == checkGeneration else { return }
+            applyNoUpdateState(userInitiated: userInitiated, currentVersion: currentSemVer)
         } catch let error as AppUpdateError {
+            guard generation == checkGeneration else { return }
             if userInitiated {
                 state = .failed(error.localizedMessage(language: language))
             }
         } catch {
+            guard generation == checkGeneration else { return }
             if userInitiated {
                 state = .failed(AppUpdateError.network(error.localizedDescription).localizedMessage(language: language))
             }
@@ -544,20 +567,21 @@ public final class AppUpdateService: ObservableObject {
                 }
             }
 
-            if let checksumURL = release.checksumAssetURL {
-                guard Self.isTrustedGitHubDownloadURL(checksumURL) else {
-                    throw AppUpdateError.untrustedDownloadHost
-                }
-                let (checksumData, checksumStatus) = try await dataFetcher(checksumURL)
-                guard (200..<300).contains(checksumStatus),
-                      let checksumText = String(data: checksumData, encoding: .utf8),
-                      let expectedHash = Self.parseSHA256(forAssetName: release.dmgAssetName, from: checksumText) else {
-                    throw AppUpdateError.checksumMismatch
-                }
-                let actualHash = try Self.sha256Hex(ofFileAt: downloadedURL)
-                guard actualHash.caseInsensitiveCompare(expectedHash) == .orderedSame else {
-                    throw AppUpdateError.checksumMismatch
-                }
+            guard let checksumURL = release.checksumAssetURL else {
+                throw AppUpdateError.checksumMismatch
+            }
+            guard Self.isTrustedGitHubDownloadURL(checksumURL) else {
+                throw AppUpdateError.untrustedDownloadHost
+            }
+            let (checksumData, checksumStatus) = try await dataFetcher(checksumURL)
+            guard (200..<300).contains(checksumStatus),
+                  let checksumText = String(data: checksumData, encoding: .utf8),
+                  let expectedHash = Self.parseSHA256(forAssetName: release.dmgAssetName, from: checksumText) else {
+                throw AppUpdateError.checksumMismatch
+            }
+            let actualHash = try Self.sha256Hex(ofFileAt: downloadedURL)
+            guard actualHash.caseInsensitiveCompare(expectedHash) == .orderedSame else {
+                throw AppUpdateError.checksumMismatch
             }
 
             state = .installing(release: release)

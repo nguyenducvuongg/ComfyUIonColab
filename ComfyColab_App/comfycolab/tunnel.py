@@ -274,9 +274,15 @@ def _stop_pid_file(pid_file, timeout=1.5):
         pass
 
 
-def kill_existing_processes(comfyui_dir=DEFAULT_COMFYUI_DIR, sync_pid_file=DEFAULT_SYNC_PID_FILE):
+def kill_existing_processes(
+    comfyui_dir=DEFAULT_COMFYUI_DIR,
+    sync_pid_file=DEFAULT_SYNC_PID_FILE,
+    pid_file=DEFAULT_SERVER_PID_FILE,
+    port=None,
+):
     """Tắt sạch và an toàn các tiến trình ComfyUI / tunnel / sync-daemons cũ (SIGTERM trước, SIGKILL sau)."""
     stop_ssh_tunnel_processes()
+    _stop_pid_file(pid_file)
     _stop_pid_file(sync_pid_file)
     _stop_pid_file(DEFAULT_TAILSCALE_PID_FILE)
     if os.path.exists(DEFAULT_TAILSCALE_URL_FILE):
@@ -293,7 +299,7 @@ def kill_existing_processes(comfyui_dir=DEFAULT_COMFYUI_DIR, sync_pid_file=DEFAU
         _terminate_process_gracefully(proc, timeout=4.0)
 
     main_py_pattern = os.path.join(comfyui_dir, "main.py")
-    for pattern in (main_py_pattern, "cloudflared tunnel"):
+    for pattern in (main_py_pattern, r"main\.py.*--port", "cloudflared tunnel"):
         res = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True, check=False)
         if res.returncode == 0 and res.stdout.strip():
             my_pid = os.getpid()
@@ -312,6 +318,11 @@ def kill_existing_processes(comfyui_dir=DEFAULT_COMFYUI_DIR, sync_pid_file=DEFAU
                         os.kill(pid, 9)  # SIGKILL nếu chưa thoát
                 except Exception:
                     pass
+
+    if port is not None:
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and check_port_open(port):
+            time.sleep(0.1)
 
 
 def build_comfyui_launch_args(
@@ -441,17 +452,19 @@ def run_comfyui(
     detach=False,
     pid_file=DEFAULT_SERVER_PID_FILE,
     log_file="/tmp/comfyui.log",
+    sync_pixaroma=True,
 ):
     """
     Khởi chạy đường truyền (Colab-Proxy, SSH-Tailscale, Cloudflare, hoặc None) và ComfyUI Server.
     """
-    kill_existing_processes(comfyui_dir)
+    kill_existing_processes(comfyui_dir, pid_file=pid_file, port=port)
 
     validate_and_heal_symlinks(data_dir=data_dir, comfyui_dir=comfyui_dir)
 
     drive_wf_dir = os.path.join(data_dir, "user", "default", "workflows")
     custom_nodes_dir = os.path.join(comfyui_dir, "custom_nodes")
-    ensure_pixaroma_latest(custom_nodes_dir, drive_default_workflows=drive_wf_dir)
+    if sync_pixaroma:
+        ensure_pixaroma_latest(custom_nodes_dir, drive_default_workflows=drive_wf_dir)
 
     proxy_url = None
     ssh_endpoint = None

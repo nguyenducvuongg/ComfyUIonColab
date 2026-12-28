@@ -74,7 +74,7 @@ def is_protected_rel_path(rel_path):
     return normalize_rel_path(rel_path) in PROTECTED_REL_PATHS
 
 
-def resolve_safe_path(root_dir, rel_path="", must_exist=False):
+def resolve_safe_path(root_dir, rel_path="", must_exist=False, follow_leaf_symlink=True):
     """Giải quyết đường dẫn tuyệt đối nằm chắc chắn bên trong root_dir (chặn symlink escape)."""
     if not root_dir:
         raise DriveFSError("Thiếu đường dẫn gốc Google Drive.")
@@ -86,29 +86,33 @@ def resolve_safe_path(root_dir, rel_path="", must_exist=False):
     if not norm_rel:
         return root_real, ""
 
+    parts = norm_rel.split("/")
+    cur = root_real
+    # Kiểm tra từng thành phần cha để không đi xuyên symlink thoát ra ngoài
+    for part in parts[:-1]:
+        cur = os.path.join(cur, part)
+        if os.path.lexists(cur):
+            cur_real = os.path.realpath(cur)
+            if os.path.commonpath([root_real, cur_real]) != root_real:
+                raise DriveFSError("Đường dẫn đi qua symlink thoát ra ngoài thư mục gốc Drive.")
+
     candidate = os.path.join(root_real, norm_rel)
     if os.path.islink(candidate):
         target_real = os.path.realpath(candidate)
         if os.path.commonpath([root_real, target_real]) != root_real:
             raise DriveFSError("Chặn symlink trỏ ra ngoài thư mục gốc Drive.")
+        resolved_path = target_real if follow_leaf_symlink else candidate
     elif os.path.exists(candidate):
         target_real = os.path.realpath(candidate)
         if os.path.commonpath([root_real, target_real]) != root_real:
             raise DriveFSError("Đường dẫn vượt ngoài thư mục gốc Drive.")
+        resolved_path = target_real
     else:
-        # Kiểm tra từng thành phần cha để không đi xuyên symlink thoát ra ngoài
-        cur = root_real
-        for part in norm_rel.split("/"):
-            cur = os.path.join(cur, part)
-            if os.path.lexists(cur):
-                cur_real = os.path.realpath(cur)
-                if os.path.commonpath([root_real, cur_real]) != root_real:
-                    raise DriveFSError("Đường dẫn đi qua symlink thoát ra ngoài thư mục gốc Drive.")
-        target_real = os.path.abspath(candidate)
+        resolved_path = os.path.abspath(candidate)
 
-    if must_exist and not os.path.lexists(target_real):
+    if must_exist and not os.path.lexists(resolved_path):
         raise DriveFSError(f"Không tìm thấy tệp hoặc thư mục: {norm_rel}")
-    return target_real, norm_rel
+    return resolved_path, norm_rel
 
 
 def classify_entry_kind(name, is_dir):
@@ -198,9 +202,28 @@ def make_directory(root_dir, rel_path):
     return {"created": norm_rel}
 
 
-def rename_entry(root_dir, rel_path, new_name):
-    target, norm_rel = resolve_safe_path(root_dir, rel_path, must_exist=True)
+def _ensure_not_protected_target(root_dir, target, norm_rel):
     if is_protected_rel_path(norm_rel):
+        raise DriveFSError(f"Thao tác bị chặn trên thư mục hệ thống được bảo vệ: {norm_rel or '/'}")
+    if not os.path.islink(target):
+        root_real = os.path.realpath(root_dir)
+        target_real = os.path.realpath(target)
+        try:
+            real_rel = os.path.relpath(target_real, root_real).replace("\\", "/")
+        except ValueError:
+            real_rel = ""
+        if real_rel == ".":
+            real_rel = ""
+        if is_protected_rel_path(real_rel):
+            raise DriveFSError(f"Thao tác bị chặn trên thư mục hệ thống được bảo vệ: {real_rel or '/'}")
+
+
+def rename_entry(root_dir, rel_path, new_name):
+    target, norm_rel = resolve_safe_path(root_dir, rel_path, must_exist=True, follow_leaf_symlink=False)
+    if is_protected_rel_path(norm_rel) or (
+        not os.path.islink(target)
+        and is_protected_rel_path(os.path.relpath(os.path.realpath(target), os.path.realpath(root_dir)).replace("\\", "/"))
+    ):
         raise DriveFSError(f"Không thể đổi tên thư mục hệ thống được bảo vệ: {norm_rel}")
 
     trimmed = (new_name or "").strip()
@@ -209,7 +232,7 @@ def rename_entry(root_dir, rel_path, new_name):
 
     parent_rel = "/".join(norm_rel.split("/")[:-1])
     dest_rel = f"{parent_rel}/{trimmed}" if parent_rel else trimmed
-    dest_path, norm_dest = resolve_safe_path(root_dir, dest_rel, must_exist=False)
+    dest_path, norm_dest = resolve_safe_path(root_dir, dest_rel, must_exist=False, follow_leaf_symlink=False)
     if os.path.lexists(dest_path):
         raise DriveFSError(f"Tên đích đã tồn tại: {norm_dest}")
 
@@ -218,9 +241,8 @@ def rename_entry(root_dir, rel_path, new_name):
 
 
 def move_entry(root_dir, rel_path, dest_dir_rel):
-    source, norm_src = resolve_safe_path(root_dir, rel_path, must_exist=True)
-    if is_protected_rel_path(norm_src):
-        raise DriveFSError(f"Không thể di chuyển thư mục hệ thống được bảo vệ: {norm_src}")
+    source, norm_src = resolve_safe_path(root_dir, rel_path, must_exist=True, follow_leaf_symlink=False)
+    _ensure_not_protected_target(root_dir, source, norm_src)
 
     dest_dir, norm_dest_dir = resolve_safe_path(root_dir, dest_dir_rel, must_exist=True)
     if not os.path.isdir(dest_dir):
@@ -230,7 +252,9 @@ def move_entry(root_dir, rel_path, dest_dir_rel):
     norm_final = f"{norm_dest_dir}/{name}" if norm_dest_dir else name
     if norm_final == norm_src:
         return {"from": norm_src, "to": norm_final}
-    if os.path.isdir(source) and (norm_dest_dir == norm_src or norm_dest_dir.startswith(norm_src + "/")):
+    if os.path.isdir(source) and not os.path.islink(source) and (
+        norm_dest_dir == norm_src or norm_dest_dir.startswith(norm_src + "/")
+    ):
         raise DriveFSError("Không thể di chuyển thư mục vào chính thư mục con của nó.")
 
     dest_path = os.path.join(dest_dir, name)
@@ -242,9 +266,8 @@ def move_entry(root_dir, rel_path, dest_dir_rel):
 
 
 def delete_entry(root_dir, rel_path, recursive=False):
-    target, norm_rel = resolve_safe_path(root_dir, rel_path, must_exist=True)
-    if is_protected_rel_path(norm_rel):
-        raise DriveFSError(f"Chặn xóa thư mục hệ thống được bảo vệ: {norm_rel or '/'}")
+    target, norm_rel = resolve_safe_path(root_dir, rel_path, must_exist=True, follow_leaf_symlink=False)
+    _ensure_not_protected_target(root_dir, target, norm_rel)
 
     if os.path.isdir(target) and not os.path.islink(target):
         if not recursive:
@@ -396,6 +419,16 @@ def receive_tar_stream(root_dir, dest_rel_dir, in_stream):
                 raise DriveFSError(f"Chặn zip-slip path traversal trong tar: {member.name}")
             if member.issym() or member.islnk() or member.ischr() or member.isblk() or member.isfifo():
                 raise DriveFSError(f"Chặn liên kết/thiết bị không an toàn trong tar: {member.name}")
+
+            cur = dest_real
+            for part in parts:
+                cur = os.path.join(cur, part)
+                if os.path.islink(cur):
+                    raise DriveFSError(f"Chặn ghi xuyên qua symlink trong thư mục đích: {member.name}")
+                if os.path.lexists(cur):
+                    cur_real = os.path.realpath(cur)
+                    if os.path.commonpath([dest_real, cur_real]) != dest_real:
+                        raise DriveFSError(f"Chặn ghi ra ngoài thư mục đích: {member.name}")
 
             target_path = os.path.abspath(os.path.join(dest_real, *parts))
             if os.path.commonpath([dest_real, target_path]) != dest_real:

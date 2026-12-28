@@ -273,7 +273,7 @@ final class AppController: ObservableObject {
 
         if !report.hasSSHKey {
             do {
-                _ = try preFlightService.ensureEd25519Key()
+                _ = try await preFlightService.ensureEd25519KeyAsync()
             } catch {
                 capturedError = error
             }
@@ -320,13 +320,15 @@ final class AppController: ObservableObject {
 
     func generateSSHKeyOnly() {
         preFlightActionError = nil
-        do {
-            _ = try preFlightService.ensureEd25519Key()
-            orchestrator.refreshPreFlight()
-        } catch let appError as AppError {
-            preFlightActionError = appError.localizedMessage(language: orchestrator.settings.language)
-        } catch {
-            preFlightActionError = error.localizedDescription
+        Task {
+            do {
+                _ = try await preFlightService.ensureEd25519KeyAsync()
+                orchestrator.refreshPreFlight()
+            } catch let appError as AppError {
+                preFlightActionError = appError.localizedMessage(language: orchestrator.settings.language)
+            } catch {
+                preFlightActionError = error.localizedDescription
+            }
         }
     }
 

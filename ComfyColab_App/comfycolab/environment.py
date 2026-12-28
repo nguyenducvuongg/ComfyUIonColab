@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from .config import DEFAULT_COMFYUI_DIR, DEFAULT_DRIVE_DATA_DIR, DEFAULT_LOCAL_DATA_DIR
 
@@ -232,8 +233,9 @@ def install_comfyui_requirements(comfyui_dir=DEFAULT_COMFYUI_DIR, enable_sageatt
     req_file = os.path.join(comfyui_dir, "requirements.txt")
     cuda_index = get_pytorch_cuda_index_url()
     if os.path.exists(req_file):
-        stamp_path = os.path.join(comfyui_dir, ".comfycolab_core_reqs.sha256")
-        tmp_req = os.path.join(comfyui_dir, "temp_safe_requirements.txt")
+        stamp_key = hashlib.sha1(os.path.abspath(comfyui_dir).encode("utf-8")).hexdigest()[:12]
+        stamp_path = os.path.join(tempfile.gettempdir(), f"comfycolab_core_reqs_{stamp_key}.sha256")
+        tmp_req = os.path.join(tempfile.gettempdir(), f"comfycolab_safe_reqs_{stamp_key}.txt")
         safe_payload = None
         try:
             with open(req_file, "r", encoding="utf-8") as f:
@@ -323,6 +325,16 @@ def _probe_pytorch_cuda_subprocess():
     return json.loads(res.stdout.strip().splitlines()[-1])
 
 
+def _has_nvidia_gpu():
+    if not shutil.which("nvidia-smi"):
+        return False
+    try:
+        res = subprocess.run(["nvidia-smi"], capture_output=True, timeout=5, check=False)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
 def verify_pytorch_cuda():
     """Kiểm tra và đảm bảo PyTorch hỗ trợ GPU / CUDA đúng chuẩn trên Colab mà không giữ RAM kernel."""
     print("\n[9/10] 🔍 Đang kiểm tra tính tương thích CUDA & VRAM GPU...")
@@ -343,6 +355,10 @@ def verify_pytorch_cuda():
         print(f"  \033[93m⚠️ Lỗi kiểm tra PyTorch ({e}). Đang sửa lỗi...\033[0m")
 
     if not cuda_ok:
+        if not _has_nvidia_gpu():
+            print("  \033[91m❌ LƯU Ý QUAN TRỌNG: Môi trường Colab hiện tại đang là CPU (không có NVIDIA GPU) — bỏ qua tải lại ~3 GB PyTorch CUDA!\033[0m")
+            print("  \033[93m👉 Vào menu 'Runtime' -> 'Change runtime type' -> Chọn 'T4 GPU' (hoặc A100/L4) rồi chạy lại!\033[0m")
+            return
         print("  🔄 Tiến hành cài đặt PyTorch CUDA chính chủ cho Google Colab...")
         subprocess.run(
             [

@@ -162,12 +162,29 @@ public extension LocalHealthProbing {
     }
 }
 
-/// Default `URLSession` probe against `GET <baseURL>/system_stats`.
+private final class SharedEphemeralHealthSession: @unchecked Sendable {
+    let session: URLSession
+
+    init(timeoutSeconds: TimeInterval) {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = timeoutSeconds
+        config.timeoutIntervalForResource = timeoutSeconds
+        self.session = URLSession(configuration: config)
+    }
+
+    deinit {
+        session.invalidateAndCancel()
+    }
+}
+
+/// Default `URLSession` probe reusing one ephemeral session across probes.
 public struct URLSessionHealthProbe: LocalHealthProbing, Sendable {
     public let timeoutSeconds: TimeInterval
+    private let sharedSession: SharedEphemeralHealthSession
 
     public init(timeoutSeconds: TimeInterval = 2.0) {
         self.timeoutSeconds = timeoutSeconds
+        self.sharedSession = SharedEphemeralHealthSession(timeoutSeconds: timeoutSeconds)
     }
 
     public func isComfyUIReady(at baseURL: URL) async -> Bool {
@@ -176,14 +193,8 @@ public struct URLSessionHealthProbe: LocalHealthProbing, Sendable {
         request.httpMethod = "GET"
         request.timeoutInterval = timeoutSeconds
 
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = timeoutSeconds
-        config.timeoutIntervalForResource = timeoutSeconds
-        let session = URLSession(configuration: config)
-        defer { session.invalidateAndCancel() }
-
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await sharedSession.session.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                 return false
             }
@@ -199,14 +210,8 @@ public struct URLSessionHealthProbe: LocalHealthProbing, Sendable {
         request.httpMethod = "GET"
         request.timeoutInterval = timeoutSeconds
 
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = timeoutSeconds
-        config.timeoutIntervalForResource = timeoutSeconds
-        let session = URLSession(configuration: config)
-        defer { session.invalidateAndCancel() }
-
         do {
-            let (_, response) = try await session.data(for: request)
+            let (_, response) = try await sharedSession.session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
                 return false
             }
@@ -262,10 +267,6 @@ public protocol IdleWatchdogMonitoring: AnyObject {
     func resume()
     func recordSnapshot(_ snapshot: TelemetrySnapshot, isReconnecting: Bool)
     func reset()
-}
-
-enum CommandTimeoutError: Error, Sendable {
-    case timedOut(TimeInterval)
 }
 
 private final class OnceContinuationGate<Value: Sendable>: @unchecked Sendable {
@@ -434,7 +435,16 @@ enum CommandTimeoutExecutor {
         environment: [String: String]?,
         timeoutSeconds: TimeInterval
     ) async throws -> PreFlightCommandResult {
-        try await withCheckedThrowingContinuation { continuation in
+        let enforcedTimeout: TimeInterval? = timeoutSeconds > 0 ? timeoutSeconds : nil
+        let safetyFallbackSeconds: TimeInterval? = {
+            guard let enforcedTimeout else { return nil }
+            if let systemRunner = commandRunner as? SystemPreFlightCommandRunner {
+                return enforcedTimeout + systemRunner.sigkillGraceSeconds + 1.0
+            }
+            return enforcedTimeout
+        }()
+
+        return try await withCheckedThrowingContinuation { continuation in
             let gate = OnceContinuationGate(continuation)
 
             DispatchQueue.global(qos: .userInitiated).async {
@@ -442,7 +452,8 @@ enum CommandTimeoutExecutor {
                     let result = try commandRunner.run(
                         executableURL: executableURL,
                         arguments: arguments,
-                        environment: environment
+                        environment: environment,
+                        timeoutSeconds: enforcedTimeout
                     )
                     gate.resumeOnce(with: .success(result))
                 } catch {
@@ -450,8 +461,8 @@ enum CommandTimeoutExecutor {
                 }
             }
 
-            if timeoutSeconds > 0 {
-                let delayNs = UInt64(timeoutSeconds * 1_000_000_000)
+            if let fallback = safetyFallbackSeconds, fallback > 0 {
+                let delayNs = UInt64(fallback * 1_000_000_000)
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .nanoseconds(Int(min(delayNs, UInt64(Int.max))))) {
                     gate.resumeOnce(with: .failure(CommandTimeoutError.timedOut(timeoutSeconds)))
                 }
@@ -513,6 +524,16 @@ public final class ColabOrchestrator: ObservableObject {
     @Published public internal(set) var isSwitchingAccount: Bool = false
     @Published public internal(set) var accountActionError: String?
     @Published public private(set) var logs: [String] = []
+    @Published public private(set) var logEntries: [LogEntry] = []
+    public struct LogEntry: Identifiable, Equatable, Sendable {
+        public let id: UInt64
+        public let text: String
+
+        public init(id: UInt64, text: String) {
+            self.id = id
+            self.text = text
+        }
+    }
     @Published public internal(set) var telemetry: TelemetrySnapshot?
     @Published public internal(set) var existingSessions: [ColabSessionRecord] = []
     @Published public internal(set) var stoppingExistingSessionID: String?
@@ -587,7 +608,8 @@ public final class ColabOrchestrator: ObservableObject {
     var cancelledDownloadTokens: Set<UUID> = []
     var sessionGeneration: UInt64 = 0
     var activeOperationToken: UUID?
-    var activeGPUConfig: GPUConfig = .default
+    @Published public internal(set) var activeGPUConfig: GPUConfig = .default
+    private var nextLogEntryID: UInt64 = 0
     var authReturnState: AppState?
 
     let taskBag = TaskBag()
@@ -705,6 +727,7 @@ public final class ColabOrchestrator: ObservableObject {
 
     public func clearLogs() {
         logs.removeAll()
+        logEntries.removeAll()
     }
 
     public func openComfyUIInBrowser() {
@@ -791,11 +814,11 @@ public final class ColabOrchestrator: ObservableObject {
         await terminateActiveTunnelIfNeeded()
         guard isCurrentSessionGeneration(expectedGeneration) else { return }
 
-        guard let colabURL = preparePreFlightEnvironment() else {
+        guard let colabURL = await preparePreFlightEnvironment() else {
             return
         }
 
-        appendLog("[ColabOrchestrator] Provisioning session '\(targetSessionName)' with GPU \(config.gpuType.rawValue)\(config.highMem ? " (High-RAM)" : "")...")
+        appendLog("[ColabOrchestrator] Provisioning session '\(targetSessionName)' with GPU \(config.gpuType.rawValue)\(config.effectiveHighMem ? " (High-RAM)" : "")...")
         state = .provisioning(gpu: config)
 
         let provisionPassed = await runProvisioningPhase(
@@ -865,7 +888,7 @@ public final class ColabOrchestrator: ObservableObject {
         await terminateActiveTunnelIfNeeded()
         guard isCurrentSessionGeneration(expectedGeneration) else { return }
 
-        guard let colabURL = preparePreFlightEnvironment() else {
+        guard let colabURL = await preparePreFlightEnvironment() else {
             return
         }
 
@@ -1095,7 +1118,7 @@ public final class ColabOrchestrator: ObservableObject {
         return AppSettings.isValidSessionName(trimmed) ? trimmed : AppSettings.defaultSessionName
     }
 
-    private func preparePreFlightEnvironment() -> URL? {
+    private func preparePreFlightEnvironment() async -> URL? {
         refreshPreFlight()
         guard let report = preFlightReport, let colabURL = report.colabBinaryURL else {
             state = .error(.cliMissing)
@@ -1104,7 +1127,7 @@ public final class ColabOrchestrator: ObservableObject {
 
         if !report.hasSSHKey {
             do {
-                try preFlightService.ensureEd25519Key()
+                try await preFlightService.ensureEd25519KeyAsync()
             } catch let appError as AppError {
                 state = .error(appError)
                 return nil
@@ -1216,6 +1239,19 @@ public final class ColabOrchestrator: ObservableObject {
 
         let finalError = detectedError ?? .unknown(detail: "colab new exited with code \(exitCode)")
         state = .error(finalError)
+        switch finalError {
+        case .gpuUnavailable, .unknown:
+            let discovered = (try? await sessionDiscovery.discoverSessions(colabBinaryURL: colabURL)) ?? []
+            if sessionGeneration == expectedGeneration {
+                existingSessions = discovered
+                if !discovered.isEmpty {
+                    hasActiveRemoteRuntime = true
+                    appendLog("[ColabOrchestrator] Phát hiện \(discovered.count) phiên Colab tồn đọng sau lỗi cấp GPU — hãy dọn phiên cũ trước khi thử lại.")
+                }
+            }
+        default:
+            break
+        }
         return false
     }
 
@@ -1503,6 +1539,7 @@ public final class ColabOrchestrator: ObservableObject {
 
             let probeInterval = readinessPollIntervalSeconds
             let healthProbe = self.healthProbe
+            let telemetryHealthURL = telemetryLocalPort.flatMap { URL(string: "http://127.0.0.1:\($0)/health") }
             let outcome = await raceTunnelReadinessOrExit(
                 handle: handle,
                 localURL: localURL,
@@ -1510,7 +1547,8 @@ public final class ColabOrchestrator: ObservableObject {
                 attemptTimeout: nil,
                 healthProbe: healthProbe,
                 probeGate: probeGate,
-                readinessModeBox: readinessModeBox
+                readinessModeBox: readinessModeBox,
+                telemetryHealthURL: telemetryHealthURL
             )
 
             if activeInteractiveHandleToken == handleToken {
@@ -1808,13 +1846,15 @@ public final class ColabOrchestrator: ObservableObject {
             let probeInterval = readinessPollIntervalSeconds
             let attemptTimeout = reconnectAttemptTimeoutSeconds
             let healthProbe = self.healthProbe
+            let telemetryHealthURL = telemetryLocalPort.flatMap { URL(string: "http://127.0.0.1:\($0)/health") }
             let outcome = await raceTunnelReadinessOrExit(
                 handle: handle,
                 localURL: localURL,
                 probeInterval: probeInterval,
                 attemptTimeout: attemptTimeout,
                 healthProbe: healthProbe,
-                readinessModeBox: readinessModeBox
+                readinessModeBox: readinessModeBox,
+                telemetryHealthURL: telemetryHealthURL
             )
 
             guard isCurrentSessionGeneration(expectedGeneration) else {
@@ -1871,7 +1911,8 @@ public final class ColabOrchestrator: ObservableObject {
         attemptTimeout: TimeInterval?,
         healthProbe: any LocalHealthProbing,
         probeGate: ReadinessProbeGate? = nil,
-        readinessModeBox: ReadinessModeBox? = nil
+        readinessModeBox: ReadinessModeBox? = nil,
+        telemetryHealthURL: URL? = nil
     ) async -> TunnelAttemptOutcome {
         let coordinator = TunnelRaceCoordinator()
         activeRaceCoordinator = coordinator
@@ -1907,7 +1948,14 @@ public final class ColabOrchestrator: ObservableObject {
                         if Task.isCancelled { return }
                         let isReady: Bool
                         if readinessModeBox?.get() == .loraTraining {
-                            isReady = await healthProbe.isWebSurfaceReady(at: localURL)
+                            let webReady = await healthProbe.isWebSurfaceReady(at: localURL)
+                            if webReady {
+                                isReady = true
+                            } else if let telemetryHealthURL {
+                                isReady = await healthProbe.isWebSurfaceReady(at: telemetryHealthURL)
+                            } else {
+                                isReady = false
+                            }
                         } else {
                             isReady = await healthProbe.isComfyUIReady(at: localURL)
                         }
@@ -1971,8 +2019,18 @@ public final class ColabOrchestrator: ObservableObject {
         let lines = redacted.split(whereSeparator: \.isNewline).map(String.init)
         guard !lines.isEmpty else { return }
         logs.append(contentsOf: lines)
+        var addedEntries: [LogEntry] = []
+        addedEntries.reserveCapacity(lines.count)
+        for line in lines {
+            nextLogEntryID &+= 1
+            addedEntries.append(LogEntry(id: nextLogEntryID, text: line))
+        }
+        logEntries.append(contentsOf: addedEntries)
         if logs.count > maxLogEntries {
             logs.removeFirst(logs.count - maxLogEntries)
+        }
+        if logEntries.count > maxLogEntries {
+            logEntries.removeFirst(logEntries.count - maxLogEntries)
         }
     }
 }

@@ -307,4 +307,60 @@ final class ColabAuthServiceTests: XCTestCase {
         vault.removeStashedSessionsFile(forEmail: "alice@example.com")
         XCTAssertFalse(FileManager.default.fileExists(atPath: aliceStashURL.path))
     }
+
+    func testResolvePythonExecutableHandlesSpacesAndRejectsShellWrappers() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("comfycolab spaces dir \(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let spacedPythonURL = tmpDir.appendingPathComponent("python3")
+        try "#!/bin/sh\nexit 0\n".write(to: spacedPythonURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: spacedPythonURL.path)
+
+        let spacedColabURL = tmpDir.appendingPathComponent("colab-spaced")
+        try "#!\(spacedPythonURL.path)\n".write(to: spacedColabURL, atomically: true, encoding: .utf8)
+        XCTAssertEqual(KeychainColabAccountVault.resolvePythonExecutable(fromColabURL: spacedColabURL).path, spacedPythonURL.path)
+
+        let shellWrapperURL = tmpDir.appendingPathComponent("colab-shell")
+        try "#!/bin/sh\nexec python3 \"$@\"\n".write(to: shellWrapperURL, atomically: true, encoding: .utf8)
+        XCTAssertEqual(KeychainColabAccountVault.resolvePythonExecutable(fromColabURL: shellWrapperURL).path, "/usr/bin/env")
+    }
+
+    func testCheckAuthStatusWithUsageInvokesColabUsageOnce() async {
+        let runner = StubAuthCommandRunner { args in
+            if args == ["whoami"] {
+                return PreFlightCommandResult(
+                    exitCode: 0,
+                    stdout: "Auth provider: oauth2\nEmail: pro@example.com\nExpires in: 59m\n",
+                    stderr: ""
+                )
+            }
+            if args == ["usage"] {
+                return PreFlightCommandResult(
+                    exitCode: 0,
+                    stdout: "Current balance: 42.5 CU\nUsage rate: 2.0/hr\nActive assignments: 1\n",
+                    stderr: ""
+                )
+            }
+            return PreFlightCommandResult(exitCode: 1, stdout: "", stderr: "unexpected args")
+        }
+
+        let service = ColabAuthService(
+            commandRunner: runner,
+            tokenProbe: StubTokenProbe(hasToken: true),
+            commandTimeoutSeconds: 2.0,
+            usageTimeoutSeconds: 2.0,
+            logoutTimeoutSeconds: 2.0
+        )
+
+        let (status, usage) = await service.checkAuthStatusWithUsage(colabBinaryURL: dummyColabURL)
+        guard case .signedIn(let email, _, _, let summary) = status else {
+            return XCTFail("Expected signedIn, got \(status)")
+        }
+        XCTAssertEqual(email, "pro@example.com")
+        XCTAssertNotNil(summary)
+        XCTAssertEqual(usage?.balance ?? 0, 42.5, accuracy: 0.001)
+        XCTAssertEqual(runner.invocations.filter { $0 == ["usage"] }.count, 1)
+    }
 }

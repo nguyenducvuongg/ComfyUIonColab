@@ -71,6 +71,10 @@ struct DashboardView: View {
         orchestrator.preFlightReport?.colabBinaryURL != nil
     }
 
+    private var effectiveGPUConfig: GPUConfig {
+        (isSessionBusy || orchestrator.hasActiveRemoteRuntime) ? orchestrator.activeGPUConfig : selectedConfig
+    }
+
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebarContent
@@ -83,6 +87,11 @@ struct DashboardView: View {
             dashboardToolbarContent
         }
         .preferredColorScheme(.dark)
+        .onChange(of: orchestrator.activeGPUConfig) { _, nextConfig in
+            if orchestrator.state.isActiveSession || orchestrator.hasActiveRemoteRuntime {
+                selectedConfig = nextConfig
+            }
+        }
         .sheet(item: $activeAuthPrompt) { presentation in
             AuthPromptSheet(
                 presentation: presentation,
@@ -714,7 +723,7 @@ struct DashboardView: View {
                             controller: controller,
                             orchestrator: orchestrator,
                             language: language,
-                            selectedGPU: selectedConfig.gpuType
+                            selectedGPU: effectiveGPUConfig.gpuType
                         )
                     } else if orchestrator.activeLocalURL == nil {
                         workspaceEmptyState
@@ -865,7 +874,7 @@ struct DashboardView: View {
                 SessionModeCard(
                     controller: controller,
                     orchestrator: orchestrator,
-                    selectedGPU: selectedConfig.gpuType,
+                    selectedGPU: effectiveGPUConfig.gpuType,
                     language: language,
                     isSessionBusy: isSessionBusy
                 )
@@ -883,7 +892,7 @@ struct DashboardView: View {
                         RuntimePreferencesCard(
                             controller: controller,
                             orchestrator: orchestrator,
-                            selectedGPU: selectedConfig.gpuType,
+                            selectedGPU: effectiveGPUConfig.gpuType,
                             language: language,
                             isSessionBusy: isSessionBusy
                         )
@@ -904,7 +913,7 @@ struct DashboardView: View {
                     TelemetryStripCard(
                         controller: controller,
                         orchestrator: orchestrator,
-                        selectedConfig: selectedConfig,
+                        selectedConfig: effectiveGPUConfig,
                         language: language,
                         canShowTelemetry: canShowTelemetry,
                         isSessionReady: isSessionReady,

@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -413,8 +414,10 @@ def generate_training_preset(
     model_spec = MODEL_PRESET_REGISTRY[m_key]
     tuning = OBJECTIVE_PRESET_TUNING[o_key]
 
-    rel_ds = str(dataset_rel_path or "training/datasets").replace("\\", "/").strip().strip("/") or "training/datasets"
-    dataset_abs = os.path.join(drive_data_dir, *rel_ds.split("/"))
+    candidate_rel = dataset_rel_path if str(dataset_rel_path or "").strip() else "training/datasets"
+    rel_ds, dataset_abs = _dataset_abs_path(drive_data_dir, candidate_rel)
+    if not rel_ds or not dataset_abs:
+        raise ValueError("Đường dẫn dataset không hợp lệ hoặc vượt ra ngoài thư mục Drive.")
     os.makedirs(dataset_abs, exist_ok=True)
     trig = str(trigger_word or "").strip()
 
@@ -873,9 +876,42 @@ def prepare_training_session(
         drive_runs_dir=os.path.join(report["drive_path"], "training", "runs", norm_engine),
         drive_loras_dir=os.path.join(report["drive_path"], "models", "loras"),
         engine=norm_engine,
-        pid_file=DEFAULT_SERVER_PID_FILE,
+        pid_file=DEFAULT_TRAINING_PID_FILE,
     )
 
+    print(format_training_prepared_marker(report), flush=True)
+    return report
+
+
+def scan_training_workspace(
+    engine="ai_toolkit",
+    drive_path=DEFAULT_DRIVE_DATA_DIR,
+    dataset_rel_path="training/datasets",
+    web_port=8188,
+    telemetry_port=DEFAULT_TELEMETRY_PORT,
+):
+    """Quét nhanh thư mục training & dataset trên Drive (không chạy apt/git/venv) và in marker sẵn sàng."""
+    norm_engine = str(engine or "ai_toolkit").strip().lower()
+    if norm_engine not in ("ai_toolkit", "kohya_ss"):
+        raise ValueError(f"Unsupported training engine: {engine}")
+
+    norm_dataset = str(dataset_rel_path or "training/datasets").replace("\\", "/").strip().strip("/") or "training/datasets"
+    active_dir = drive_path or DEFAULT_DRIVE_DATA_DIR
+    os.makedirs(active_dir, exist_ok=True)
+    paths = prepare_training_directories(active_dir, dataset_rel_path=norm_dataset)
+    venv_dir_name = "ai-toolkit" if norm_engine == "ai_toolkit" else "kohya-ss"
+    venv_python = _venv_python_path(os.path.join(DEFAULT_TRAINING_VENV_ROOT, venv_dir_name))
+
+    report = {
+        "drive_path": active_dir,
+        "engine": norm_engine,
+        "venv_python": venv_python,
+        "dirs": paths["dirs"],
+        "datasets": paths["dataset_sets"],
+        "templates": _training_templates_report(active_dir, norm_engine),
+        "web_port": int(web_port),
+        "telemetry_port": int(telemetry_port),
+    }
     print(format_training_prepared_marker(report), flush=True)
     return report
 
@@ -1114,6 +1150,63 @@ def build_training_launch_command(
     raise ValueError(f"Unsupported training engine: {engine}")
 
 
+def build_training_job_command(
+    engine,
+    config_path,
+    install_dir=None,
+    venv_python=None,
+    drive_data_dir=DEFAULT_DRIVE_DATA_DIR,
+    local_output_dir=None,
+    persist_hf_cache=True,
+    model_family="flux",
+):
+    """Tạo lệnh CLI chạy trực tiếp job train LoRA từ `config_path` (run.py / accelerate)."""
+    norm_engine = str(engine or "ai_toolkit").strip().lower()
+    env = {
+        "PYTHONUNBUFFERED": "1",
+        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+    }
+    if persist_hf_cache and drive_data_dir:
+        hf_dir = os.path.join(drive_data_dir, "training", "hf_cache")
+        os.makedirs(hf_dir, exist_ok=True)
+        env["HF_HOME"] = hf_dir
+
+    if norm_engine == "ai_toolkit":
+        root_dir = install_dir or DEFAULT_AI_TOOLKIT_DIR
+        out_dir = local_output_dir or os.path.join(DEFAULT_TRAINING_LOCAL_OUTPUT, "ai_toolkit")
+        py_bin = venv_python or _venv_python_path(os.path.join(DEFAULT_TRAINING_VENV_ROOT, "ai-toolkit"))
+        env["AI_TOOLKIT_DATA_DIR"] = out_dir
+        env["PATH"] = f"{os.path.dirname(py_bin)}:{os.environ.get('PATH', '')}"
+        cmd = [py_bin, "-u", "run.py", str(config_path)]
+        return cmd, root_dir, env
+
+    if norm_engine == "kohya_ss":
+        root_dir = install_dir or DEFAULT_KOHYA_SS_DIR
+        py_bin = venv_python or _venv_python_path(os.path.join(DEFAULT_TRAINING_VENV_ROOT, "kohya-ss"))
+        env["PATH"] = f"{os.path.dirname(py_bin)}:{os.environ.get('PATH', '')}"
+        arch = MODEL_PRESET_REGISTRY[normalize_model_family(model_family)]["arch"]
+        if arch == "sdxl":
+            script_rel = "sd-scripts/sdxl_train_network.py"
+        elif arch in ("flux", "flux2"):
+            script_rel = "sd-scripts/flux_train_network.py"
+        elif arch == "sd35":
+            script_rel = "sd-scripts/sd3_train_network.py"
+        else:
+            script_rel = "sd-scripts/train_network.py"
+        cmd = [
+            py_bin,
+            "-m",
+            "accelerate.commands.launch",
+            "--num_cpu_threads_per_process=2",
+            script_rel,
+            "--config_file",
+            str(config_path),
+        ]
+        return cmd, root_dir, env
+
+    raise ValueError(f"Unsupported training engine: {engine}")
+
+
 class TrainingJobError(Exception):
     """Lỗi yêu cầu training có mã ổn định để app hiển thị thông báo rõ ràng."""
 
@@ -1130,11 +1223,27 @@ def _sanitize_run_name(value):
 
 
 def _dataset_abs_path(drive_data_dir, dataset_rel_path):
-    rel = str(dataset_rel_path or "").replace("\\", "/").strip().strip("/")
+    raw = str(dataset_rel_path or "")
+    if "\x00" in raw or "\r" in raw or "\n" in raw:
+        return "", ""
+    stripped = raw.strip()
+    if not stripped or stripped.startswith("/") or stripped.startswith("\\"):
+        return "", ""
+    rel = stripped.replace("\\", "/").strip("/")
     if not rel:
         return "", ""
-    abs_path = os.path.join(drive_data_dir, *rel.split("/"))
-    return rel, abs_path
+    parts = rel.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return "", ""
+    base_real = os.path.realpath(drive_data_dir)
+    abs_path = os.path.join(base_real, *parts)
+    target_real = os.path.realpath(abs_path)
+    try:
+        if os.path.commonpath([base_real, target_real]) != base_real or target_real == base_real:
+            return "", ""
+    except ValueError:
+        return "", ""
+    return rel, target_real
 
 
 def _parse_positive_job_numbers(params):
@@ -1155,6 +1264,78 @@ def _parse_positive_job_numbers(params):
     return steps, rank, alpha, lr_text, lr_value
 
 
+def _parse_resolution_or_frames(raw_value, model_spec):
+    defaults = model_spec.get("resolutions") or [512, 768]
+    default_w = int(defaults[0])
+    default_h = int(defaults[-1])
+    default_frames = model_spec.get("num_frames")
+    default_fps = int(model_spec.get("fps") or 24)
+    default_sr = int(model_spec.get("sample_rate") or 48000)
+
+    raw = str(raw_value or "").strip()
+    if not raw:
+        return default_w, default_h, default_frames, default_fps, default_sr
+
+    comma_tokens = [part.strip() for part in raw.split(",") if part.strip()]
+    if comma_tokens and all(re.fullmatch(r"-?\d+", tok) for tok in comma_tokens):
+        nums = [int(tok) for tok in comma_tokens]
+        if any(n <= 0 for n in nums):
+            raise TrainingJobError("invalid_config", "Độ phân giải/số frame không hợp lệ.")
+        if len(nums) == 1:
+            if model_spec.get("modality") == "audio_music" and nums[0] >= 8000:
+                return default_w, default_h, default_frames, default_fps, nums[0]
+            return nums[0], nums[0], default_frames, default_fps, default_sr
+        width = nums[0]
+        height = nums[1]
+        num_frames = nums[2] if len(nums) >= 3 else default_frames
+        return width, height, num_frames, default_fps, default_sr
+
+    width, height, num_frames, fps, sample_rate = (
+        default_w,
+        default_h,
+        default_frames,
+        default_fps,
+        default_sr,
+    )
+    matched_any = False
+
+    fps_match = re.search(r"(-?\d+)\s*fps", raw, re.IGNORECASE)
+    if fps_match:
+        fps_val = int(fps_match.group(1))
+        if fps_val <= 0:
+            raise TrainingJobError("invalid_config", "FPS không hợp lệ.")
+        fps = fps_val
+        matched_any = True
+
+    frames_match = re.search(r"(-?\d+)\s*frames?", raw, re.IGNORECASE)
+    if frames_match:
+        frames_val = int(frames_match.group(1))
+        if frames_val <= 0:
+            raise TrainingJobError("invalid_config", "Số frame không hợp lệ.")
+        num_frames = frames_val
+        matched_any = True
+
+    dim_match = re.search(r"(-?\d+)\s*[x×]\s*(-?\d+)", raw, re.IGNORECASE)
+    if dim_match:
+        dw, dh = int(dim_match.group(1)), int(dim_match.group(2))
+        if dw <= 0 or dh <= 0:
+            raise TrainingJobError("invalid_config", "Độ phân giải không hợp lệ.")
+        width, height = dw, dh
+        matched_any = True
+
+    sr_match = re.search(r"(-?\d+)\s*hz", raw, re.IGNORECASE)
+    if sr_match:
+        sr_val = int(sr_match.group(1))
+        if sr_val <= 0:
+            raise TrainingJobError("invalid_config", "Sample rate không hợp lệ.")
+        sample_rate = sr_val
+        matched_any = True
+
+    if not matched_any:
+        raise TrainingJobError("invalid_config", "Độ phân giải/số frame không hợp lệ.")
+    return width, height, num_frames, fps, sample_rate
+
+
 def render_training_job_config(engine, params, drive_data_dir, local_output_dir=None, config_path=None):
     """Sinh file cấu hình run (YAML cho ai_toolkit, JSON cho kohya_ss) từ tham số người dùng chọn."""
     norm_engine = str(engine or "ai_toolkit").strip().lower()
@@ -1166,24 +1347,20 @@ def render_training_job_config(engine, params, drive_data_dir, local_output_dir=
         raise TrainingJobError("invalid_config", "Tên run không được để trống.")
     steps, rank, alpha, lr_text, lr_value = _parse_positive_job_numbers(params)
 
+    raw_rel = str(params.get("dataset_rel_path") or "").strip()
     rel_ds, dataset_abs = _dataset_abs_path(drive_data_dir, params.get("dataset_rel_path"))
+    if raw_rel and (not rel_ds or not dataset_abs):
+        raise TrainingJobError("invalid_config", "Đường dẫn dataset không hợp lệ hoặc vượt ra ngoài thư mục Drive.")
     folder_name = rel_ds.split("/")[-1] if rel_ds else ""
     model_spec = MODEL_PRESET_REGISTRY[normalize_model_family(params.get("model_family"))]
     out_dir = local_output_dir or os.path.join(DEFAULT_TRAINING_LOCAL_OUTPUT, norm_engine)
     os.makedirs(out_dir, exist_ok=True)
 
-    res_numbers = []
-    for part in str(params.get("resolution_or_frames") or "").replace(" ", "").split(","):
-        if not part.strip():
-            continue
-        try:
-            res_numbers.append(int(part))
-        except ValueError:
-            raise TrainingJobError("invalid_config", "Độ phân giải/số frame không hợp lệ.")
-    defaults = model_spec.get("resolutions") or [512, 768]
-    width = res_numbers[0] if len(res_numbers) >= 1 and res_numbers[0] > 0 else defaults[0]
-    height = res_numbers[1] if len(res_numbers) >= 2 and res_numbers[1] > 0 else defaults[-1]
-    num_frames = res_numbers[2] if len(res_numbers) >= 3 and res_numbers[2] > 0 else model_spec.get("num_frames")
+    width, height, num_frames, fps, sample_rate = _parse_resolution_or_frames(
+        params.get("resolution_or_frames"),
+        model_spec,
+    )
+    trig = str(params.get("trigger_word") or "").strip()
 
     if config_path is None:
         ext = ".yaml" if norm_engine == "ai_toolkit" else ".json"
@@ -1203,20 +1380,30 @@ def render_training_job_config(engine, params, drive_data_dir, local_output_dir=
             "    - type: sd_trainer",
             "      network:",
             "        type: lora",
-            f"        rank: {rank}",
-            f"        alpha: {alpha}",
+            f"        linear: {rank}",
+            f"        linear_alpha: {alpha}",
             f"      training_folder: {out_dir}",
+        ]
+        if trig:
+            lines.append(f"      trigger_word: {json.dumps(trig, ensure_ascii=False)}")
+        lines.extend([
             "      datasets:",
             f"        - folder_path: {dataset_abs}",
             "          caption_ext: txt",
-            f"          resolution: [{width}, {height}]",
-        ]
-        if model_spec.get("modality") == "video" and num_frames:
-            lines.append(f"          num_frames: {int(num_frames)}")
-            lines.append(f"          fps: {int(model_spec.get('fps') or 24)}")
-        if model_spec.get("modality") == "audio":
+        ])
+        if trig:
+            lines.append(f"          default_caption: {json.dumps(trig, ensure_ascii=False)}")
+        if model_spec.get("modality") == "audio_music":
             lines.append("          modality: audio_music")
-            lines.append("          sample_rate: 48000")
+            lines.append(f"          sample_rate: {int(sample_rate)}")
+            lines.append("          lyrics_exts: ['.txt', '.lrc']")
+        elif model_spec.get("modality") == "video":
+            lines.append(f"          resolution: [{width}, {height}]")
+            if num_frames:
+                lines.append(f"          num_frames: {int(num_frames)}")
+            lines.append(f"          fps: {int(fps)}")
+        else:
+            lines.append(f"          resolution: [{width}, {height}]")
         lines.extend([
             "      train:",
             f"        steps: {steps}",
@@ -1236,6 +1423,7 @@ def render_training_job_config(engine, params, drive_data_dir, local_output_dir=
             "train_data_dir": dataset_abs,
             "output_dir": out_dir,
             "output_name": run_name,
+            "trigger_word": trig,
             "network_module": "networks.lora",
             "network_dim": rank,
             "network_alpha": alpha,
@@ -1246,6 +1434,8 @@ def render_training_job_config(engine, params, drive_data_dir, local_output_dir=
             "save_precision": "fp16",
             "sdpa": True,
         }
+        if trig:
+            payload["class_tokens"] = trig
         content = json.dumps(payload, indent=2, ensure_ascii=False)
 
     with open(config_path, "w", encoding="utf-8") as f:
@@ -1274,7 +1464,10 @@ def launch_training_job(
     request = dict(request or {})
     params = dict(request.get("params") or {})
 
+    raw_rel = str(params.get("dataset_rel_path") or "").strip()
     rel_ds, dataset_abs = _dataset_abs_path(drive_data_dir, params.get("dataset_rel_path"))
+    if raw_rel and (not rel_ds or not dataset_abs):
+        raise TrainingJobError("invalid_config", "Đường dẫn dataset không hợp lệ hoặc vượt ra ngoài thư mục Drive.")
     folder_name = rel_ds.split("/")[-1] if rel_ds else "(trống)"
     image_count = _count_dataset_files(dataset_abs)["image_count"] if dataset_abs else 0
     if image_count <= 0:
@@ -1301,14 +1494,15 @@ def launch_training_job(
     steps, _, _, _, _ = _parse_positive_job_numbers(params)
 
     install_dir = DEFAULT_AI_TOOLKIT_DIR if norm_engine == "ai_toolkit" else DEFAULT_KOHYA_SS_DIR
-    cmd, cwd, extra_env = build_training_launch_command(
+    cmd, cwd, extra_env = build_training_job_command(
         engine=norm_engine,
+        config_path=config_path,
         install_dir=install_dir,
         venv_python=venv_python,
-        port=port,
         drive_data_dir=drive_data_dir,
         local_output_dir=local_out,
         persist_hf_cache=bool(params.get("persist_hf_cache", True)),
+        model_family=params.get("model_family"),
     )
     merged_env = os.environ.copy()
     merged_env.update(extra_env)
@@ -1360,6 +1554,8 @@ def launch_training_job(
             "learning_rate": str(params.get("learning_rate") or ""),
             "steps": steps,
             "resolution_or_frames": str(params.get("resolution_or_frames") or ""),
+            "auto_stop_on_complete": bool(params.get("auto_stop_on_complete", True)),
+            "post_complete_grace_minutes": max(1, min(60, int(params.get("post_complete_grace_minutes") or 5))),
             "persist_hf_cache": bool(params.get("persist_hf_cache", True)),
         },
     )
@@ -1520,9 +1716,20 @@ def run_training_sync_daemon(
             except (ValueError, OSError):
                 pass
 
+    def _read_status():
+        if not status_file or not os.path.isfile(status_file):
+            return {}
+        try:
+            with open(status_file, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            return loaded if isinstance(loaded, dict) else {}
+        except Exception:
+            return {}
+
     cache = {}
     pending = {}
     wait_step = max(0.5, float(poll_interval))
+    slice_step = min(2.0, wait_step)
     try:
         while not stop.is_set():
             try:
@@ -1538,10 +1745,30 @@ def run_training_sync_daemon(
                 )
             except Exception:
                 pass
+            waited = 0.0
+            while not stop.is_set():
+                if not _trainer_alive():
+                    break
+                if waited >= wait_step:
+                    break
+                chunk = min(slice_step, wait_step - waited)
+                stop.wait(chunk)
+                waited += chunk
             if not _trainer_alive():
                 break
-            stop.wait(wait_step)
         if not stop.is_set():
+            before = _read_status()
+            was_active = before.get("state") in ("training", "syncing")
+            if was_active and status_file:
+                update_training_status(
+                    state="syncing",
+                    engine=before.get("engine") or engine,
+                    active_job=before.get("active_job"),
+                    step=before.get("step") or 0,
+                    total_steps=before.get("total_steps") or 0,
+                    last_exported_lora=before.get("last_exported_lora"),
+                    status_file=status_file,
+                )
             sync_training_outputs_once(
                 local_output_dir=local_output_dir,
                 drive_runs_dir=drive_runs_dir,
@@ -1550,6 +1777,17 @@ def run_training_sync_daemon(
                 state_cache=cache,
                 engine=engine,
             )
+            after = _read_status()
+            if was_active and status_file and after.get("state") != "failed":
+                update_training_status(
+                    state="completed",
+                    engine=after.get("engine") or engine,
+                    active_job=after.get("active_job"),
+                    step=after.get("step") or 0,
+                    total_steps=after.get("total_steps") or 0,
+                    last_exported_lora=after.get("last_exported_lora"),
+                    status_file=status_file,
+                )
     finally:
         if sync_pid_file and _read_pid_file(sync_pid_file) == my_pid:
             try:

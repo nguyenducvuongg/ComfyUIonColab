@@ -78,6 +78,8 @@ public struct PTYOutputParser: Sendable {
     private static let sessionLineRegex = compileRegex(#"^\[([^\]]+)\]\s+([^|]+?)\s*\|\s*(.+)$"#)
     private static let httpStatusRegex = compileRegex(#"\bHTTP\s+(502|503|504)\b"#)
     private static let http429Regex = compileRegex(#"\bHTTP\s+429\b"#)
+    private static let http412Regex = compileRegex(#"\bHTTP\s+412\b"#)
+    private static let outcomeBlockedRegex = compileRegex(#"\boutcome\s*[:=]\s*5\b"#)
     private static let driveBrowserOpenedMarker = "[colab] Opened the authorization page in your default browser."
 
     private let gpuType: GPUType
@@ -498,10 +500,18 @@ public struct PTYOutputParser: Sendable {
             return .colabAuthFailed(detail: trimmed)
         }
 
-        if line.contains("Backend rejected accelerator") ||
-            line.contains("quota or entitlement") ||
+        if line.contains("quota or entitlement") ||
             line.contains("Forbidden (HTTP 403)") {
             return .freeTierRestricted(detail: trimmed)
+        }
+
+        if line.contains("Backend rejected accelerator") {
+            let lower = line.lowercased()
+            let entitlementMarkers = ["free tier", "paid", "subscription", "entitlement", "quota", "403"]
+            if entitlementMarkers.contains(where: { lower.contains($0) }) {
+                return .freeTierRestricted(detail: trimmed)
+            }
+            return .gpuUnavailable(gpu: gpuType, detail: trimmed)
         }
 
         if line.localizedCaseInsensitiveContains("mount failed") ||
@@ -513,11 +523,18 @@ public struct PTYOutputParser: Sendable {
             line.contains("Backend returned HTTP 502") ||
             line.contains("Backend returned HTTP 503") ||
             line.contains("Backend returned HTTP 504") ||
+            line.contains("Backend returned HTTP 412") ||
             line.contains("[colab] Bad gateway") ||
             (phase == .provisioning &&
                 (Self.matchesRegex(Self.httpStatusRegex, in: line) ||
                     Self.matchesRegex(Self.http429Regex, in: line) ||
-                    line.localizedCaseInsensitiveContains("timed out"))) {
+                    Self.matchesRegex(Self.http412Regex, in: line) ||
+                    line.localizedCaseInsensitiveContains("timed out") ||
+                    line.localizedCaseInsensitiveContains("precondition failed") ||
+                    line.localizedCaseInsensitiveContains("readtimeout") ||
+                    line.localizedCaseInsensitiveContains("remotedisconnected") ||
+                    line.localizedCaseInsensitiveContains("service unavailable") ||
+                    Self.matchesRegex(Self.outcomeBlockedRegex, in: line.lowercased()))) {
             return .gpuUnavailable(gpu: gpuType, detail: trimmed)
         }
 

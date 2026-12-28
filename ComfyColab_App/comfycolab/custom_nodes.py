@@ -6,7 +6,9 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -110,18 +112,78 @@ def _supports_zstd():
     return bool(shutil.which("zstd"))
 
 
+def _validate_archive_parts(raw_name):
+    cleaned = str(raw_name or "").replace("\\", "/")
+    if not cleaned or cleaned == ".":
+        return None
+    if "\x00" in cleaned or cleaned.startswith("/"):
+        raise ValueError(f"Unsafe archive path: {raw_name}")
+    parts = [p for p in cleaned.split("/") if p and p != "."]
+    if not parts:
+        return None
+    if any(p == ".." for p in parts):
+        raise ValueError(f"Path traversal blocked in archive: {raw_name}")
+    return parts
+
+
+def _ensure_safe_extract_target(dest_real, parts):
+    cur = dest_real
+    for part in parts:
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            raise ValueError(f"Symlink component blocked during extraction: {'/'.join(parts)}")
+        if os.path.lexists(cur):
+            cur_real = os.path.realpath(cur)
+            if os.path.commonpath([dest_real, cur_real]) != dest_real:
+                raise ValueError(f"Path escapes extraction root: {'/'.join(parts)}")
+    target = os.path.abspath(os.path.join(dest_real, *parts))
+    if os.path.commonpath([dest_real, target]) != dest_real:
+        raise ValueError(f"Path escapes extraction root: {'/'.join(parts)}")
+    return target
+
+
 def _safe_extract_tar_stream(fileobj, dest_dir):
-    """Giải nén tar stream an toàn chống path traversal (tar-slip)."""
+    """Giải nén tar stream an toàn chống path traversal và symlink/device escape."""
     dest_real = os.path.realpath(dest_dir)
-    extract_kwargs = {"path": dest_real}
-    if sys.version_info >= (3, 12):
-        extract_kwargs["filter"] = "data"
+    os.makedirs(dest_real, exist_ok=True)
     with tarfile.open(fileobj=fileobj, mode="r|") as tf:
         for member in tf:
-            target = os.path.realpath(os.path.join(dest_real, member.name))
-            if os.path.commonpath([dest_real, target]) != dest_real:
+            if member.issym() or member.islnk() or member.ischr() or member.isblk() or member.isfifo():
+                raise ValueError(f"Unsafe tar member type blocked: {member.name}")
+            parts = _validate_archive_parts(member.name)
+            if not parts:
                 continue
-            tf.extract(member, **extract_kwargs)
+            target = _ensure_safe_extract_target(dest_real, parts)
+            if member.isdir():
+                os.makedirs(target, exist_ok=True)
+            elif member.isreg():
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                src_f = tf.extractfile(member)
+                if src_f is None:
+                    continue
+                with src_f, open(target, "wb") as dst_f:
+                    shutil.copyfileobj(src_f, dst_f, length=65536)
+
+
+def _safe_extract_zip(zip_path, dest_dir):
+    """Giải nén zip an toàn chống zip-slip và symlink."""
+    dest_real = os.path.realpath(dest_dir)
+    os.makedirs(dest_real, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            mode = (info.external_attr >> 16) & 0xFFFF
+            if stat.S_ISLNK(mode):
+                raise ValueError(f"Symlink entry blocked in zip: {info.filename}")
+            parts = _validate_archive_parts(info.filename)
+            if not parts:
+                continue
+            target = _ensure_safe_extract_target(dest_real, parts)
+            if info.is_dir():
+                os.makedirs(target, exist_ok=True)
+            else:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with zf.open(info, "r") as src_f, open(target, "wb") as dst_f:
+                    shutil.copyfileobj(src_f, dst_f, length=65536)
 
 
 def _get_preferred_backup_path(backup_dir):
@@ -152,6 +214,7 @@ def restore_custom_nodes_backup(drive_data_dir, custom_nodes_dir, force_reinstal
     if os.path.exists(backup_zst) and _supports_zstd():
         size_mb = round(os.path.getsize(backup_zst) / (1024 * 1024), 1)
         print(f"  📦 Phát hiện bản sao lưu Zstandard trên Drive ({size_mb} MB). Đang giải nén siêu tốc...")
+        proc = None
         try:
             proc = subprocess.Popen(
                 ["zstd", "-dc", backup_zst],
@@ -159,9 +222,7 @@ def restore_custom_nodes_backup(drive_data_dir, custom_nodes_dir, force_reinstal
                 stderr=subprocess.PIPE,
             )
             _safe_extract_tar_stream(proc.stdout, custom_nodes_dir)
-            proc.stdout.close()
-            stderr_bytes = proc.stderr.read()
-            proc.stderr.close()
+            stderr_bytes = proc.stderr.read() if proc.stderr else b""
             if proc.wait() == 0:
                 restored_count = len([d for d in os.listdir(custom_nodes_dir) if os.path.isdir(os.path.join(custom_nodes_dir, d))])
                 print(f"  \033[92m✅ Đã khôi phục {restored_count} Custom Nodes từ .tar.zst chỉ trong vài giây!\033[0m")
@@ -169,22 +230,27 @@ def restore_custom_nodes_backup(drive_data_dir, custom_nodes_dir, force_reinstal
             raise RuntimeError(stderr_bytes.decode("utf-8", errors="ignore"))
         except Exception as e:
             print(f"  ⚠️ Lỗi giải nén .tar.zst ({e}), thử fallback sang .zip nếu có...")
+        finally:
+            if proc is not None:
+                for stream in (proc.stdout, proc.stderr):
+                    if stream:
+                        try:
+                            stream.close()
+                        except Exception:
+                            pass
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
 
     if os.path.exists(backup_zip):
         size_mb = round(os.path.getsize(backup_zip) / (1024 * 1024), 1)
         print(f"  📦 Phát hiện bản sao lưu Custom Nodes trên Drive ({size_mb} MB). Đang giải nén siêu tốc...")
         try:
-            unzip_bin = shutil.which("unzip")
-            if unzip_bin:
-                res = subprocess.run(
-                    [unzip_bin, "-q", "-o", backup_zip, "-d", custom_nodes_dir],
-                    capture_output=True,
-                    check=False,
-                )
-                if res.returncode != 0:
-                    shutil.unpack_archive(backup_zip, custom_nodes_dir)
-            else:
-                shutil.unpack_archive(backup_zip, custom_nodes_dir)
+            _safe_extract_zip(backup_zip, custom_nodes_dir)
             restored_count = len([d for d in os.listdir(custom_nodes_dir) if os.path.isdir(os.path.join(custom_nodes_dir, d))])
             print(f"  \033[92m✅ Đã khôi phục {restored_count} Custom Nodes từ bản sao lưu thành công chỉ trong vài giây!\033[0m")
             return True, preferred_backup
@@ -801,17 +867,7 @@ def filter_safe_requirements(lines):
         line_strip = l.strip()
         if not line_strip or line_strip.startswith("#") or line_strip.startswith("-"):
             continue
-        pkg = (
-            line_strip.split("==")[0]
-            .split(">=")[0]
-            .split("<=")[0]
-            .split(">")[0]
-            .split("<")[0]
-            .split("~=")[0]
-            .split("[")[0]
-            .strip()
-            .lower()
-        )
+        pkg = re.split(r"[=><!~;@\[\s]", line_strip, maxsplit=1)[0].strip().lower()
         if pkg and pkg not in PROTECTED_PACKAGES and not pkg.startswith("nvidia-"):
             cleaned.append(line_strip + "\n")
     return cleaned
@@ -873,6 +929,7 @@ def install_custom_nodes_requirements(custom_nodes_dir):
 
     tmp_req_dir = tempfile.mkdtemp(prefix="comfycolab_reqs_")
     temp_req_files = []
+    install_ok = True
     try:
         idx = 0
         for root, dirs, files in os.walk(custom_nodes_dir):
@@ -910,12 +967,14 @@ def install_custom_nodes_requirements(custom_nodes_dir):
             if temp_req_files:
                 print("  ✅ Đã cài đặt hoàn tất mọi thư viện bổ trợ cho Custom Nodes.")
         else:
-            subprocess.run(
+            core_res = subprocess.run(
                 ["uv", "pip", "install", "--system", "--extra-index-url", cuda_index] + core_node_pkgs,
                 capture_output=True,
                 text=True,
                 check=False,
             )
+            if core_res.returncode != 0:
+                install_ok = False
             if temp_req_files:
                 print("  ⚠️ Phát hiện xung đột khi cài gộp, chuyển sang chế độ cài tách từng node để cô lập lỗi...")
                 for node_label, tp in temp_req_files:
@@ -926,6 +985,7 @@ def install_custom_nodes_requirements(custom_nodes_dir):
                         check=False,
                     )
                     if single_res.returncode != 0:
+                        install_ok = False
                         err_msg = (single_res.stderr or "").strip().splitlines()[-1:] or ["unknown error"]
                         print(f"    ⚠️ [{node_label}] Bỏ qua gói lỗi: {err_msg[0][:140]}")
                 print("  ✅ Đã hoàn tất đồng bộ dependencies cho các node hợp lệ.")
@@ -955,8 +1015,9 @@ def install_custom_nodes_requirements(custom_nodes_dir):
                     except Exception:
                         pass
 
-    try:
-        with open(stamp_file, "w", encoding="utf-8") as sf:
-            json.dump({"stamp": current_stamp}, sf)
-    except Exception:
-        pass
+    if install_ok:
+        try:
+            with open(stamp_file, "w", encoding="utf-8") as sf:
+                json.dump({"stamp": current_stamp}, sf)
+        except Exception:
+            pass

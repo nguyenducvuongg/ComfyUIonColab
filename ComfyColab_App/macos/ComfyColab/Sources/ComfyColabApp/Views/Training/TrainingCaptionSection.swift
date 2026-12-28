@@ -166,5 +166,12 @@ struct TrainingCaptionSection: View {
             }
         }
         .flxCardStyle(FLXComfyCardStyle(tint: LiquidGlassPalette.cyanAccent, padding: 16))
+        .onChange(of: report.datasets) { _, nextDatasets in
+            if !nextDatasets.contains(where: { $0.path == datasetPath }) {
+                datasetPath = nextDatasets.first(where: { $0.imageCount > 0 })?.path
+                    ?? nextDatasets.first?.path
+                    ?? ""
+            }
+        }
     }
 }

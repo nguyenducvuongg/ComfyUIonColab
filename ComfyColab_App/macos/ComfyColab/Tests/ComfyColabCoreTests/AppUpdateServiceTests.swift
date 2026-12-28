@@ -296,6 +296,79 @@ final class AppUpdateServiceTests: XCTestCase {
         XCTAssertEqual(notFoundState, .upToDate(currentVersion: "2.2.0", checkedAt: fixedDate))
     }
 
+    func testDownloadAndInstallFailsClosedWhenChecksumAssetMissing() async {
+        let payload = Data("fake-dmg".utf8)
+        let release = AppReleaseInfo(
+            tagName: "v2.4.0",
+            version: SemanticVersion(major: 2, minor: 4, patch: 0),
+            title: "v2.4.0",
+            releaseNotes: "",
+            htmlURL: URL(string: "https://github.com/nguyenducvuongg/ComfyUIonColab/releases/tag/v2.4.0")!,
+            dmgAssetName: "ComfyColab-2.4.0-macOS.dmg",
+            dmgDownloadURL: URL(string: "https://github.com/nguyenducvuongg/ComfyUIonColab/releases/download/v2.4.0/ComfyColab-2.4.0-macOS.dmg")!,
+            dmgSizeBytes: Int64(payload.count),
+            checksumAssetURL: nil
+        )
+
+        let installCalled = ManagedFlag()
+        let service = await MainActor.run {
+            AppUpdateService(
+                currentVersionProvider: { "2.2.0" },
+                dataFetcher: { _ in (Data(), 200) },
+                fileDownloader: { _, dest, onProgress in
+                    try payload.write(to: dest)
+                    onProgress(1.0)
+                    return dest
+                },
+                installer: { _, _ in
+                    installCalled.setTrue()
+                    return .willRelaunch
+                }
+            )
+        }
+
+        await service.downloadAndInstall(release, language: .en) {}
+        XCTAssertFalse(installCalled.value)
+        let state = await MainActor.run { service.state }
+        XCTAssertEqual(state, .failed(AppUpdateError.checksumMismatch.localizedMessage(language: .en)))
+    }
+
+    func testSlowBackgroundCheckDoesNotClobberUserUpToDateState() async throws {
+        let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let requestCounter = ManagedCounter()
+
+        let service = await MainActor.run {
+            AppUpdateService(
+                currentVersionProvider: { "2.2.0" },
+                dataFetcher: { _ in
+                    let callNumber = requestCounter.next()
+                    if callNumber == 1 {
+                        try await Task.sleep(nanoseconds: 200_000_000)
+                    }
+                    return (Data(), 404)
+                },
+                dateProvider: { fixedDate }
+            )
+        }
+
+        let backgroundTask = Task {
+            await service.checkForUpdates(userInitiated: false, language: .vi)
+        }
+        try await Task.sleep(nanoseconds: 40_000_000)
+        await service.checkForUpdates(userInitiated: true, language: .vi)
+
+        let afterManual = await MainActor.run { service.state }
+        XCTAssertEqual(afterManual, .upToDate(currentVersion: "2.2.0", checkedAt: fixedDate))
+
+        await backgroundTask.value
+        let afterSlowBackground = await MainActor.run { service.state }
+        XCTAssertEqual(afterSlowBackground, .upToDate(currentVersion: "2.2.0", checkedAt: fixedDate))
+
+        await service.checkForUpdates(userInitiated: false, language: .vi)
+        let afterSecondBackground = await MainActor.run { service.state }
+        XCTAssertEqual(afterSecondBackground, .upToDate(currentVersion: "2.2.0", checkedAt: fixedDate))
+    }
+
     func testCanReplaceInstalledAppAndAppSettingsAutoCheckDefault() throws {
         XCTAssertFalse(AppUpdateService.canReplaceInstalledApp(
             bundleURL: URL(fileURLWithPath: "/Volumes/ComfyColab/ComfyColab.app"),
@@ -331,5 +404,17 @@ private final class ManagedFlag: @unchecked Sendable {
 
     func setTrue() {
         lock.withLock { flag = true }
+    }
+}
+
+private final class ManagedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func next() -> Int {
+        lock.withLock {
+            count += 1
+            return count
+        }
     }
 }

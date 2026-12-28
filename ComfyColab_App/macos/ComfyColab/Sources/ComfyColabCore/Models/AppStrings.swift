@@ -499,6 +499,10 @@ public enum AppStringKey: CaseIterable, Sendable {
     case trainingCaptionNonePending
     case trainingCaptionTriggerHint
     case trainingCaptionNoTunnelError
+    case highMemUnsupportedHint
+    case gpuUnavailableRecoveryHint
+    case gpuCleanAndRetryButton
+    case gpuFallbackButtonFormat
 }
 
 /// Provides Vietnamese (primary) and English (secondary) copy for every UI string.
@@ -987,6 +991,10 @@ public enum AppStrings {
         case .trainingCaptionNonePending: return "Tất cả ảnh đã có caption .txt."
         case .trainingCaptionTriggerHint: return "Chế độ chỉ trigger cần nhập trigger word (vd: sks_person)."
         case .trainingCaptionNoTunnelError: return "Chưa có đường hầm SSH để tạo caption."
+        case .highMemUnsupportedHint: return "GPU này dùng cấu hình RAM cố định trên Colab — tự động bỏ cờ --high-mem để tránh lỗi từ chối cấp phát."
+        case .gpuUnavailableRecoveryHint: return "L4/A100/H100 qua Colab CLI hay lỗi 503/412 do hết pool hoặc còn phiên cũ treo. Hãy dọn phiên tồn đọng hoặc hạ bậc GPU:"
+        case .gpuCleanAndRetryButton: return "Dọn phiên cũ & thử lại"
+        case .gpuFallbackButtonFormat: return "Hạ sang %@"
         }
     }
 
@@ -1465,6 +1473,10 @@ public enum AppStrings {
         case .trainingCaptionNonePending: return "Every image already has a .txt caption."
         case .trainingCaptionTriggerHint: return "Trigger-only mode needs a trigger word (e.g. sks_person)."
         case .trainingCaptionNoTunnelError: return "No SSH tunnel available for captioning."
+        case .highMemUnsupportedHint: return "This GPU uses a fixed RAM shape on Colab — omitting --high-mem to avoid allocation rejections."
+        case .gpuUnavailableRecoveryHint: return "High-tier GPUs via Colab CLI often hit 503/412 from scarce pools or orphaned sessions. Clean old sessions or step down:"
+        case .gpuCleanAndRetryButton: return "Clean & Retry"
+        case .gpuFallbackButtonFormat: return "Try %@"
         }
     }
 }

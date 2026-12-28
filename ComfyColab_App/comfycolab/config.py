@@ -87,17 +87,6 @@ PROTECTED_PACKAGES = {
     'sageattention', 'transformers', 'peft', 'diffusers', 'accelerate'
 }
 
-# Tiện ích mở rộng tệp media
-MEDIA_EXTENSIONS = {
-    '.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tiff',
-    '.mp4', '.mkv', '.mov', '.avi', '.webm', '.gif',
-    '.wav', '.mp3', '.flac', '.ogg', '.m4a', '.aac'
-}
-
-IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tiff'}
-VIDEO_EXTENSIONS = {'.mp4', '.mkv', '.mov', '.avi', '.webm', '.gif'}
-AUDIO_EXTENSIONS = {'.wav', '.mp3', '.flac', '.ogg', '.m4a', '.aac'}
-
 # Bảng ánh xạ thư mục tải mô hình
 FOLDER_ALIAS_MAP = {
     "checkpoint": "checkpoints",

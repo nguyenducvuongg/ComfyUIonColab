@@ -457,12 +457,14 @@ private final class MockAccountVault: ColabAccountVaulting, @unchecked Sendable 
     private var _restoreCalls: [String] = []
     private var _deleteCalls: [String] = []
     private let onRestoreToken: (@Sendable (String) -> Void)?
+    private let restoreSessionsError: (any Error)?
 
     init(
         initialTokens: Set<String> = [],
         initialStashedSessions: [String: String] = [:],
         activeSessionMarker: String? = nil,
-        onRestoreToken: (@Sendable (String) -> Void)? = nil
+        onRestoreToken: (@Sendable (String) -> Void)? = nil,
+        restoreSessionsError: (any Error)? = nil
     ) {
         self._tokens = Set(initialTokens.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
         var normalizedStash: [String: String] = [:]
@@ -472,6 +474,7 @@ private final class MockAccountVault: ColabAccountVaulting, @unchecked Sendable 
         self._stashedSessions = normalizedStash
         self._activeSessionMarker = activeSessionMarker
         self.onRestoreToken = onRestoreToken
+        self.restoreSessionsError = restoreSessionsError
     }
 
     var activeSessionMarker: String? {
@@ -534,6 +537,9 @@ private final class MockAccountVault: ColabAccountVaulting, @unchecked Sendable 
     }
 
     func restoreSessionsFile(forEmail email: String) throws {
+        if let restoreSessionsError {
+            throw restoreSessionsError
+        }
         let key = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         lock.lock()
         defer { lock.unlock() }
@@ -878,7 +884,7 @@ final class ColabOrchestratorTests: XCTestCase {
         )
 
         let sessionTask = Task { @MainActor in
-            await orchestrator.startSession(gpu: GPUConfig(gpuType: .l4, highMem: true))
+            await orchestrator.startSession(gpu: GPUConfig(gpuType: .a100, highMem: true))
         }
 
         // Wait for Colab OAuth prompt
@@ -920,7 +926,7 @@ final class ColabOrchestratorTests: XCTestCase {
             ]
         )
         XCTAssertEqual(recorder.spawnedCommands.count, 3)
-        XCTAssertEqual(recorder.spawnedCommands[0].arguments, ["new", "-s", "comfy-app", "--gpu", "L4", "--high-mem"])
+        XCTAssertEqual(recorder.spawnedCommands[0].arguments, ["new", "-s", "comfy-app", "--gpu", "A100", "--high-mem"])
         XCTAssertEqual(recorder.spawnedCommands[1].arguments, ["drivemount", "-s", "comfy-app"])
         XCTAssertTrue(recorder.spawnedCommands[2].arguments.contains("ProxyCommand=\(fixture.colabURL.path) ssh --proxy-mode -s comfy-app"))
     }
@@ -2903,6 +2909,189 @@ final class ColabOrchestratorTests: XCTestCase {
         await orchestrator.dismissStopVerification()
         let dismissed = await orchestrator.lastStopVerification
         XCTAssertNil(dismissed)
+    }
+
+    func testProvisioningFailureDiscoversOrphanedSessionsAndArmsForceStop() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let orphan = ColabSessionRecord(
+            id: "m-s-orphan503",
+            endpoint: "m-s-orphan503",
+            gpu: "A100",
+            status: "running",
+            source: .cli,
+            isOrphaned: true
+        )
+        let ptyFactory = MockTunnelFactory(spawnHandler: { id, _, _, handle in
+            if id == 1 {
+                handle.emitOutput("Backend returned HTTP 503\n")
+                handle.finish(exitCode: 1)
+            }
+        })
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: ptyFactory,
+            commandRunner: MockCommandRunner { _, _, _ in
+                PreFlightCommandResult(exitCode: 0, stdout: "", stderr: "")
+            },
+            sessionDiscovery: MockSessionDiscovery(sessions: [orphan]),
+            autoOpenBrowserOnReady: false
+        )
+
+        await orchestrator.startSession(gpu: GPUConfig(gpuType: .a100, highMem: true))
+
+        let state = await orchestrator.state
+        let existing = await orchestrator.existingSessions
+        let canForceStop = await orchestrator.canForceStopRemoteRuntime
+        XCTAssertEqual(state, .error(.gpuUnavailable(gpu: .a100, detail: "Backend returned HTTP 503")))
+        XCTAssertEqual(existing, [orphan])
+        XCTAssertTrue(canForceStop)
+    }
+
+    func testCleanupOrphanedSessionsAndRetryStopsAllThenProvisions() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        actor DynamicSessionDiscovery: SessionDiscovering {
+            private var responses: [[ColabSessionRecord]]
+
+            init(responses: [[ColabSessionRecord]]) {
+                self.responses = responses
+            }
+
+            func discoverSessions(colabBinaryURL: URL?) async throws -> [ColabSessionRecord] {
+                guard !responses.isEmpty else { return [] }
+                return responses.removeFirst()
+            }
+        }
+
+        let orphan = ColabSessionRecord(
+            id: "m-s-orphan99",
+            endpoint: "m-s-orphan99",
+            gpu: "L4",
+            status: "running",
+            source: .cli,
+            isOrphaned: true
+        )
+        let recorder = LockedRecorder()
+        let ptyFactory = MockTunnelFactory(recorder: recorder, spawnHandler: { id, _, _, handle in
+            if id == 1 || id == 2 {
+                handle.finish(exitCode: 0)
+            } else if id == 3 {
+                handle.emitOutput("[COMFYCOLAB_STAGE:READY]\n")
+            }
+        })
+        let commandRunner = MockCommandRunner { _, _, _ in
+            PreFlightCommandResult(exitCode: 0, stdout: "[colab] Stopped.", stderr: "")
+        }
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: ptyFactory,
+            commandRunner: commandRunner,
+            portProbe: MockPortProber(availablePorts: [8188]),
+            sessionDiscovery: DynamicSessionDiscovery(responses: [
+                [orphan],
+                [orphan],
+                [],
+            ]),
+            healthProbe: MockHealthProbe { _ in true },
+            readinessPollIntervalSeconds: 0.01,
+            autoOpenBrowserOnReady: false
+        )
+
+        await orchestrator.checkExistingSessions()
+        await orchestrator.cleanupOrphanedSessionsAndRetry(gpu: GPUConfig(gpuType: .l4, highMem: true), mode: .comfyUI)
+
+        let stopCommands = commandRunner.invocations.map(\.arguments)
+        XCTAssertTrue(stopCommands.contains(["stop", "--all"]))
+        XCTAssertTrue(stopCommands.contains(["stop", "-s", "m-s-orphan99"]))
+
+        XCTAssertEqual(recorder.spawnedCommands.first?.arguments, ["new", "-s", "comfy-app", "--gpu", "L4"])
+        let finalState = await orchestrator.state
+        XCTAssertEqual(finalState, .ready(localURL: URL(string: "http://127.0.0.1:8188")!))
+    }
+
+    func testSwitchToAccountRollsBackKeychainTokenWhenRestoreSessionsThrows() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let alice = SavedColabAccount(email: "alice@example.com", lastUsedAt: Date())
+        let bob = SavedColabAccount(email: "bob@example.com", lastUsedAt: Date().addingTimeInterval(-60))
+        let mockAuth = MockAuthService(
+            initialStatus: .signedIn(email: "alice@example.com", provider: "oauth2", expiresIn: "58m", usageSummary: nil)
+        )
+        let vault = MockAccountVault(
+            initialTokens: ["alice@example.com", "bob@example.com"],
+            initialStashedSessions: ["bob@example.com": "bob-session"],
+            activeSessionMarker: "alice-session",
+            onRestoreToken: { email in
+                mockAuth.setStatus(.signedIn(email: email, provider: "oauth2", expiresIn: "59m", usageSummary: nil))
+            },
+            restoreSessionsError: NSError(
+                domain: "ColabAccountVaultTest",
+                code: 19,
+                userInfo: [NSLocalizedDescriptionKey: "Simulated sessions restore failure"]
+            )
+        )
+        let store = InMemorySavedAccountStore(initialAccounts: [alice, bob])
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: MockTunnelFactory(),
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            sessionDiscovery: MockSessionDiscovery(sessions: []),
+            authService: mockAuth,
+            browserOpener: MockBrowserOpener(),
+            autoOpenBrowserOnReady: false,
+            accountVault: vault,
+            accountStore: store
+        )
+
+        await orchestrator.refreshAuthStatus()
+        await orchestrator.switchToAccount(bob)
+
+        let actionError = await orchestrator.accountActionError
+        let authStatus = await orchestrator.authStatus
+        XCTAssertEqual(actionError, "Simulated sessions restore failure")
+        XCTAssertEqual(vault.restoreCalls, ["bob@example.com", "alice@example.com"])
+        XCTAssertEqual(authStatus.email, "alice@example.com")
+        XCTAssertEqual(vault.activeSessionMarker, "alice-session")
+    }
+
+    func testAppendLogAssignsMonotonicLogEntryIDsAcrossTrimming() async throws {
+        let fixture = try makePreFlightFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.tmpDir) }
+
+        let orchestrator = await ColabOrchestrator(
+            preFlightService: fixture.preFlightService,
+            ptyRunner: MockTunnelFactory(),
+            commandRunner: MockCommandRunner { _, _, _ in PreFlightCommandResult(exitCode: 0) },
+            sessionDiscovery: MockSessionDiscovery(sessions: []),
+            authService: MockAuthService(),
+            browserOpener: MockBrowserOpener(),
+            autoOpenBrowserOnReady: false,
+            maxLogEntries: 100
+        )
+
+        let initialLines = (1...105).map { "line-\($0)" }.joined(separator: "\n")
+        await orchestrator.appendLog(initialLines)
+        await orchestrator.appendLog("line-106")
+
+        let logs = await orchestrator.logs
+        let entries = await orchestrator.logEntries
+        XCTAssertEqual(logs.count, 100)
+        XCTAssertEqual(entries.count, 100)
+        XCTAssertEqual(logs.first, "line-7")
+        XCTAssertEqual(logs.last, "line-106")
+        XCTAssertEqual(entries.map(\.id), Array(UInt64(7)...UInt64(106)))
+        XCTAssertEqual(entries.map(\.text), logs)
+
+        await orchestrator.clearLogs()
+        await orchestrator.appendLog("fresh-line")
+        let clearedEntries = await orchestrator.logEntries
+        XCTAssertEqual(clearedEntries, [ColabOrchestrator.LogEntry(id: 107, text: "fresh-line")])
     }
 
     private func waitUntil(timeoutSeconds: TimeInterval, predicate: @escaping @MainActor () async -> Bool) async -> Bool {

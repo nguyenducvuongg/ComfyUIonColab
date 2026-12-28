@@ -368,6 +368,141 @@ class TestAutoCaption(unittest.TestCase):
         self.assertEqual(payload["caption_status"]["state"], "idle")
         self.assertEqual(payload["training_status"]["state"], "idle")
 
+    def test_start_auto_caption_rejects_traversal_and_outside_symlink(self):
+        from comfycolab import captioning
+
+        outside_dir = os.path.join(self.tmp_root, "outside_caption")
+        os.makedirs(outside_dir, exist_ok=True)
+        for bad_rel in ("../../outside_caption", "/etc/passwd", "a/../outside_caption", "bad\x00rel"):
+            with self.assertRaises(captioning.CaptionJobError) as ctx:
+                captioning.start_auto_caption(
+                    {"dataset_rel_path": bad_rel, "model": "trigger", "trigger_word": "ohwx"},
+                    drive_data_dir=self.drive_dir,
+                    status_file=self.status_file,
+                    pid_file=self.pid_file,
+                    log_file=self.log_file,
+                    training_pid_file=self.training_pid_file,
+                )
+            self.assertEqual(ctx.exception.code, "invalid_dataset")
+
+        os.makedirs(os.path.join(self.drive_dir, "training", "datasets"), exist_ok=True)
+        os.symlink(outside_dir, os.path.join(self.drive_dir, "training", "datasets", "sym_cap"))
+        with self.assertRaises(captioning.CaptionJobError) as ctx_sym:
+            captioning.start_auto_caption(
+                {"dataset_rel_path": "training/datasets/sym_cap", "model": "trigger", "trigger_word": "ohwx"},
+                drive_data_dir=self.drive_dir,
+                status_file=self.status_file,
+                pid_file=self.pid_file,
+                log_file=self.log_file,
+                training_pid_file=self.training_pid_file,
+            )
+        self.assertEqual(ctx_sym.exception.code, "invalid_dataset")
+
+    def test_start_auto_caption_writes_pid_in_parent_and_blocks_race(self):
+        import subprocess
+        import sys
+        from unittest.mock import MagicMock
+        from comfycolab import captioning
+
+        ds_dir = os.path.join(self.drive_dir, self.dataset_rel)
+        os.makedirs(ds_dir, exist_ok=True)
+        with open(os.path.join(ds_dir, "a.png"), "wb") as f:
+            f.write(b"png")
+
+        sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1.0)"])
+        try:
+            with patch("comfycolab.captioning.subprocess.Popen", return_value=MagicMock(pid=sleeper.pid)):
+                res = captioning.start_auto_caption(
+                    {"dataset_rel_path": self.dataset_rel, "model": "trigger", "trigger_word": "ohwx"},
+                    drive_data_dir=self.drive_dir,
+                    status_file=self.status_file,
+                    pid_file=self.pid_file,
+                    log_file=self.log_file,
+                    training_pid_file=self.training_pid_file,
+                )
+            self.assertEqual(res["pid"], sleeper.pid)
+            self.assertTrue(os.path.isfile(self.pid_file))
+            with open(self.pid_file, "r", encoding="utf-8") as f:
+                self.assertEqual(int(f.read().strip()), sleeper.pid)
+
+            with self.assertRaises(captioning.CaptionJobError) as ctx:
+                captioning.start_auto_caption(
+                    {"dataset_rel_path": self.dataset_rel, "model": "trigger", "trigger_word": "ohwx"},
+                    drive_data_dir=self.drive_dir,
+                    status_file=self.status_file,
+                    pid_file=self.pid_file,
+                    log_file=self.log_file,
+                    training_pid_file=self.training_pid_file,
+                )
+            self.assertEqual(ctx.exception.code, "caption_already_running")
+        finally:
+            sleeper.kill()
+            sleeper.wait(timeout=2)
+
+    def test_florence_worker_loads_dependencies_before_importing_pil_and_keeps_partial_error(self):
+        import sys
+        import types
+        from comfycolab import captioning
+
+        ds_dir = os.path.join(self.drive_dir, self.dataset_rel)
+        os.makedirs(ds_dir, exist_ok=True)
+        for name in ("good.png", "bad.png"):
+            with open(os.path.join(ds_dir, name), "wb") as f:
+                f.write(b"png")
+
+        def fake_load():
+            fake_pil = types.ModuleType("PIL")
+
+            class _FakeCtx:
+                def __init__(self, path):
+                    self.path = path
+                def __enter__(self):
+                    if self.path.endswith("bad.png"):
+                        raise OSError("corrupt image")
+                    return self
+                def __exit__(self, *args):
+                    return False
+                def convert(self, mode):
+                    return self
+
+            fake_image_mod = types.ModuleType("PIL.Image")
+            fake_image_mod.open = lambda path: _FakeCtx(path)
+            fake_pil.Image = fake_image_mod
+            sys.modules["PIL"] = fake_pil
+            sys.modules["PIL.Image"] = fake_image_mod
+            return ("proc", "model", None, "cpu", None)
+
+        orig_pil = sys.modules.pop("PIL", None)
+        orig_pil_img = sys.modules.pop("PIL.Image", None)
+        try:
+            with patch("comfycolab.captioning._load_florence2", side_effect=fake_load), \
+                 patch("comfycolab.captioning._florence_caption", return_value="detailed subject"):
+                rc = captioning.run_caption_worker(
+                    dataset_dir=ds_dir,
+                    dataset_rel_path=self.dataset_rel,
+                    model="florence2",
+                    trigger_word="sks",
+                    status_file=self.status_file,
+                    pid_file=self.pid_file,
+                )
+        finally:
+            if orig_pil is not None:
+                sys.modules["PIL"] = orig_pil
+            else:
+                sys.modules.pop("PIL", None)
+            if orig_pil_img is not None:
+                sys.modules["PIL.Image"] = orig_pil_img
+            else:
+                sys.modules.pop("PIL.Image", None)
+
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(self.pid_file))
+        st = captioning.read_caption_status(self.status_file)
+        self.assertEqual(st["state"], "completed")
+        self.assertEqual(st["done"], 1)
+        self.assertEqual(st["failed"], 1)
+        self.assertIn("bad.png", st["error"] or "")
+
 
 if __name__ == "__main__":
     unittest.main()

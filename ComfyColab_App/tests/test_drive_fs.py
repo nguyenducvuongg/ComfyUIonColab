@@ -168,6 +168,43 @@ class TestDriveFS(unittest.TestCase):
         self.assertEqual(rc_err, 1)
         self.assertIn("error", json.loads(err_buf.getvalue()))
 
+    def test_symlink_to_protected_dir_does_not_wipe_or_move_target(self):
+        from comfycolab import drive_fs
+
+        protected_file = os.path.join(self.drive_dir, "models", "loras", "keep.safetensors")
+        with open(protected_file, "wb") as f:
+            f.write(b"lora-weights")
+
+        os.symlink(os.path.join(self.drive_dir, "models", "loras"), os.path.join(self.drive_dir, "link_loras"))
+
+        res_rename = drive_fs.rename_entry(self.drive_dir, "link_loras", "link_loras_renamed")
+        self.assertEqual(res_rename["to"], "link_loras_renamed")
+        self.assertTrue(os.path.islink(os.path.join(self.drive_dir, "link_loras_renamed")))
+        self.assertTrue(os.path.isdir(os.path.join(self.drive_dir, "models", "loras")))
+
+        os.makedirs(os.path.join(self.drive_dir, "staging"), exist_ok=True)
+        drive_fs.move_entry(self.drive_dir, "link_loras_renamed", "staging")
+        self.assertTrue(os.path.islink(os.path.join(self.drive_dir, "staging", "link_loras_renamed")))
+        self.assertTrue(os.path.isdir(os.path.join(self.drive_dir, "models", "loras")))
+
+        drive_fs.delete_entry(self.drive_dir, "staging/link_loras_renamed")
+        self.assertFalse(os.path.lexists(os.path.join(self.drive_dir, "staging", "link_loras_renamed")))
+        self.assertTrue(os.path.isfile(protected_file))
+
+    def test_receive_tar_rejects_preexisting_symlink_escape(self):
+        from comfycolab import drive_fs
+
+        os.symlink(self.outside_dir, os.path.join(self.drive_dir, "escape_dir"))
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tf:
+            payload = b"pwned"
+            ti = tarfile.TarInfo(name="escape_dir/pwned.txt")
+            ti.size = len(payload)
+            tf.addfile(ti, io.BytesIO(payload))
+        with self.assertRaises(drive_fs.DriveFSError):
+            drive_fs.receive_tar_stream(self.drive_dir, "", io.BytesIO(buf.getvalue()))
+        self.assertFalse(os.path.exists(os.path.join(self.outside_dir, "pwned.txt")))
+
 
 if __name__ == "__main__":
     unittest.main()

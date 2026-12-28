@@ -201,17 +201,32 @@ struct TrainingManualForm: View {
             }
         }
         .flxCardStyle(FLXComfyCardStyle(tint: LiquidGlassPalette.indigoAccent, padding: 16))
+        .onChange(of: report) { _, newReport in
+            draft.updateReport(newReport)
+        }
     }
 
     private var familyBinding: Binding<LoRAModelFamily> {
         Binding(
             get: { draft.modelFamily },
             set: { nextFamily in
+                let previousModality = draft.modelFamily.modality
                 draft.modelFamily = nextFamily
                 draft.engine = nextFamily.recommendedEngine
                 let allowed = LoRATrainingObjective.compatibleObjectives(for: nextFamily.modality)
                 if !allowed.contains(draft.objective) {
                     draft.objective = LoRATrainingObjective.defaultObjective(for: nextFamily.modality)
+                }
+                if nextFamily.modality != previousModality {
+                    let trimmedRes = draft.resolutionOrFrames.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let defaults: Set<String> = [
+                        TrainingJobDraft.defaultResolutionOrFrames(for: .image),
+                        TrainingJobDraft.defaultResolutionOrFrames(for: .video),
+                        TrainingJobDraft.defaultResolutionOrFrames(for: .audioMusic),
+                    ]
+                    if trimmedRes.isEmpty || defaults.contains(trimmedRes) {
+                        draft.resolutionOrFrames = TrainingJobDraft.defaultResolutionOrFrames(for: nextFamily.modality)
+                    }
                 }
             }
         )

@@ -70,7 +70,40 @@ final class ModelsAndStateTests: XCTestCase {
 
         let config = GPUConfig(gpuType: .a100, highMem: true)
         XCTAssertEqual(config.newCommandArguments(sessionName: "comfy-app"), ["new", "-s", "comfy-app", "--gpu", "A100", "--high-mem"])
+        XCTAssertTrue(config.effectiveHighMem)
         XCTAssertEqual(GPUType.allCases.map(\.rawValue), ["T4", "L4", "G4", "A100", "H100"])
+
+        // Single-shape GPUs omit `--high-mem` and do not inflate CU estimates when highMem is toggled.
+        XCTAssertTrue(GPUType.t4.supportsHighMem)
+        XCTAssertTrue(GPUType.a100.supportsHighMem)
+        XCTAssertFalse(GPUType.l4.supportsHighMem)
+        XCTAssertFalse(GPUType.g4.supportsHighMem)
+        XCTAssertFalse(GPUType.h100.supportsHighMem)
+
+        XCTAssertEqual(GPUType.h100.fallbackGPU, .a100)
+        XCTAssertEqual(GPUType.a100.fallbackGPU, .l4)
+        XCTAssertEqual(GPUType.l4.fallbackGPU, .t4)
+        XCTAssertEqual(GPUType.g4.fallbackGPU, .t4)
+        XCTAssertNil(GPUType.t4.fallbackGPU)
+
+        let l4HighMem = GPUConfig(gpuType: .l4, highMem: true)
+        XCTAssertFalse(l4HighMem.effectiveHighMem)
+        XCTAssertEqual(l4HighMem.newCommandArguments(sessionName: "comfy-app"), ["new", "-s", "comfy-app", "--gpu", "L4"])
+
+        let h100HighMem = GPUConfig(gpuType: .h100, highMem: true)
+        XCTAssertFalse(h100HighMem.effectiveHighMem)
+        XCTAssertEqual(h100HighMem.newCommandArguments(sessionName: "comfy-app"), ["new", "-s", "comfy-app", "--gpu", "H100"])
+
+        XCTAssertEqual(
+            GPUType.l4.estimatedComputeUnitsPerHour(highMem: true),
+            GPUType.l4.estimatedComputeUnitsPerHour(highMem: false),
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            GPUType.h100.estimatedComputeUnitsPerHour(highMem: true),
+            GPUType.h100.estimatedComputeUnitsPerHour(highMem: false),
+            accuracy: 0.0001
+        )
 
         XCTAssertEqual(BootstrapStage.REPO_SYNC.progress, 0.10, accuracy: 0.001)
         XCTAssertEqual(BootstrapStage.DRIVE_CHECK.progress, 0.20, accuracy: 0.001)

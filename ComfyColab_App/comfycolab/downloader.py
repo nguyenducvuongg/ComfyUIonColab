@@ -14,23 +14,60 @@ import time
 import shutil
 import subprocess
 import posixpath
+import tempfile
 from urllib.parse import urlparse, parse_qs, urlunparse, urlencode, unquote
 from urllib.request import Request, urlopen
-try:
-    import ipywidgets as widgets
-    from IPython.display import display, clear_output
-    HAS_WIDGETS = True
-except ImportError:
-    HAS_WIDGETS = False
-    widgets = None
-    display = None
-    clear_output = None
 from .config import (
     DEFAULT_DRIVE_DATA_DIR,
     FOLDER_ALIAS_MAP,
     load_model_subfolders
 )
 from .environment import get_colab_secret
+
+def _is_host_in_domain(url, domain):
+    """Khớp hostname chính xác (hoặc subdomain) thay vì tìm chuỗi con trên toàn URL."""
+    host = (urlparse(url).hostname or "").strip().lower()
+    target = domain.strip().lower()
+    return bool(host) and (host == target or host.endswith("." + target))
+
+
+def _sanitize_remote_filename(raw_name):
+    cleaned = str(raw_name or "").strip()
+    if not cleaned or "\x00" in cleaned or "\n" in cleaned or "\r" in cleaned:
+        return ""
+    base = posixpath.basename(cleaned.replace("\\", "/")).strip()
+    if not base or base in (".", ".."):
+        return ""
+    return base
+
+
+def _is_safe_custom_filename(name):
+    if not name:
+        return True
+    if "\x00" in name or "\n" in name or "\r" in name or "/" in name or "\\" in name:
+        return False
+    return name not in (".", "..")
+
+
+def _resolve_safe_model_dir(base_dir, raw_folder, normalized_folder):
+    raw_str = str(raw_folder or "").strip()
+    if "\x00" in raw_str or "\n" in raw_str or "\r" in raw_str:
+        return None
+    if raw_str.startswith(("/", "\\")):
+        return None
+    raw_parts = [p for p in raw_str.strip("[]").replace("\\", "/").split("/") if p]
+    if any(p == ".." for p in raw_parts):
+        return None
+    norm = str(normalized_folder or "").replace("\\", "/").strip("/")
+    if not norm or any(p == ".." for p in norm.split("/")):
+        return None
+
+    models_root = os.path.realpath(os.path.join(base_dir, "models"))
+    target_real = os.path.realpath(os.path.join(models_root, *norm.split("/")))
+    if os.path.commonpath([models_root, target_real]) != models_root or target_real == models_root:
+        return None
+    return target_real
+
 
 def redact_url_tokens(url):
     """Che giấu token/api key nhạy cảm trong query string trước khi in log."""
@@ -106,11 +143,21 @@ def load_or_save_tokens(base_dir=DEFAULT_DRIVE_DATA_DIR, civitai_key="", hf_toke
     if hf_token.strip():
         saved_tokens["hf"] = hf_token.strip()
 
-    try:
-        with open(token_file, "w", encoding="utf-8") as f:
-            json.dump(saved_tokens, f)
-    except Exception:
-        pass
+    if civitai_key.strip() or hf_token.strip():
+        try:
+            token_dir = os.path.dirname(token_file)
+            os.makedirs(token_dir, exist_ok=True)
+            fd, tmp_path = tempfile.mkstemp(prefix=".tokens_", dir=token_dir)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(saved_tokens, f)
+                os.replace(tmp_path, token_file)
+            except Exception:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+                raise
+        except Exception:
+            pass
 
     active_civitai = (
         civitai_key.strip()
@@ -129,7 +176,7 @@ def load_or_save_tokens(base_dir=DEFAULT_DRIVE_DATA_DIR, civitai_key="", hf_toke
 def _resolve_remote_filename(url, hf_token=""):
     """Thử lấy tên file từ header Content-Disposition hoặc redirect URL khi chưa biết tên file."""
     headers = {"User-Agent": "Mozilla/5.0"}
-    if hf_token and "huggingface.co" in url:
+    if hf_token and _is_host_in_domain(url, "huggingface.co"):
         headers["Authorization"] = f"Bearer {hf_token}"
     try:
         req = Request(url, method="HEAD", headers=headers)
@@ -137,11 +184,15 @@ def _resolve_remote_filename(url, hf_token=""):
             cd = resp.headers.get("Content-Disposition", "")
             match = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";\r\n]+)"?', cd, re.IGNORECASE)
             if match:
-                return unquote(match.group(1).strip())
+                sanitized = _sanitize_remote_filename(unquote(match.group(1).strip()))
+                if sanitized:
+                    return sanitized
             final_path = urlparse(resp.geturl().split("?")[0]).path
             base = posixpath.basename(final_path)
             if "." in base:
-                return unquote(base)
+                sanitized = _sanitize_remote_filename(unquote(base))
+                if sanitized:
+                    return sanitized
     except Exception:
         pass
     return ""
@@ -163,16 +214,24 @@ def download_model_file(
         return False
 
     custom_name = custom_name.strip()
+    if not _is_safe_custom_filename(custom_name):
+        print(f"❌ Tên tệp không hợp lệ (chặn path traversal): {custom_name}")
+        return False
+
+    raw_folder = folder_type
     folder_type = normalize_folder_name(folder_type)
-    target_dir = os.path.join(base_dir, "models", folder_type)
+    target_dir = _resolve_safe_model_dir(base_dir, raw_folder, folder_type)
+    if target_dir is None:
+        print(f"❌ Thư mục model không hợp lệ (chặn path traversal): {raw_folder}")
+        return False
     os.makedirs(target_dir, exist_ok=True)
 
     # Chuyển đổi link blob của HuggingFace sang link direct download (resolve)
-    if "huggingface.co" in url and "/blob/main/" in url:
+    if _is_host_in_domain(url, "huggingface.co") and "/blob/main/" in url:
         url = url.replace("/blob/main/", "/resolve/main/")
 
-    # Tự động gán Civitai API Key nếu là link civitai.com
-    if "civitai.com/api/download/models" in url and civitai_key:
+    # Tự động gán Civitai API Key chỉ khi URL trỏ tới đúng host civitai.com
+    if _is_host_in_domain(url, "civitai.com") and urlparse(url).path.startswith("/api/download/models") and civitai_key:
         parsed_url = urlparse(url)
         query_params = parse_qs(parsed_url.query)
         query_params['token'] = [civitai_key]
@@ -184,8 +243,8 @@ def download_model_file(
         basename = posixpath.basename(parsed_path)
         valid_exts = ["safetensors", "ckpt", "pt", "pth", "bin", "onnx", "yaml", "json", "gguf"]
         if "." in basename and basename.split(".")[-1].lower() in valid_exts:
-            custom_name = unquote(basename)
-        elif "civitai.com" in url or "huggingface.co" in url:
+            custom_name = _sanitize_remote_filename(unquote(basename))
+        elif _is_host_in_domain(url, "civitai.com") or _is_host_in_domain(url, "huggingface.co"):
             resolved_name = _resolve_remote_filename(url, hf_token=hf_token)
             if resolved_name:
                 custom_name = resolved_name
@@ -199,7 +258,7 @@ def download_model_file(
             return True
 
     # Cấu hình lệnh aria2c tối ưu cho Google Drive
-    if "huggingface.co" in url:
+    if _is_host_in_domain(url, "huggingface.co"):
         aria2_cmd = [
             "aria2c", "--console-log-level=error", "--summary-interval=1",
             "--file-allocation=none", "-c", "-x", "4", "-s", "4", "-k", "10M",

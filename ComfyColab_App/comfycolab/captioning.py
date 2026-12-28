@@ -263,6 +263,25 @@ def start_auto_caption(
             close_fds=True,
         )
 
+    if pid_file:
+        _atomic_write_text(pid_file, f"{proc.pid}\n")
+    write_caption_status(
+        status_file,
+        {
+            "state": "running",
+            "model": model,
+            "dataset_rel_path": rel_ds,
+            "total": len(pending),
+            "done": 0,
+            "skipped": skipped,
+            "failed": 0,
+            "current": None,
+            "error": None,
+            "pid": int(proc.pid),
+            "started_at": time.time(),
+        },
+    )
+
     return {
         "ok": True,
         "pid": int(proc.pid),
@@ -367,83 +386,86 @@ def run_caption_worker(
     pid_file=DEFAULT_CAPTION_PID_FILE,
 ):
     """Vòng lặp worker: caption từng ảnh, ghi .txt và cập nhật status file."""
+    my_pid = os.getpid()
     if pid_file:
-        pid_dir = os.path.dirname(os.path.abspath(pid_file))
-        if pid_dir:
-            os.makedirs(pid_dir, exist_ok=True)
-        with open(pid_file, "w", encoding="utf-8") as f:
-            f.write(f"{os.getpid()}\n")
+        _atomic_write_text(pid_file, f"{my_pid}\n")
 
-    pending, skipped = pending_images(dataset_dir, overwrite=overwrite)
-    total = len(pending)
-    base_status = {
-        "state": "running",
-        "model": model,
-        "dataset_rel_path": dataset_rel_path,
-        "total": total,
-        "done": 0,
-        "skipped": skipped,
-        "failed": 0,
-        "current": None,
-        "error": None,
-        "pid": os.getpid(),
-        "started_at": time.time(),
-    }
-    write_caption_status(status_file, base_status)
+    try:
+        pending, skipped = pending_images(dataset_dir, overwrite=overwrite)
+        total = len(pending)
+        base_status = {
+            "state": "running",
+            "model": model,
+            "dataset_rel_path": dataset_rel_path,
+            "total": total,
+            "done": 0,
+            "skipped": skipped,
+            "failed": 0,
+            "current": None,
+            "error": None,
+            "pid": my_pid,
+            "started_at": time.time(),
+        }
+        write_caption_status(status_file, base_status)
 
-    captioner = None
-    if model == "florence2":
-        try:
-            from PIL import Image
+        captioner = None
+        if model == "florence2":
+            try:
+                captioner = _load_florence2()
+                from PIL import Image
+            except Exception as exc:
+                write_caption_status(
+                    status_file,
+                    {**base_status, "state": "failed", "error": str(exc).strip() or "Không nạp được Florence-2."},
+                )
+                return 1
+        else:
+            Image = None
 
-            captioner = _load_florence2()
-        except Exception as exc:
-            write_caption_status(
-                status_file,
-                {**base_status, "state": "failed", "error": str(exc).strip() or "Không nạp được Florence-2."},
-            )
-            return 1
-    else:
-        Image = None
+        done = 0
+        failed = 0
+        last_error = None
+        for name in pending:
+            stem, _ = os.path.splitext(name)
+            status = {**base_status, "done": done, "failed": failed, "current": name, "error": last_error}
+            write_caption_status(status_file, status)
+            try:
+                if model == "trigger":
+                    description = ""
+                else:
+                    with Image.open(os.path.join(dataset_dir, name)) as img:
+                        description = _florence_caption(img.convert("RGB"), captioner)
+                text = _compose_caption(description, trigger_word, model)
+                if not text:
+                    raise RuntimeError("Caption rỗng")
+                _atomic_write_text(os.path.join(dataset_dir, stem + ".txt"), text + "\n")
+                done += 1
+            except Exception as exc:
+                failed += 1
+                last_error = f"{name}: {str(exc).strip() or exc.__class__.__name__}"
 
-    done = 0
-    failed = 0
-    last_error = None
-    for name in pending:
-        stem, _ = os.path.splitext(name)
-        status = {**base_status, "done": done, "failed": failed, "current": name, "error": last_error}
-        write_caption_status(status_file, status)
-        try:
-            if model == "trigger":
-                description = ""
-            else:
-                with Image.open(os.path.join(dataset_dir, name)) as img:
-                    description = _florence_caption(img.convert("RGB"), captioner)
-            text = _compose_caption(description, trigger_word, model)
-            if not text:
-                raise RuntimeError("Caption rỗng")
-            _atomic_write_text(os.path.join(dataset_dir, stem + ".txt"), text + "\n")
-            done += 1
-        except Exception as exc:
-            failed += 1
-            last_error = f"{name}: {str(exc).strip() or exc.__class__.__name__}"
-
-    final_state = "completed" if done > 0 or failed == 0 else "failed"
-    disposition = {
-        "state": final_state,
-        "model": model,
-        "dataset_rel_path": dataset_rel_path,
-        "total": total,
-        "done": done,
-        "skipped": skipped,
-        "failed": failed,
-        "current": None,
-        "error": None if final_state == "completed" else (last_error or "Không tạo được caption."),
-        "pid": os.getpid(),
-        "finished_at": time.time(),
-    }
-    write_caption_status(status_file, disposition)
-    return 0 if final_state == "completed" else 1
+        final_state = "completed" if done > 0 or failed == 0 else "failed"
+        disposition = {
+            "state": final_state,
+            "model": model,
+            "dataset_rel_path": dataset_rel_path,
+            "total": total,
+            "done": done,
+            "skipped": skipped,
+            "failed": failed,
+            "current": None,
+            "error": last_error if failed > 0 else (None if final_state == "completed" else "Không tạo được caption."),
+            "pid": my_pid,
+            "finished_at": time.time(),
+        }
+        write_caption_status(status_file, disposition)
+        return 0 if final_state == "completed" else 1
+    finally:
+        if pid_file and _read_pid(pid_file) == my_pid:
+            try:
+                os.remove(pid_file)
+            except OSError:
+                pass
 
 
 def main(argv=None):

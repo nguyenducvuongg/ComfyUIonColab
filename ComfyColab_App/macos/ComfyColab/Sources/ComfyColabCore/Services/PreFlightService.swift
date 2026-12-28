@@ -1,4 +1,9 @@
+import Darwin
 import Foundation
+
+enum CommandTimeoutError: Error, Equatable, Sendable {
+    case timedOut(TimeInterval)
+}
 
 /// Snapshot of local macOS prerequisites required before launching a Colab session.
 public struct PreFlightReport: Equatable, Sendable {
@@ -45,6 +50,67 @@ public protocol PreFlightCommandRunning: Sendable {
         arguments: [String],
         environment: [String: String]?
     ) throws -> PreFlightCommandResult
+
+    func run(
+        executableURL: URL,
+        arguments: [String],
+        environment: [String: String]?,
+        timeoutSeconds: TimeInterval?
+    ) throws -> PreFlightCommandResult
+}
+
+public extension PreFlightCommandRunning {
+    func run(
+        executableURL: URL,
+        arguments: [String],
+        environment: [String: String]?,
+        timeoutSeconds: TimeInterval?
+    ) throws -> PreFlightCommandResult {
+        try run(executableURL: executableURL, arguments: arguments, environment: environment)
+    }
+}
+
+private final class LockedTimeoutState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _didTimeout = false
+    private var _completed = false
+    private var workItems: [DispatchWorkItem] = []
+
+    var didTimeout: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _didTimeout
+    }
+
+    func markTimedOut() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !_completed else { return false }
+        _didTimeout = true
+        return true
+    }
+
+    func appendWorkItem(_ item: DispatchWorkItem) {
+        lock.lock()
+        if _completed {
+            lock.unlock()
+            item.cancel()
+            return
+        }
+        workItems.append(item)
+        lock.unlock()
+    }
+
+    func cancelAll() {
+        lock.lock()
+        _completed = true
+        let items = workItems
+        workItems.removeAll()
+        lock.unlock()
+        for item in items {
+            item.cancel()
+        }
+    }
 }
 
 private final class AsyncPipeReader: @unchecked Sendable {
@@ -132,12 +198,30 @@ public enum ProcessEnvironmentBuilder {
 }
 
 public struct SystemPreFlightCommandRunner: PreFlightCommandRunning, Sendable {
-    public init() {}
+    public let sigkillGraceSeconds: TimeInterval
+
+    public init(sigkillGraceSeconds: TimeInterval = 1.5) {
+        self.sigkillGraceSeconds = max(0.05, sigkillGraceSeconds)
+    }
 
     public func run(
         executableURL: URL,
         arguments: [String],
         environment: [String: String]?
+    ) throws -> PreFlightCommandResult {
+        try run(
+            executableURL: executableURL,
+            arguments: arguments,
+            environment: environment,
+            timeoutSeconds: nil
+        )
+    }
+
+    public func run(
+        executableURL: URL,
+        arguments: [String],
+        environment: [String: String]?,
+        timeoutSeconds: TimeInterval?
     ) throws -> PreFlightCommandResult {
         let process = Process()
         process.executableURL = executableURL
@@ -156,6 +240,30 @@ public struct SystemPreFlightCommandRunner: PreFlightCommandRunning, Sendable {
 
         try process.run()
 
+        let timeoutState = LockedTimeoutState()
+        let grace = sigkillGraceSeconds
+        if let timeoutSeconds, timeoutSeconds > 0 {
+            let timeoutItem = DispatchWorkItem {
+                guard timeoutState.markTimedOut() else { return }
+                if process.isRunning {
+                    process.terminate()
+                }
+                let pid = process.processIdentifier
+                // Never signal -pid here because Foundation.Process shares the caller's process group.
+                if pid > 0 && process.isRunning {
+                    let killItem = DispatchWorkItem {
+                        if process.isRunning {
+                            _ = Darwin.kill(pid, SIGKILL)
+                        }
+                    }
+                    timeoutState.appendWorkItem(killItem)
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + grace, execute: killItem)
+                }
+            }
+            timeoutState.appendWorkItem(timeoutItem)
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeoutSeconds, execute: timeoutItem)
+        }
+
         // Drain stdout and stderr concurrently to avoid pipe buffer deadlocks before waitUntilExit.
         let group = DispatchGroup()
 
@@ -172,6 +280,13 @@ public struct SystemPreFlightCommandRunner: PreFlightCommandRunning, Sendable {
         }
 
         process.waitUntilExit()
+        timeoutState.cancelAll()
+
+        if let timeoutSeconds, timeoutSeconds > 0, timeoutState.didTimeout {
+            _ = group.wait(timeout: .now() + 0.25)
+            throw CommandTimeoutError.timedOut(timeoutSeconds)
+        }
+
         group.wait()
 
         let stdout = String(data: stdoutReader.snapshot(), encoding: .utf8) ?? ""
@@ -372,6 +487,14 @@ public final class PreFlightService: Sendable {
         } catch {
             throw AppError.sshKeyGenerationFailed(detail: error.localizedDescription)
         }
+    }
+
+    /// Runs `ensureEd25519Key()` off the main actor so `ssh-keygen` never blocks UI responsiveness.
+    @discardableResult
+    public func ensureEd25519KeyAsync() async throws -> URL {
+        try await Task.detached(priority: .userInitiated) { [self] in
+            try self.ensureEd25519Key()
+        }.value
     }
 
     /// Sets `"enable_update_check": false` in `colab-cli/settings.json` while preserving all existing keys.

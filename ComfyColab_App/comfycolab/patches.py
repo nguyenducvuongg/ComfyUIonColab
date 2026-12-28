@@ -141,26 +141,58 @@ _orig_get_annotated_filepath = get_annotated_filepath
 def _universal_get_annotated_filepath(name, default_dir=None):
     if not name:
         return ""
-    res = _orig_get_annotated_filepath(name, default_dir)
-    if os.path.isfile(res):
-        return res
-    clean_name = name
+    in_d = get_input_directory()
+    out_d = get_output_directory()
+    allowed_roots = [os.path.realpath(d) for d in (in_d, out_d, default_dir) if d]
+    clean_name = str(name)
     for suffix in (" [input]", " [output]", " [temp]"):
         if clean_name.endswith(suffix):
             clean_name = clean_name[:-len(suffix)].strip()
             break
+    norm_parts = clean_name.replace("\\\\", "/").split("/")
+    if "\\x00" in clean_name or os.path.isabs(clean_name) or ".." in norm_parts:
+        raise ValueError(f"Invalid annotated filepath: {name}")
+    res = _orig_get_annotated_filepath(name, default_dir)
+    if res:
+        res_real = os.path.realpath(res)
+        for root_real in allowed_roots:
+            try:
+                if os.path.commonpath([root_real, res_real]) == root_real:
+                    if os.path.isfile(res):
+                        return res
+                    break
+            except ValueError:
+                pass
     base_name = os.path.basename(clean_name)
-    in_d = get_input_directory()
-    out_d = get_output_directory()
     for bdir in [in_d, out_d, default_dir]:
         if bdir and os.path.exists(bdir):
+            bdir_real = os.path.realpath(bdir)
             cand = os.path.join(bdir, clean_name)
-            if os.path.isfile(cand):
-                return cand
-            for root, _, files in os.walk(bdir, followlinks=True):
+            cand_real = os.path.realpath(cand)
+            try:
+                if os.path.commonpath([bdir_real, cand_real]) == bdir_real and os.path.isfile(cand_real):
+                    return cand
+            except ValueError:
+                pass
+            for root, _, files in os.walk(bdir_real, followlinks=False):
                 if base_name in files:
-                    return os.path.join(root, base_name)
-    return res
+                    found_path = os.path.join(root, base_name)
+                    found_real = os.path.realpath(found_path)
+                    try:
+                        if os.path.commonpath([bdir_real, found_real]) == bdir_real and os.path.isfile(found_real):
+                            rel_found = os.path.relpath(found_real, bdir_real)
+                            return os.path.join(bdir, rel_found)
+                    except ValueError:
+                        pass
+    if res:
+        res_real = os.path.realpath(res)
+        for root_real in allowed_roots:
+            try:
+                if os.path.commonpath([root_real, res_real]) == root_real:
+                    return res
+            except ValueError:
+                pass
+    raise ValueError(f"Annotated filepath outside allowed directories: {name}")
 get_annotated_filepath = _universal_get_annotated_filepath
 # _universal_multimedia_master_hook
 '''

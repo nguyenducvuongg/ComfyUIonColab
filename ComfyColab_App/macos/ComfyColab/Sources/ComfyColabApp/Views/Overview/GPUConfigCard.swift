@@ -57,6 +57,9 @@ struct GPUConfigCard: View {
                         let estRate = gpu.estimatedComputeUnitsPerHour(highMem: selectedConfig.highMem)
                         Button {
                             selectedConfig.gpuType = gpu
+                            if !gpu.supportsHighMem {
+                                selectedConfig.highMem = false
+                            }
                         } label: {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack {
@@ -105,7 +108,14 @@ struct GPUConfigCard: View {
                     AppStrings.text(.highMemToggle, language: language),
                     isOn: $selectedConfig.highMem
                 )
-                .disabled(isSessionBusy)
+                .disabled(isSessionBusy || !selectedConfig.gpuType.supportsHighMem)
+
+                if !selectedConfig.gpuType.supportsHighMem {
+                    Text(AppStrings.text(.highMemUnsupportedHint, language: language))
+                        .font(.system(size: 11))
+                        .foregroundStyle(LiquidGlassPalette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 Spacer(minLength: 0)
             }

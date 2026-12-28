@@ -68,7 +68,7 @@ Chế độ mặc định **`Tailscale`** dùng `tailscaled` + `tailscale serve`
 
 *(Tùy chọn nâng cao)* Nếu bạn muốn dùng địa chỉ `http://127.0.0.1:8188`, VS Code / Antigravity Remote-SSH, hoặc kéo thêm bản sao từ `output/` về ổ cứng máy cá nhân:
 ```bash
-cd comfyColab_Notebook
+cd ComfyColab_App
 python3 scripts/local_connect.py
 # Hoặc kéo thêm output về máy (mặc định tắt):
 python3 scripts/local_connect.py --sync-output ~/ComfyUI_Outputs
@@ -108,10 +108,10 @@ ComfyUI_Data/
 2. Run **Step 1** to mount Google Drive, install dependencies with `uv`, and restore custom nodes (`.tar.zst` / `.zip`).
 3. Run **Step 2** and choose:
    - **`Colab-Proxy`** for instant browser access inside your Google session.
-   - **`SSH-Tailscale`** to tunnel ComfyUI directly to `http://127.0.0.1:8188` on your personal machine (`cd comfyColab_Notebook && python3 scripts/local_connect.py`), with persistent Google Drive storage for models, inputs, outputs, and workflows.
+   - **`SSH-Tailscale`** to tunnel ComfyUI directly to `http://127.0.0.1:8188` on your personal machine (`cd ComfyColab_App && python3 scripts/local_connect.py`), with persistent Google Drive storage for models, inputs, outputs, and workflows.
       - **`Cloudflare`** for a temporary public tunnel URL.
 - **Always-Latest + Fast Manifest Diff:** Tracks latest upstream commits across ComfyUI Core, `ComfyUI-Pixaroma`, optional `ComfyReel` (`Install_ComfyReel`, overridable via `COMFYCOLAB_COMFYREEL_COMMIT`), default custom nodes, and user-installed custom nodes using lightweight `git ls-remote` checks against `custom_nodes_manifest.json` and SHA-256 `requirements.txt` caching.
-- **Verification:** Run `cd comfyColab_Notebook && python3 -m unittest discover -s tests -v`.
+- **Verification:** Run `cd ComfyColab_App && python3 -m unittest discover -s tests -v`.
 
 ---
 

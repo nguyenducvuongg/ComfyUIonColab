@@ -1,8 +1,8 @@
 {
   ".github/workflows/ci.yml": {
-    "mtime": 1798113210.734946,
-    "seen": 1798114391.762074,
-    "ast_hash": "24ec9a2df3e938f28574d8bf53ee8105",
+    "mtime": 1798464201.340524,
+    "seen": 1798464654.215901,
+    "ast_hash": "65458e70ca9d6b72f0d9f4e47a5802c0",
     "semantic_hash": ""
   },
   ".specify/init-options.json": {
@@ -126,9 +126,9 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1798216296.868462,
-    "seen": 1798216330.232415,
-    "ast_hash": "de658ff12c0fd928cdee3b15c0fad281",
+    "mtime": 1798465275.007724,
+    "seen": 1798465403.4542341,
+    "ast_hash": "c7b33d831cc42702b5d8968852eb85cd",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-06-comfycolab-macos-v2.md": {
@@ -198,9 +198,9 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/comfycolab/__init__.py": {
-    "mtime": 1798113784.7829812,
-    "seen": 1798114391.7620852,
-    "ast_hash": "1f6f9365af33b43eca93401b9770291f",
+    "mtime": 1798464165.5832458,
+    "seen": 1798464654.21591,
+    "ast_hash": "3863974e0cf775d8a51d434df28b3524",
     "semantic_hash": ""
   },
   "ComfyColab_App/comfycolab/__main__.py": {
@@ -210,39 +210,39 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/comfycolab/cli.py": {
-    "mtime": 1798215428.1087666,
-    "seen": 1798216330.2323048,
-    "ast_hash": "3c61c40ee2f6805aab0b63578bc4aad5",
+    "mtime": 1798464165.6595666,
+    "seen": 1798464654.2159119,
+    "ast_hash": "25051a87f4b7a8607bc5fbe9fd1f0988",
     "semantic_hash": ""
   },
   "ComfyColab_App/comfycolab/config.py": {
-    "mtime": 1798215366.9108274,
-    "seen": 1798216330.2323048,
-    "ast_hash": "4f72288741ea1cd86102589d192976b5",
+    "mtime": 1798464165.6105134,
+    "seen": 1798464654.215913,
+    "ast_hash": "7570c431d30ec243d4e7dc6d7ae09536",
     "semantic_hash": ""
   },
   "ComfyColab_App/comfycolab/custom_nodes.py": {
-    "mtime": 1796818998.3954172,
-    "seen": 1796819214.664829,
-    "ast_hash": "14e233c710c1c88866a81eef5e69a050",
+    "mtime": 1798462585.6246672,
+    "seen": 1798462944.3955069,
+    "ast_hash": "892cbbc7a4393e6f6bff9726db456bc5",
     "semantic_hash": ""
   },
   "ComfyColab_App/comfycolab/downloader.py": {
-    "mtime": 1796656552.3886998,
-    "seen": 1796660167.687393,
-    "ast_hash": "c3c76e31a1ebc53dc235cc6d83eafb28",
+    "mtime": 1798464201.2949095,
+    "seen": 1798464654.215914,
+    "ast_hash": "15f28a9d4b507c76bff44a669933ecda",
     "semantic_hash": ""
   },
   "ComfyColab_App/comfycolab/environment.py": {
-    "mtime": 1798113333.431649,
-    "seen": 1798114391.76209,
-    "ast_hash": "f4b1628988dd5243a7808611f29c31e7",
+    "mtime": 1798464165.5972707,
+    "seen": 1798464654.215915,
+    "ast_hash": "0c7ddd0ae217ca40f1c826e09ccce0ab",
     "semantic_hash": ""
   },
   "ComfyColab_App/comfycolab/patches.py": {
-    "mtime": 1796744104.7129173,
-    "seen": 1796744697.071691,
-    "ast_hash": "a8c837a5fb7e2af52b75c141395f7340",
+    "mtime": 1798462950.604937,
+    "seen": 1798462976.105699,
+    "ast_hash": "4e79a0837b278ec0326878bd1ca3138d",
     "semantic_hash": ""
   },
   "ComfyColab_App/comfycolab/ssh_tunnel.py": {
@@ -258,15 +258,15 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/comfycolab/sync_daemon.py": {
-    "mtime": 1796744086.582921,
-    "seen": 1796744697.071693,
-    "ast_hash": "ef089d0e93fbcbe7c9a4ae33cd70f897",
+    "mtime": 1798464556.7464883,
+    "seen": 1798464654.215917,
+    "ast_hash": "5c0e1ac26c5a2bbb967abe8d3132375d",
     "semantic_hash": ""
   },
   "ComfyColab_App/comfycolab/tunnel.py": {
-    "mtime": 1796745169.305255,
-    "seen": 1796746365.0902379,
-    "ast_hash": "1fa1de7331fc336e4caea1c4989e9ebe",
+    "mtime": 1798464165.5573888,
+    "seen": 1798464654.215919,
+    "ast_hash": "324654ae0f964d0beaa0f2dcc800d7a9",
     "semantic_hash": ""
   },
   "ComfyColab_App/config/custom_nodes.json": {
@@ -294,9 +294,9 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/App/ComfyColabApp.swift": {
-    "mtime": 1798126873.8948128,
-    "seen": 1798127014.365925,
-    "ast_hash": "2d79e227bf38722a8036822bff00b690",
+    "mtime": 1798464277.7522573,
+    "seen": 1798464654.2159219,
+    "ast_hash": "ca245bf62bb6a35f1b9d32e1442c444e",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Resources/Assets.xcassets/AppIcon.appiconset/Contents.json": {
@@ -336,27 +336,27 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/ComfyWebView.swift": {
-    "mtime": 1798118886.007433,
-    "seen": 1798118947.263516,
-    "ast_hash": "1a41bbad5db32967640e1cc51a9a4368",
+    "mtime": 1798464346.4760885,
+    "seen": 1798464654.215949,
+    "ast_hash": "1e57f4c2c9d5a03f3ff8fd5bf25b07b9",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/DashboardView.swift": {
-    "mtime": 1798213265.88895,
-    "seen": 1798213540.9918861,
-    "ast_hash": "8e5ef346e6df7b77cb3d8d61101d09b7",
+    "mtime": 1798464346.4392564,
+    "seen": 1798464654.21595,
+    "ast_hash": "915a06a9af6d88eb340148918da8c0d2",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/LogConsoleView.swift": {
-    "mtime": 1796740150.2015567,
-    "seen": 1796744697.07173,
-    "ast_hash": "d38edf4419205eeff08f0cccabd16b8d",
+    "mtime": 1798464324.8596358,
+    "seen": 1798464654.215952,
+    "ast_hash": "3282c4ba87a8890c6aa119b6396462f4",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/MenuBarView.swift": {
-    "mtime": 1796749135.6283185,
-    "seen": 1796750144.501195,
-    "ast_hash": "f9cb195f0fbe9c571432d4eb5a5c465c",
+    "mtime": 1798464324.8464308,
+    "seen": 1798464654.215952,
+    "ast_hash": "8978e41ea7ac6e1dcd90429303309845",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/ModelDownloaderSheet.swift": {
@@ -384,15 +384,15 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Models/AppStrings.swift": {
-    "mtime": 1798215816.3850071,
-    "seen": 1798216330.2323651,
-    "ast_hash": "ae292e6a2a787f9dee3d544b18fbd796",
+    "mtime": 1798458711.9874136,
+    "seen": 1798458920.841676,
+    "ast_hash": "2c794f77f1727b02727c9f69f541279a",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Models/GPUConfig.swift": {
-    "mtime": 1798113384.9890802,
-    "seen": 1798114391.762143,
-    "ast_hash": "3dc5ef325c4d47bf632959126d9d21f3",
+    "mtime": 1798458711.974752,
+    "seen": 1798458920.841677,
+    "ast_hash": "ae26ada055de96f899c8e1a0bcb7fa17",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Models/TelemetryModels.swift": {
@@ -402,21 +402,21 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/ColabAccountVault.swift": {
-    "mtime": 1796656552.4037156,
-    "seen": 1796660167.687436,
-    "ast_hash": "9e02459bdfab505db005694fb7fa089c",
+    "mtime": 1798464263.8537524,
+    "seen": 1798464654.215971,
+    "ast_hash": "8d61d6db2f464ee198521e3b2acc0198",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/ColabAuthService.swift": {
-    "mtime": 1796656552.4040174,
-    "seen": 1796660167.687436,
-    "ast_hash": "b36c1bd094751078bc5e2ee95ac3c552",
+    "mtime": 1798464263.8679776,
+    "seen": 1798464654.215971,
+    "ast_hash": "ada1a36547dd13c843d4639f4bc3c629",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/ColabOrchestrator.swift": {
-    "mtime": 1798215584.935316,
-    "seen": 1798216330.232374,
-    "ast_hash": "a500f95251da7537c311b348e5e1630b",
+    "mtime": 1798464324.796435,
+    "seen": 1798464654.2159748,
+    "ast_hash": "3324275302ff0841af07500e0f62cff2",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/IdleWatchdog.swift": {
@@ -426,9 +426,9 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/PTYOutputParser.swift": {
-    "mtime": 1798211817.6829832,
-    "seen": 1798213540.99191,
-    "ast_hash": "974c8454f849a23827f06653bf66cac0",
+    "mtime": 1798458711.9980454,
+    "seen": 1798458920.8416882,
+    "ast_hash": "70d4352f7d69db42098d52d9467cfaf1",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/PTYProcessRunner.swift": {
@@ -438,9 +438,9 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/PreFlightService.swift": {
-    "mtime": 1796656552.4054983,
-    "seen": 1796660167.6874392,
-    "ast_hash": "231dc9cae9da2fb5eb49782c07eb1ceb",
+    "mtime": 1798464277.7359595,
+    "seen": 1798464654.215979,
+    "ast_hash": "4a0a8cb4974e79ab1880ab9a2d6d53cf",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/SSHCommandBuilder.swift": {
@@ -450,9 +450,9 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/TelemetryService.swift": {
-    "mtime": 1798215542.8235238,
-    "seen": 1798216330.23238,
-    "ast_hash": "1baeb90d12738068ec73b85a76422270",
+    "mtime": 1798464263.9015543,
+    "seen": 1798464654.21598,
+    "ast_hash": "1e94c66812b36226c7cf31ccdd186ba2",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/WebViewNavigationHelper.swift": {
@@ -462,33 +462,33 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Tests/ComfyColabCoreTests/ColabAuthServiceTests.swift": {
-    "mtime": 1796656552.4067047,
-    "seen": 1796660167.6874418,
-    "ast_hash": "8f571192dd6d3305c01d6a0c6a02b725",
+    "mtime": 1798464608.4426856,
+    "seen": 1798464654.2159832,
+    "ast_hash": "fbb830dba10fcc6a1828ae3a3df6f905",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Tests/ComfyColabCoreTests/ColabOrchestratorTests.swift": {
-    "mtime": 1796749426.108515,
-    "seen": 1796750144.501211,
-    "ast_hash": "0b65f90e30264d10d3059d5bad3d9937",
+    "mtime": 1798464463.1046214,
+    "seen": 1798464654.2159832,
+    "ast_hash": "8544cf2a10c375ebd3ff6d96b4c3185b",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Tests/ComfyColabCoreTests/ModelsAndStateTests.swift": {
-    "mtime": 1796819099.3970826,
-    "seen": 1796819214.6648781,
-    "ast_hash": "a07671163653946b5729a4cc9a7ff6cd",
+    "mtime": 1798458824.94881,
+    "seen": 1798458920.841696,
+    "ast_hash": "369897a0ac91db4ed9306ecfd17f6107",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Tests/ComfyColabCoreTests/PTYOutputParserTests.swift": {
-    "mtime": 1796749426.1308787,
-    "seen": 1796750144.5012128,
-    "ast_hash": "f1c342b95ae0ebc88e133ff3a0af15be",
+    "mtime": 1798458824.9726338,
+    "seen": 1798458920.841698,
+    "ast_hash": "efb04fd607182ea956ee6c01994e73ab",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Tests/ComfyColabCoreTests/PreFlightServiceTests.swift": {
-    "mtime": 1796656552.4079797,
-    "seen": 1796660167.687444,
-    "ast_hash": "f12e6ead94b447aae193bea54400a63e",
+    "mtime": 1798464392.1039932,
+    "seen": 1798464654.215987,
+    "ast_hash": "5c88d5b20f301a13f6e935f06e2399a5",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Tests/ComfyColabCoreTests/SSHCommandBuilderTests.swift": {
@@ -510,9 +510,9 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/project.yml": {
-    "mtime": 1798216264.3074868,
-    "seen": 1798216330.2323909,
-    "ast_hash": "db3092fcb9b9817d9fda1332376e11e0",
+    "mtime": 1798465274.9982126,
+    "seen": 1798465403.4542232,
+    "ast_hash": "fe5ac657ce69b5853abd4ddc0a4643e2",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/scripts/build_app.sh": {
@@ -522,9 +522,9 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/scripts/build_dmg.sh": {
-    "mtime": 1798216264.319364,
-    "seen": 1798216330.232393,
-    "ast_hash": "693952ae58816334b16908db4a2aff9e",
+    "mtime": 1798465275.0027046,
+    "seen": 1798465403.4542248,
+    "ast_hash": "f87b5b010bc4a226dac06fe3e10bf659",
     "semantic_hash": ""
   },
   "ComfyColab_App/pyproject.toml": {
@@ -546,129 +546,21 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/scripts/remote_bootstrap.sh": {
-    "mtime": 1798211467.5269346,
-    "seen": 1798213540.991926,
-    "ast_hash": "6b19481674fc1affbf6648178fe04a38",
+    "mtime": 1798463674.0386467,
+    "seen": 1798463866.950541,
+    "ast_hash": "4ea93e4dd7bfa2b38d2d03a194844c18",
     "semantic_hash": ""
   },
   "ComfyColab_App/tests/test_comfycolab.py": {
-    "mtime": 1798114263.007371,
-    "seen": 1798114391.7621708,
-    "ast_hash": "3c70cd5f760cea6bf90efe2fb2cf821a",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/comfycolab/__init__.py": {
-    "mtime": 1796819064.2264278,
-    "seen": 1796819214.664886,
-    "ast_hash": "4b74c2f89559a8d651d32fa899fd9bb1",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/comfycolab/__main__.py": {
-    "mtime": 1796656552.4121966,
-    "seen": 1796660167.687453,
-    "ast_hash": "3a7af0b9c2d88b6e1527b7a273baef84",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/comfycolab/cli.py": {
-    "mtime": 1796656552.4122972,
-    "seen": 1796660167.687453,
-    "ast_hash": "80cadfa5b131185a3dfe021ea23271e6",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/comfycolab/config.py": {
-    "mtime": 1796819064.187103,
-    "seen": 1796819214.6648881,
-    "ast_hash": "a60d8371da7e8ee19e0cbb84b357813b",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/comfycolab/custom_nodes.py": {
-    "mtime": 1796819064.219697,
-    "seen": 1796819214.6648881,
-    "ast_hash": "64df12a2fd1411569ec5126c446c6b6d",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/comfycolab/downloader.py": {
-    "mtime": 1796656552.412698,
-    "seen": 1796660167.687455,
-    "ast_hash": "03d1b35dadbe0852a9aa178e7b9d7856",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/comfycolab/environment.py": {
-    "mtime": 1796819064.2105258,
-    "seen": 1796819214.664889,
-    "ast_hash": "fadd436104f8181b09ff758baa047c86",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/comfycolab/patches.py": {
-    "mtime": 1796819064.192772,
-    "seen": 1796819214.66489,
-    "ast_hash": "b702877ef1912326573f04452e8d084d",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/comfycolab/ssh_tunnel.py": {
-    "mtime": 1796656552.413092,
-    "seen": 1796660167.687457,
-    "ast_hash": "a54cf25aef6b2063c65ccf70f0816510",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/comfycolab/storage.py": {
-    "mtime": 1796656552.41322,
-    "seen": 1796660167.687457,
-    "ast_hash": "5feccd82456e37ca463ee7f4bfcc6b01",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/comfycolab/sync_daemon.py": {
-    "mtime": 1796819088.3849924,
-    "seen": 1796819214.664892,
-    "ast_hash": "26386e3231cc3e7a9383ea199f063dd8",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/comfycolab/tunnel.py": {
-    "mtime": 1796819064.1981318,
-    "seen": 1796819214.664892,
-    "ast_hash": "8f0efc3bf79a5fcd4beba444b8133e3a",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/config/custom_nodes.json": {
-    "mtime": 1796656552.4136689,
-    "seen": 1796660167.687459,
-    "ast_hash": "0de7412d87cc3e6ab783e89a9b611657",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/config/model_folders.json": {
-    "mtime": 1796656552.413809,
-    "seen": 1796660167.687459,
-    "ast_hash": "ddefe9a3d28d636b9e42670ed0389302",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/pyproject.toml": {
-    "mtime": 1796656552.4138975,
-    "seen": 1796660167.6874602,
-    "ast_hash": "2e8576f1cfbce74595fac6b19551d4c6",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/scripts/__init__.py": {
-    "mtime": 1796656552.4139376,
-    "seen": 1796660167.6874602,
-    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/scripts/local_connect.py": {
-    "mtime": 1796656552.414084,
-    "seen": 1796660167.6874611,
-    "ast_hash": "0189bee53803f78541f249f30c0878bc",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/tests/test_comfycolab.py": {
-    "mtime": 1798113024.9413702,
-    "seen": 1798114391.762184,
-    "ast_hash": "69ea79e9cfb8050b60de158bef4a9748",
+    "mtime": 1798464392.0319314,
+    "seen": 1798464654.2159948,
+    "ast_hash": "ed4dbe48be01b2905fc7f8f00a2fe272",
     "semantic_hash": ""
   },
   "ComfyColab_App/README.md": {
-    "mtime": 1798216284.8216224,
-    "seen": 1798216330.232414,
-    "ast_hash": "a9d2b3b56ce0702aed045844b0d22bf8",
+    "mtime": 1798465275.0133903,
+    "seen": 1798465403.4542332,
+    "ast_hash": "774d656f3348d75c0186cd30846b6aaa",
     "semantic_hash": ""
   },
   "ComfyColab_App/config/batch_links_template.txt": {
@@ -678,15 +570,9 @@
     "semantic_hash": ""
   },
   "comfyColab_Notebook/README.md": {
-    "mtime": 1796819105.9894066,
-    "seen": 1796819214.664902,
-    "ast_hash": "2bef4409edb455886aedebe298e424f5",
-    "semantic_hash": ""
-  },
-  "comfyColab_Notebook/config/batch_links_template.txt": {
-    "mtime": 1796656552.4135723,
-    "seen": 1796660167.687469,
-    "ast_hash": "9f2c957e2289f3a991104e782019529e",
+    "mtime": 1798464201.3535945,
+    "seen": 1798464654.216002,
+    "ast_hash": "07e0147d2ccfd606a6f77d04a9f52cef",
     "semantic_hash": ""
   },
   "ComfyColab_App/assets/comfycolab-avatar.png": {
@@ -1020,15 +906,15 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/AppUpdateService.swift": {
-    "mtime": 1798126125.6412222,
-    "seen": 1798126319.75327,
-    "ast_hash": "c679ebafe9bfc5ae29038212ca8fab21",
+    "mtime": 1798462865.7208974,
+    "seen": 1798462944.395564,
+    "ast_hash": "4df011799d4fa5819cdee5d7b464cdda",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Tests/ComfyColabCoreTests/AppUpdateServiceTests.swift": {
-    "mtime": 1798126141.5054774,
-    "seen": 1798126319.753284,
-    "ast_hash": "7f4fdc2bdc4610ab700eb4950726b66e",
+    "mtime": 1798462802.1495464,
+    "seen": 1798462944.395575,
+    "ast_hash": "c0661ceca0727618b3f77f79d650ae04",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/PhoneVCamQRSheet.swift": {
@@ -1068,27 +954,27 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/comfycolab/drive_fs.py": {
-    "mtime": 1798118790.411788,
-    "seen": 1798118947.263475,
-    "ast_hash": "52d12df321fd0f386813daada8547ce7",
+    "mtime": 1798462585.5547013,
+    "seen": 1798462944.395508,
+    "ast_hash": "704c12c901f72b2d6f34e2ac4fee6ac7",
     "semantic_hash": ""
   },
   "ComfyColab_App/comfycolab/telemetry_agent.py": {
-    "mtime": 1798215496.1302135,
-    "seen": 1798216330.232311,
-    "ast_hash": "cf53474c7342ca3a9f5520f48291ae86",
+    "mtime": 1798464184.733733,
+    "seen": 1798464654.215918,
+    "ast_hash": "d2f45c1334300ae675390f00384975e4",
     "semantic_hash": ""
   },
   "ComfyColab_App/comfycolab/training.py": {
-    "mtime": 1798211335.4596648,
-    "seen": 1798213540.991853,
-    "ast_hash": "bb42d3e2f6a6258833eeaeadc5c52dc0",
+    "mtime": 1798464165.6453638,
+    "seen": 1798464654.215918,
+    "ast_hash": "f47bdbc02b7c40d8e914cc277f45c5a2",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/ComfyHostingWKWebView.swift": {
-    "mtime": 1798113210.7134917,
-    "seen": 1798114391.7621288,
-    "ast_hash": "2010d78e7ee7b10cd6cbd16c354eafcd",
+    "mtime": 1798464324.8120372,
+    "seen": 1798464654.215948,
+    "ast_hash": "a41ac07e741484f385a46a0d9a233df5",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/ComfyReelPopoutView.swift": {
@@ -1104,15 +990,15 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/DriveExplorerView.swift": {
-    "mtime": 1798118901.631373,
-    "seen": 1798118947.2635179,
-    "ast_hash": "b57c2726f41c3dd41ac4e32350cb5048",
+    "mtime": 1798464346.4546797,
+    "seen": 1798464654.2159512,
+    "ast_hash": "cc7f4c9aec6434ac814192bd54295489",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/Overview/GPUConfigCard.swift": {
-    "mtime": 1798113476.6204908,
-    "seen": 1798114391.762135,
-    "ast_hash": "f51c15f17553760452f51bd56fad0ced",
+    "mtime": 1798458804.4058964,
+    "seen": 1798458920.841665,
+    "ast_hash": "8e0361320217f8843de2e76ce0a4a556",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/Overview/OptimizationAdvisorCard.swift": {
@@ -1122,9 +1008,9 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/Overview/OverviewHeroCard.swift": {
-    "mtime": 1798114128.1035686,
-    "seen": 1798114391.762136,
-    "ast_hash": "d203ef06ae929d418acf4456f1ef612e",
+    "mtime": 1798458804.4155078,
+    "seen": 1798458920.841666,
+    "ast_hash": "07edb8ebeb793459cd93c53e352fab66",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/Overview/ProgressTrackerCard.swift": {
@@ -1152,9 +1038,9 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/Overview/TelemetryStripCard.swift": {
-    "mtime": 1798114128.1122835,
-    "seen": 1798114391.7621381,
-    "ast_hash": "4a3430f520544a663180a2baf5fe1ea8",
+    "mtime": 1798464324.825785,
+    "seen": 1798464654.215959,
+    "ast_hash": "e9f8eb5fba5c74f8a73c7b88dc1ca137",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Models/DriveModels.swift": {
@@ -1176,9 +1062,9 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/ColabOrchestrator+Accounts.swift": {
-    "mtime": 1798113142.317049,
-    "seen": 1798114391.7621472,
-    "ast_hash": "79e7eb5e5fc3eedcc7afc232748792f3",
+    "mtime": 1798464263.8850455,
+    "seen": 1798464654.2159722,
+    "ast_hash": "f550b0bc3f79d6656634e2ed241ffa5b",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/ColabOrchestrator+ModelDownload.swift": {
@@ -1194,27 +1080,27 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/ColabOrchestrator+SessionStop.swift": {
-    "mtime": 1798114062.9607604,
-    "seen": 1798114391.762149,
-    "ast_hash": "3b985cf209f87898daff1dee54654d34",
+    "mtime": 1798458792.5945199,
+    "seen": 1798458920.8416839,
+    "ast_hash": "92435fcdcffc8c88ae78e44d32620b92",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/ColabOrchestrator+Training.swift": {
-    "mtime": 1798215823.8330219,
-    "seen": 1798216330.232374,
-    "ast_hash": "7de90876d706c08389f732bc6ad72d71",
+    "mtime": 1798463774.74725,
+    "seen": 1798463866.950523,
+    "ast_hash": "dafa4d407f974c8f5907b98177a0a5e0",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/ControlMasterExecutor.swift": {
-    "mtime": 1798113544.5842154,
-    "seen": 1798114391.762151,
-    "ast_hash": "db2b55ec5c89fbfb50a03399ae29dd0e",
+    "mtime": 1798458792.57141,
+    "seen": 1798458920.841685,
+    "ast_hash": "0343b2c00130d78c0bfbe7112ff597db",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/DriveFileService.swift": {
-    "mtime": 1798118862.12517,
-    "seen": 1798118947.263537,
-    "ast_hash": "a4834a7390cf1183a88ecb7b9cef8192",
+    "mtime": 1798464324.775939,
+    "seen": 1798464654.215976,
+    "ast_hash": "5ef859a69b494b49d17b505535bf52f7",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/OptimizationAdvisor.swift": {
@@ -1230,21 +1116,21 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Tests/ComfyColabCoreTests/ControlMasterExecutorTests.swift": {
-    "mtime": 1798113142.2943432,
-    "seen": 1798114391.76216,
-    "ast_hash": "a492e74474fd4e75020c9342d3eacc7e",
+    "mtime": 1798458824.9821043,
+    "seen": 1798458920.841695,
+    "ast_hash": "71c081489208ab19ff3521671459d4e6",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Tests/ComfyColabCoreTests/DriveFileServiceTests.swift": {
-    "mtime": 1798118886.0464222,
-    "seen": 1798118947.263547,
-    "ast_hash": "55894b6a4422d9e1ed7233e1d1fbecdd",
+    "mtime": 1798464392.085467,
+    "seen": 1798464654.215984,
+    "ast_hash": "5e636bebebf20487b9762ff68e8872ea",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Tests/ComfyColabCoreTests/LoRATrainingTests.swift": {
-    "mtime": 1798216174.6477075,
-    "seen": 1798216330.232386,
-    "ast_hash": "3a2381b1565c5853254ae45acdc3a22b",
+    "mtime": 1798463840.0311308,
+    "seen": 1798463866.9505339,
+    "ast_hash": "1651aa1d63a465235fa9d8b69ba062b8",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Tests/ComfyColabCoreTests/OptimizationAdvisorTests.swift": {
@@ -1254,15 +1140,15 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/tests/test_drive_fs.py": {
-    "mtime": 1798118886.0184383,
-    "seen": 1798118947.2635572,
-    "ast_hash": "754943910a1a72b93562ade7cf46ef64",
+    "mtime": 1798462764.8320122,
+    "seen": 1798462944.3955882,
+    "ast_hash": "e2f97742287d9aa86bb63405df208a75",
     "semantic_hash": ""
   },
   "ComfyColab_App/tests/test_training.py": {
-    "mtime": 1798211489.1973944,
-    "seen": 1798213540.991928,
-    "ast_hash": "6c6c431c7c094cdb57c05bb770ffd11d",
+    "mtime": 1798464392.0507727,
+    "seen": 1798464654.2159958,
+    "ast_hash": "e88c8bb120a642ab37331b2460b29840",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-24-comfycolab-macos-v3-roadmap.md": {
@@ -1278,27 +1164,27 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/Training/TrainingManualForm.swift": {
-    "mtime": 1798215803.668501,
-    "seen": 1798216330.232361,
-    "ast_hash": "d40f3530a1ba43d3abce7da8970a8642",
+    "mtime": 1798463689.2808232,
+    "seen": 1798463866.9505122,
+    "ast_hash": "cea38ea3f644dc59ed4603a64723594f",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/Training/TrainingStudioView.swift": {
-    "mtime": 1798215803.658761,
-    "seen": 1798216330.232362,
-    "ast_hash": "b33769b878238e0c52261766d6d799f5",
+    "mtime": 1798463689.2719586,
+    "seen": 1798463866.950513,
+    "ast_hash": "58ecffe5d38f14b490c6c135c3a43859",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/Training/TrainingTemplateGallery.swift": {
-    "mtime": 1798215803.6640296,
-    "seen": 1798216330.232363,
-    "ast_hash": "1632b313abdad4f1d5086c0219d53861",
+    "mtime": 1798463689.2895305,
+    "seen": 1798463866.950513,
+    "ast_hash": "4763e1380e3d52f346ac30557c0491da",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Models/TrainingStudio.swift": {
-    "mtime": 1798213265.9041984,
-    "seen": 1798213540.9919019,
-    "ast_hash": "0af30a2d225d708d12aaee8f543e8a0d",
+    "mtime": 1798463674.0484984,
+    "seen": 1798463866.9505181,
+    "ast_hash": "3e8e7534776f130fa7240d6ce661a3e5",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Services/TrainingLauncher.swift": {
@@ -1326,15 +1212,15 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/comfycolab/captioning.py": {
-    "mtime": 1798215603.1501653,
-    "seen": 1798216330.232304,
-    "ast_hash": "7780d962e0e4584185f58bb345db5063",
+    "mtime": 1798463639.18546,
+    "seen": 1798463866.9504662,
+    "ast_hash": "fbd542a1737bf196d2b0b08b8ed6be56",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabApp/Views/Training/TrainingCaptionSection.swift": {
-    "mtime": 1798215789.4241042,
-    "seen": 1798216330.232361,
-    "ast_hash": "4c3639c5208f72ffeefe30b62afdbc8b",
+    "mtime": 1798463689.3005424,
+    "seen": 1798463866.9505122,
+    "ast_hash": "6ca1060125b1a7eab15983c9e2f33249",
     "semantic_hash": ""
   },
   "ComfyColab_App/macos/ComfyColab/Sources/ComfyColabCore/Models/AutoCaption.swift": {
@@ -1344,9 +1230,9 @@
     "semantic_hash": ""
   },
   "ComfyColab_App/tests/test_captioning.py": {
-    "mtime": 1798215914.5752478,
-    "seen": 1798216330.2323961,
-    "ast_hash": "7fc4559f3b2988e95b4677adbabfb1d4",
+    "mtime": 1798463761.3863115,
+    "seen": 1798463866.950542,
+    "ast_hash": "e8cce921b4413940018400ea2093b2ff",
     "semantic_hash": ""
   }
 }

@@ -23,6 +23,8 @@ struct DriveExplorerView: View {
     @State private var searchResults: [DriveNode]?
     @State private var previewPayload: DrivePreviewPayload?
     @State private var isLoadingPreview: Bool = false
+    @State private var previewTask: Task<Void, Never>?
+    @State private var previewRequestToken = UUID()
     @State private var editableText: String = ""
     @State private var originalText: String = ""
     @State private var isSavingText: Bool = false
@@ -1075,8 +1077,12 @@ struct DriveExplorerView: View {
     }
 
     private func selectNode(_ node: DriveNode) {
+        previewTask?.cancel()
+        let requestToken = UUID()
+        previewRequestToken = requestToken
         selectedNode = node
         if node.isDir {
+            isLoadingPreview = false
             currentFolderPath = node.relPath
             toggleExpand(node, forceExpand: true)
             previewPayload = nil
@@ -1085,14 +1091,22 @@ struct DriveExplorerView: View {
         currentFolderPath = node.parentRelPath
         isLoadingPreview = true
         previewPayload = nil
-        Task {
-            defer { isLoadingPreview = false }
-            if let loaded = try? await driveService.loadPreview(relPath: node.relPath) {
-                previewPayload = loaded
-                if let text = loaded.text {
-                    editableText = text
-                    originalText = text
+        previewTask = Task {
+            defer {
+                if previewRequestToken == requestToken {
+                    isLoadingPreview = false
                 }
+            }
+            guard let loaded = try? await driveService.loadPreview(relPath: node.relPath) else { return }
+            guard !Task.isCancelled,
+                  previewRequestToken == requestToken,
+                  selectedNode?.relPath == node.relPath else {
+                return
+            }
+            previewPayload = loaded
+            if let text = loaded.text {
+                editableText = text
+                originalText = text
             }
         }
     }
